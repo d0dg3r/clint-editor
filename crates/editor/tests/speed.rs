@@ -327,3 +327,26 @@ fn the_sound_of_a_changed_clip_is_the_same_read_in_pieces_or_from_the_middle() {
     assert!(peak(&middle) > 0.3);
     assert!(zero_crossing_pitch(&middle).abs_diff(440) <= 8);
 }
+
+#[test]
+fn a_pinned_sound_stays_on_its_picture_and_sounds_as_long_as_before() {
+    let (mut editor, clip) = tone_then_silence(&common::folder("speed_pinned"), 4);
+    let path = common::folder("speed_pinned_sound").join("noise.wav");
+    let status = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=duration=1", "-y"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let at = ms(2000);
+    let Some(Item::Sound(sound)) = editor.apply(Edit::AddSound { path, at }).unwrap() else {
+        panic!("no sound was added");
+    };
+    let pinned = true;
+    editor.apply(Edit::PinSound { sound, pinned }).unwrap();
+
+    set_speed(&mut editor, clip, Speed::Double);
+
+    let placed = editor.layout().sounds[0].clone();
+    assert_eq!((placed.start, placed.length), (ms(1000), ms(1000)));
+}
