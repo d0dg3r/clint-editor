@@ -70,6 +70,14 @@ const HEVC: &[Encoder] = &[
         &["-kvazaar-params", "preset=veryfast"],
         false,
     ),
+    // The build for Windows crashes with the above. Without the special instructions of the
+    // processor it is several times slower, but may run.
+    encoder(
+        "libkvazaar",
+        "yuv420p",
+        &["-kvazaar-params", "preset=veryfast,cpuid=0"],
+        false,
+    ),
 ];
 const AV1: &[Encoder] = &[
     encoder(
