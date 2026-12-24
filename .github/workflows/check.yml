@@ -6,6 +6,8 @@ on:
     types: [opened, edited, reopened, synchronize]
 permissions:
   contents: read
+env:
+  RULES_ONLY: "1" # test.yml runs the Rust checks
 jobs:
   rules:
     runs-on: ubuntu-latest

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks the project rules from AGENTS.md that a machine can check. CI runs it too.
 # Usage: scripts/check.sh ["PR title"]
+# RULES_ONLY=1 leaves out the Rust checks; in CI, test.yml runs those on Linux and Windows.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 failed=0
@@ -28,6 +29,12 @@ done < <(git ls-files -co --exclude-standard -- '*.md' | xargs grep -oHE '\]\([^
 
 if [ $# -gt 0 ]; then
     [[ $1 =~ ^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?:\ .+ ]] || fail "title must look like 'type(scope): message': $1"
+fi
+
+if [ "${RULES_ONLY:-0}" != 1 ]; then
+    cargo fmt --all --check || fail "formatting, run: cargo fmt --all"
+    cargo clippy --locked --workspace --all-targets -- -D warnings || fail "clippy"
+    cargo test --locked --workspace --no-fail-fast || fail "tests"
 fi
 
 [ $failed -eq 0 ] && echo "All checks passed."

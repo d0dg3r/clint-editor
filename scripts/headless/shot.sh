@@ -12,7 +12,7 @@
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=$here/../../target/debug/rust-movie-maker
+app=$here/../../target/debug/clint
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 shift
 

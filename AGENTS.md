@@ -14,7 +14,7 @@ This file is the single source for all agents. `CLAUDE.md`, `GEMINI.md` and `.gi
 - **Commit, push and merge only when the user asks.** Never force-push `main`.
 - **Commits and PR titles:** `type(scope): message`, scope optional. The types are in `CONTRIBUTING.md`.
 - **Pull requests:** fill in `.github/pull_request_template.md` completely, including the AI model.
-- **Checks:** run `scripts/check.sh` before every commit. With the first crate, add formatting, clippy and tests on Linux and Windows to it and to CI.
+- **Checks:** run `scripts/check.sh` before every commit. It includes formatting, clippy and tests; `RULES_ONLY=1` leaves those out for changes without code.
 - **Report honestly:** write "tested" only for what you ran, and name what you could not test, such as Windows.
 - **Prototypes** are throwaway: a `prototype/<name>` branch, never merged. Record the result in an ADR.
 - **Licences:** no GPL code or libraries in the app. Keep the copyright notice of reused MIT code.
