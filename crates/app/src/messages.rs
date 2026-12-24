@@ -21,11 +21,13 @@ pub fn edit(error: &EditError) -> String {
             match reason {
                 OpenError::Unreadable => t!("error_unreadable", file = file),
                 OpenError::NoVideo => t!("error_no_video", file = file),
+                OpenError::NoSound => t!("error_no_audio", file = file),
                 OpenError::UnsupportedCodec => t!("error_unsupported", file = file),
             }
             .into_owned()
         }
         EditError::Gone => t!("error_gone").into_owned(),
+        EditError::NoRoomToSplit => t!("error_no_room_to_split").into_owned(),
     }
 }
 

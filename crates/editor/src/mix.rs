@@ -64,8 +64,8 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         item: Item::Clip(clip.id),
         source: &clip.source,
         from: sample_of(clip.start),
-        to: sample_of(clip.start + clip.length),
-        offset: 0,
+        to: sample_of(clip.end()),
+        offset: sample_of(clip.content_at(clip.start)),
         levels: clip.levels,
     });
     let sounds = film.layout.sounds.iter().map(|sound| Voice {

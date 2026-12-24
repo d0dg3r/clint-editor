@@ -68,6 +68,7 @@ impl MainView {
                 };
                 Some((file_name(&clip.source), vec![length]))
             }
+            Item::Sound(_) => None,
         }
     }
 }

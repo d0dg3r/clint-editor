@@ -4,10 +4,11 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{PlacedClip, Size, Thumbnails};
+use editor::{Size, Thumbnails};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::ops::Range;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -55,12 +56,13 @@ impl Cache {
         self.missing.clear();
     }
 
-    /// The pictures that fill a clip of this width, each showing the source where it lies.
+    /// The pictures that fill this width with a part of a source, each showing the source
+    /// where it lies.
     pub fn tiles(
         &mut self,
-        clip: &PlacedClip,
-        width: Pixels,
-        height: Pixels,
+        source: &Path,
+        content: Range<Duration>,
+        (width, height): (Pixels, Pixels),
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
@@ -70,10 +72,10 @@ impl Cache {
         (0..count)
             .map(|i| {
                 let left = tile * i as f32;
-                let last = clip.length.saturating_sub(Duration::from_millis(STEP));
-                let time = scale.time(left).min(last).as_millis() as u64;
+                let last = content.end.saturating_sub(Duration::from_millis(STEP));
+                let time = (content.start + scale.time(left)).min(last).as_millis() as u64;
                 let key = Key {
-                    source: clip.source.clone(),
+                    source: source.to_owned(),
                     millis: time / STEP * STEP,
                     size: (pixels(tile), pixels(height)),
                 };

@@ -526,3 +526,76 @@ fn the_exported_film_has_the_same_mix() {
     let error = editor.export(&target).run(&never, |_| {}).unwrap_err();
     assert_eq!(error, editor::ExportError::Missing { paths: vec![loud] });
 }
+
+#[test]
+fn a_split_clip_keeps_the_fade_in_in_front_and_the_fade_out_behind() {
+    let dir = common::folder("mix_split");
+    let video = dir.join("video.mp4");
+    loud_video(&video, 4);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(video)).unwrap();
+    let clip = Item::Clip(editor.layout().clips[0].id);
+    let levels = Levels {
+        volume: 50,
+        fade_in: secs(1.0),
+        fade_out: secs(1.0),
+    };
+    editor
+        .apply(Edit::SetLevels { item: clip, levels })
+        .unwrap();
+    let unsplit = whole(&editor);
+
+    editor.apply(Edit::Split { at: secs(2.0) }).unwrap();
+
+    let clips = editor.layout().clips;
+    assert_eq!(
+        clips[0].levels,
+        Levels {
+            fade_out: Duration::ZERO,
+            ..levels
+        }
+    );
+    assert_eq!(
+        clips[1].levels,
+        Levels {
+            fade_in: Duration::ZERO,
+            ..levels
+        }
+    );
+    let split = whole(&editor);
+    for at in [0.45, 1.5, 1.95, 2.0, 2.5, 3.45] {
+        let (before, after) = (loudness(&unsplit, at), loudness(&split, at));
+        assert!(
+            (before - after).abs() < 0.02,
+            "at {at} s: {before} and {after}"
+        );
+    }
+}
+
+#[test]
+fn a_trimmed_video_is_heard_from_where_it_begins() {
+    let dir = common::folder("mix_trimmed_video");
+    let video = dir.join("video.mp4");
+    let steps = "if(lt(t,1),0.2,0.6)*sin(2*PI*500*t)";
+    let both = format!("{steps}|{steps}");
+    video_with_sound(
+        &video,
+        2,
+        &both,
+        48_000,
+        &["-c:a", "pcm_s16le", "-f", "mov"],
+    );
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(video)).unwrap();
+    let clip = editor.layout().clips[0].id;
+
+    editor
+        .apply(Edit::Trim {
+            clip,
+            edge: Edge::Start,
+            to: secs(1.0),
+        })
+        .unwrap();
+
+    assert_loudness(&whole(&editor), 0.0, 0.6);
+}

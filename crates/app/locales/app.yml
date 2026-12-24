@@ -25,6 +25,9 @@ error_unreadable:
 error_no_video:
   en: "\"%{file}\" is not a video."
   de: "„%{file}“ ist kein Video."
+error_no_audio:
+  en: "\"%{file}\" has no sound."
+  de: "„%{file}“ hat keinen Ton."
 error_unsupported:
   en: "\"%{file}\" uses a video format that is not supported."
   de: "„%{file}“ verwendet ein Videoformat, das nicht unterstützt wird."
@@ -139,6 +142,15 @@ error_cannot_save:
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.
+split:
+  en: Split
+  de: Teilen
+split_keys:
+  en: Split at the playhead (S)
+  de: An der Abspielposition teilen (S)
+error_no_room_to_split:
+  en: There is no room to split here. Move the playhead into the middle of a clip.
+  de: Hier ist kein Platz zum Teilen. Setz die Abspielposition mitten in einen Clip.
 export_film:
   en: Export film
   de: Film exportieren
