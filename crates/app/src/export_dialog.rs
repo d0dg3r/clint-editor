@@ -1,9 +1,10 @@
 //! The dialog before an export: the preset, with what it is for and about how large the file
 //! gets, and under "Advanced" the codec.
 
+use crate::view::chooser;
 use editor::{AspectRatio, Codec, Preset, Size, writable_codecs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, WindowExt as _};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
@@ -149,12 +150,6 @@ impl ExportDialog {
                     .child(hint.into_owned()),
             )
     }
-}
-
-/// A button that stands out while it is the chosen one.
-fn chooser(id: &'static str, chosen: bool) -> Button {
-    let button = Button::new(id).selected(chosen);
-    if chosen { button.primary() } else { button }
 }
 
 /// About how large a file is, as people write it.

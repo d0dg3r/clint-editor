@@ -2,11 +2,12 @@
 //! the picture: rotation and what fills its empty borders.
 
 use super::MainView;
+use super::chooser;
 use super::panel::Section;
 use editor::{AspectRatio, Borders, Edit, PlacedClip};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -68,17 +69,11 @@ impl MainView {
                     Borders::Crop => ("borders-crop", t!("borders_crop")),
                     Borders::Black => ("borders-black", t!("borders_black")),
                 };
-                let button = Button::new(name)
+                chooser(name, clip.borders == borders)
                     .label(label.into_owned())
-                    .selected(clip.borders == borders)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.apply(Edit::SetBorders { clip: id, borders }, window, cx)
-                    }));
-                if clip.borders == borders {
-                    button.primary()
-                } else {
-                    button
-                }
+                    }))
             });
             sections.push(Section {
                 title: t!("empty_borders").into_owned(),

@@ -2,12 +2,11 @@
 //! in `strip/overlay_lanes.rs`, the frame on the preview in `handles.rs`.
 
 use super::MainView;
+use super::chooser;
 use super::panel::Section;
 use super::strip::seconds;
 use editor::{Corner, Edit, Item, Overlay, OverlayId, Place, PlacedOverlay, SHOWN_LENGTH};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
@@ -213,12 +212,10 @@ impl MainView {
                 Corner::BottomLeft => ("↙", t!("corner_bottom_left")),
                 Corner::BottomRight => ("↘", t!("corner_bottom_right")),
             };
-            Button::new(("corner", i))
+            let chosen = overlay.settings.place == Place::Corner(corner);
+            chooser(("corner", i), chosen)
                 .label(arrow)
                 .tooltip(name.into_owned())
-                .when(overlay.settings.place == Place::Corner(corner), |button| {
-                    button.primary()
-                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.end_adjusting(window, cx);
                     this.change_overlay(window, cx, |o| o.place = Place::Corner(corner));

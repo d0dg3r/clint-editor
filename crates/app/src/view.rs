@@ -32,6 +32,7 @@ use crate::{messages, theme};
 use editor::{
     Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
 };
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -135,6 +136,12 @@ struct Outcome {
     switched: bool,
     /// Files may be readable that were not before.
     found: bool,
+}
+
+/// A button that stands out while it is the chosen one.
+pub(crate) fn chooser(id: impl Into<ElementId>, chosen: bool) -> Button {
+    let button = Button::new(id).selected(chosen);
+    if chosen { button.primary() } else { button }
 }
 
 impl MainView {

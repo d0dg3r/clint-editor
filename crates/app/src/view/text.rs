@@ -2,15 +2,14 @@
 //! lane is in `strip/text_lane.rs`, the frame on the preview in `handles.rs`.
 
 use super::MainView;
+use super::chooser;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
 use crate::messages;
 use editor::{Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextId, TextStyle};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
@@ -214,9 +213,8 @@ impl MainView {
     /// The panel's sections for a text.
     pub(super) fn text_sections(&self, text: &Text, cx: &mut Context<Self>) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
-            let button = Button::new(("text-style", i)).label(super::title_card::style_name(style));
-            button
-                .when(text.style == style, |button| button.primary())
+            chooser(("text-style", i), text.style == style)
+                .label(super::title_card::style_name(style))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.end_adjusting(window, cx);
                     this.change_text(window, cx, |text| text.style = style);

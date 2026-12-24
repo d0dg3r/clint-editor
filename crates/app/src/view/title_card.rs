@@ -1,12 +1,12 @@
 //! Title cards in the window: adding one, and its settings in the panel.
 
 use super::MainView;
+use super::chooser;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
 use crate::messages;
 use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
@@ -158,12 +158,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
-            let button = Button::new(("style", i)).label(style_name(style));
-            let button = if card.style == style {
-                button.primary()
-            } else {
-                button
-            };
+            let button = chooser(("style", i), card.style == style).label(style_name(style));
             button.on_click(cx.listener(move |this, _, window, cx| {
                 this.click_card(window, cx, |card| card.style = style);
             }))

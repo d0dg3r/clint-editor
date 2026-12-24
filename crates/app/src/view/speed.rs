@@ -1,10 +1,9 @@
 //! How fast the selected video plays, chosen in the panel.
 
 use super::MainView;
+use super::chooser;
 use super::panel::Section;
 use editor::{Edit, PlacedClip, Speed};
-use gpui_kit::component::Selectable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -19,17 +18,11 @@ impl MainView {
                 Speed::Double => ("speed-double", "2×"),
                 Speed::Quadruple => ("speed-quadruple", "4×"),
             };
-            let button = Button::new(name)
+            chooser(name, clip.speed == speed)
                 .label(label)
-                .selected(clip.speed == speed)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.apply(Edit::SetSpeed { clip: id, speed }, window, cx)
-                }));
-            if clip.speed == speed {
-                button.primary()
-            } else {
-                button
-            }
+                }))
         });
         Section {
             title: t!("speed").into_owned(),
