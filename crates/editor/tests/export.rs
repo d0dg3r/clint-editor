@@ -5,7 +5,8 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 use common::{BLUE, RED};
 use editor::{
     Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Item,
-    PictureError, Place, Preset, SAMPLE_RATE, Size, Text, TextStyle, TitleCard,
+    PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard, Transition,
+    TransitionKind,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -567,6 +568,48 @@ fn photos_are_exported_like_videos() {
         .run(&AtomicBool::new(false), |_| {});
     let paths = vec![photo];
     assert_eq!(without, Err(ExportError::Missing { paths }));
+}
+
+#[test]
+fn a_transition_is_exported_as_the_preview_shows_it() {
+    let dir = common::folder("export_transition");
+    let mut editor = film(&dir);
+    let clip = editor.layout().clips[0].id;
+    let transition = Some(Transition {
+        kind: TransitionKind::Wipe,
+        length: Duration::from_secs(1),
+    });
+    editor
+        .apply(Edit::SetTransition { clip, transition })
+        .unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    // Half of the second clip's second: from 1.5 s to 2 s, and the film ends at 2.5 s.
+    let video = probe(&target, "v", "stream=nb_read_frames");
+    assert_has(&video, "nb_read_frames=75");
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[0, 44, 52, 74]);
+}
+
+#[test]
+fn a_clip_with_changed_speed_is_exported_as_previewed() {
+    let dir = common::folder("export_speed");
+    let mut editor = film(&dir);
+    let clip = editor.layout().clips[0].id;
+    let speed = Speed::Double;
+    editor.apply(Edit::SetSpeed { clip, speed }).unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let video = probe(&target, "v", "stream=nb_read_frames");
+    assert_has(&video, "nb_read_frames=60");
+    // After half a second the source is at its picture 30, whose bar starts at 900 of 1920.
+    let shown = decoded(&target, 15);
+    let grey = shown[(100 * 1920 + 960) * 3];
+    assert!(grey.abs_diff(128) < 12, "{grey}");
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[0, 15, 45]);
 }
 
 #[test]

@@ -123,11 +123,10 @@ impl MainView {
                 Some(Edge::End) => clip.content.end,
                 _ => clip.content.start,
             }),
-            None => self
-                .layout
-                .clip_at(self.playhead)
-                .filter(|shown| shown.id == clip.id)
-                .map(|shown| shown.content_at(self.playhead)),
+            // Also while another clip changes into this one or out of it.
+            None => (clip.start..clip.end())
+                .contains(&self.playhead)
+                .then(|| clip.content_at(self.playhead)),
         };
         let playhead = point.map(|point| {
             div()

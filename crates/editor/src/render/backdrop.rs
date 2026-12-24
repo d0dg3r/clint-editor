@@ -76,7 +76,7 @@ impl Renderer {
     }
 
     /// An empty picture to draw into and read from.
-    fn canvas(&self, size: Size) -> wgpu::TextureView {
+    pub(super) fn canvas(&self, size: Size) -> wgpu::TextureView {
         let texture = self.gpu().device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {

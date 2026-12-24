@@ -34,6 +34,14 @@ pub struct Held {
     pub place: Place,
 }
 
+/// The film time of the picture at one end of a clip.
+fn edge_time(clip: &PlacedClip, edge: Edge) -> Duration {
+    match edge {
+        Edge::Start => clip.start,
+        Edge::End => clip.last_moment(),
+    }
+}
+
 /// A handle or a sound that the mouse holds.
 #[derive(Clone, Copy)]
 pub struct Trimming {
@@ -91,6 +99,7 @@ impl MainView {
             Item::Clip(id) => id.number(),
             Item::Sound(id) => id.number(),
             Item::Text(id) => id.number(),
+            Item::Transition(id) => id.number(),
             Item::Overlay(id) => id.number(),
         };
         let name = match edge {
@@ -195,7 +204,7 @@ impl MainView {
             (Item::Clip(_), None) => None,
             // Texts and overlays are held in their lanes, see `text_lane` and
             // `overlay_lanes`.
-            (Item::Text(_) | Item::Overlay(_), _) => None,
+            (Item::Text(_) | Item::Overlay(_) | Item::Transition(_), _) => None,
         }
     }
 
@@ -210,6 +219,8 @@ impl MainView {
         let Some(editor) = self.editor.clone().filter(|_| !self.busy) else {
             return;
         };
+        // The edge picture is shown on its own: a transition would mix it with another.
+        let mut exact = None;
         {
             let mut editor = lock(&editor);
             editor.begin_step();
@@ -218,10 +229,10 @@ impl MainView {
                 && let (Item::Clip(id), Some(edge)) = (held.item, held.edge)
                 && let Some(clip) = editor.layout().clip(id)
             {
-                self.playhead = match edge {
-                    Edge::Start => clip.start,
-                    Edge::End => clip.last_moment(),
-                };
+                self.playhead = edge_time(clip, edge);
+                let cuts = editor.film_without_transitions();
+                let exact_time = cuts.layout().clip(id).map(|clip| edge_time(clip, edge));
+                exact = exact_time.map(|time| (cuts, time));
             }
         }
         if let Some(held) = &mut self.strip.trimming {
@@ -233,6 +244,10 @@ impl MainView {
         // and playback goes on.
         if matches!(held.item, Item::Clip(_)) {
             self.set_playhead(self.playhead, window, cx);
+            if let (Some((cuts, time)), Some(transport)) = (exact, &mut self.transport) {
+                transport.set_film(cuts);
+                transport.player.show(time);
+            }
         }
     }
 

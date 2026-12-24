@@ -11,6 +11,9 @@ use std::sync::{Mutex, PoisonError};
 use wgpu::util::DeviceExt as _;
 
 mod backdrop;
+mod transition;
+
+pub(crate) use transition::Scene;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
@@ -118,6 +121,8 @@ struct Gpu {
     blur: wgpu::RenderPipeline,
     /// Lays transparent pictures, such as text, on top.
     over: wgpu::RenderPipeline,
+    /// Draws one film picture changing into another.
+    transition: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
 
@@ -146,6 +151,7 @@ impl Renderer {
             ..Default::default()
         });
         let blur = backdrop::pipeline(&device);
+        let transition = transition::pipeline(&device);
         Ok(Renderer {
             gpu: Some(Gpu {
                 device,
@@ -153,6 +159,7 @@ impl Renderer {
                 pipeline: picture_pipeline,
                 over,
                 blur,
+                transition,
                 sampler,
             }),
             typesetter: Mutex::new(Typesetter::new()),
@@ -179,78 +186,30 @@ impl Renderer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The film picture in `size`: the source in its middle on the background, whole or
-    /// cropped to fill it, with its borders where it leaves room, the overlays on it and
-    /// the text layers on top, both in their order, each with its opacity.
+    /// The film picture in `size`: the clip's scene, the overlays on it and the text
+    /// layers on top, both in their order, each with its opacity.
     pub(crate) fn compose(
         &self,
-        background: [u8; 3],
-        source: Option<Source<'_>>,
+        scene: Scene<'_>,
         overlays: &[Laid<'_>],
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
+        self.render(size, |encoder, target| {
+            self.draw_picture(encoder, target, scene, overlays, texts, size)
+        })
+    }
+
+    /// Has `draw` fill a picture of `size` and reads it back into main memory.
+    fn render(
+        &self,
+        size: Size,
+        draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView) -> Result<(), RenderError>,
+    ) -> Result<Picture, RenderError> {
         let gpu = self.gpu();
-        let limit = gpu.device.limits().max_texture_dimension_2d;
-        let fits = |w: u32, h: u32| w > 0 && h > 0 && w <= limit && h <= limit;
-        if !fits(size.width, size.height) {
+        if !self.fits(size.width, size.height) {
             return Err(RenderError::UnsupportedSize);
         }
-        let mut layer = None;
-        // What the blurred copy behind the picture is made from.
-        let mut behind = None;
-        if let Some(source) = source {
-            let Source {
-                frame,
-                orientation,
-                borders,
-                look,
-                number,
-            } = source;
-            let (width, height) = frame.size();
-            if !fits(width, height) {
-                return Err(RenderError::UnsupportedSize);
-            }
-            let shape = shape(frame, orientation);
-            let filled = fills(shape, size.width as f32 / size.height as f32);
-            let cover = filled || borders == Borders::Crop;
-            let draw = |cover| {
-                let rect = place(shape, cover, size);
-                self.layer(frame, orientation, rect, look, number, size, None)
-            };
-            layer = Some(draw(cover));
-            if !filled && borders == Borders::Blur {
-                behind = Some(draw(true));
-            }
-        }
-        let overlays = overlays
-            .iter()
-            .map(|overlay| {
-                let (width, height) = overlay.frame.size();
-                if !fits(width, height) {
-                    return Err(RenderError::UnsupportedSize);
-                }
-                Ok(self.layer(
-                    overlay.frame,
-                    overlay.orientation,
-                    overlay.rect,
-                    Look::default(),
-                    0,
-                    size,
-                    Some(overlay.opacity),
-                ))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let texts = texts
-            .iter()
-            .map(|&(text, opacity)| {
-                if !fits(text.size.width, text.size.height) {
-                    return Err(RenderError::UnsupportedSize);
-                }
-                Ok(self.text_binding(text, opacity, size))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-
         let extent = wgpu::Extent3d {
             width: size.width,
             height: size.height,
@@ -276,35 +235,7 @@ impl Renderer {
         });
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        let backdrop = behind.map(|copy| self.backdrop(&mut encoder, &copy, size));
-        {
-            let view = target.create_view(&Default::default());
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_colour(background)),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            if let Some(backdrop) = &backdrop {
-                self.draw_backdrop(&mut pass, backdrop);
-            }
-            for bind_group in layer.iter().chain(&overlays) {
-                pass.set_pipeline(&gpu.pipeline);
-                pass.set_bind_group(0, bind_group, &[]);
-                pass.draw(0..4, 0..1);
-            }
-            for bind_group in &texts {
-                pass.set_pipeline(&gpu.over);
-                pass.set_bind_group(0, bind_group, &[]);
-                pass.draw(0..4, 0..1);
-            }
-        }
+        draw(&mut encoder, &target.create_view(&Default::default()))?;
         encoder.copy_texture_to_buffer(
             target.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -342,6 +273,135 @@ impl Renderer {
             bgra,
             hardware_decoder: None,
         })
+    }
+
+    /// Whether the graphics device can hold a picture of this size.
+    fn fits(&self, width: u32, height: u32) -> bool {
+        let limit = self.gpu().device.limits().max_texture_dimension_2d;
+        width > 0 && height > 0 && width <= limit && height <= limit
+    }
+
+    /// Draws what `compose` describes into `target`, a picture of `size`.
+    fn draw_picture(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        scene: Scene<'_>,
+        overlays: &[Laid<'_>],
+        texts: &[(&TextLayer, f32)],
+        size: Size,
+    ) -> Result<(), RenderError> {
+        let gpu = self.gpu();
+        let Scene {
+            background,
+            source,
+            words,
+        } = scene;
+        let mut layer = None;
+        // What the blurred copy behind the picture is made from.
+        let mut behind = None;
+        if let Some(source) = source {
+            let Source {
+                frame,
+                orientation,
+                borders,
+                look,
+                number,
+            } = source;
+            let (width, height) = frame.size();
+            if !self.fits(width, height) {
+                return Err(RenderError::UnsupportedSize);
+            }
+            let shape = shape(frame, orientation);
+            let filled = fills(shape, size.width as f32 / size.height as f32);
+            let cover = filled || borders == Borders::Crop;
+            let draw = |cover| {
+                let rect = place(shape, cover, size);
+                self.layer(frame, orientation, rect, look, number, size, None)
+            };
+            layer = Some(draw(cover));
+            if !filled && borders == Borders::Blur {
+                behind = Some(draw(true));
+            }
+        }
+        let words = words.map(|words| (words, 1.0));
+        let words = self.text_bindings(words.as_slice(), size)?;
+        let overlays = self.overlay_bindings(overlays, size)?;
+        let texts = self.text_bindings(texts, size)?;
+        let backdrop = behind.map(|copy| self.backdrop(encoder, &copy, size));
+        let mut pass = begin_pass(encoder, target, clear_colour(background));
+        if let Some(backdrop) = &backdrop {
+            self.draw_backdrop(&mut pass, backdrop);
+        }
+        if let Some(bind_group) = &layer {
+            pass.set_pipeline(&gpu.pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..4, 0..1);
+        }
+        // The words of a title card are part of the clip, so the overlays lie over them.
+        self.draw_texts(&mut pass, &words);
+        self.draw_overlays(&mut pass, &overlays);
+        self.draw_texts(&mut pass, &texts);
+        Ok(())
+    }
+
+    /// Uploads the pictures of overlays to be laid on a film of size `film`.
+    fn overlay_bindings(
+        &self,
+        overlays: &[Laid<'_>],
+        film: Size,
+    ) -> Result<Vec<wgpu::BindGroup>, RenderError> {
+        overlays
+            .iter()
+            .map(|overlay| {
+                let (width, height) = overlay.frame.size();
+                if !self.fits(width, height) {
+                    return Err(RenderError::UnsupportedSize);
+                }
+                Ok(self.layer(
+                    overlay.frame,
+                    overlay.orientation,
+                    overlay.rect,
+                    Look::default(),
+                    0,
+                    film,
+                    Some(overlay.opacity),
+                ))
+            })
+            .collect()
+    }
+
+    fn draw_overlays(&self, pass: &mut wgpu::RenderPass, overlays: &[wgpu::BindGroup]) {
+        for bind_group in overlays {
+            pass.set_pipeline(&self.gpu().pipeline);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..4, 0..1);
+        }
+    }
+
+    /// Uploads text layers to be drawn over a film of size `film`.
+    fn text_bindings(
+        &self,
+        texts: &[(&TextLayer, f32)],
+        film: Size,
+    ) -> Result<Vec<wgpu::BindGroup>, RenderError> {
+        texts
+            .iter()
+            .map(|&(text, opacity)| {
+                if !self.fits(text.size.width, text.size.height) {
+                    return Err(RenderError::UnsupportedSize);
+                }
+                Ok(self.text_binding(text, opacity, film))
+            })
+            .collect()
+    }
+
+    fn draw_texts(&self, pass: &mut wgpu::RenderPass, texts: &[wgpu::BindGroup]) {
+        for bind_group in texts {
+            pass.set_pipeline(&self.gpu().over);
+            pass.set_bind_group(0, bind_group, &[]);
+            pass.draw(0..4, 0..1);
+        }
     }
 
     /// Uploads a frame and describes how to draw it into `rect`, fractions of the film.
@@ -568,6 +628,26 @@ fn pipeline(
         }),
         multiview_mask: None,
         cache: None,
+    })
+}
+
+/// Starts a pass that draws into `target`, cleared to `colour` first.
+fn begin_pass<'a>(
+    encoder: &'a mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    colour: wgpu::Color,
+) -> wgpu::RenderPass<'a> {
+    encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(colour),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
     })
 }
 
