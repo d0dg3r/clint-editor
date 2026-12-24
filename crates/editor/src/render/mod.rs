@@ -209,12 +209,11 @@ impl Renderer {
             .recv()
             .map_err(|e| lost(&e))?
             .map_err(|e| lost(&e))?;
-        let bgra = slice
-            .get_mapped_range()
-            .chunks(stride as usize)
-            .flat_map(|line| &line[..row as usize])
-            .copied()
-            .collect();
+        // Row by row, so that unoptimised builds also copy whole rows at once.
+        let mut bgra = Vec::with_capacity(row as usize * size.height as usize);
+        for line in slice.get_mapped_range().chunks(stride as usize) {
+            bgra.extend_from_slice(&line[..row as usize]);
+        }
         Ok(Picture {
             size,
             bgra,

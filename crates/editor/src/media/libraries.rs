@@ -47,6 +47,11 @@ pub fn ffmpeg_libraries() -> Vec<Library> {
                 ff::swscale_license(),
                 ff::swscale_configuration(),
             ),
+            library(
+                "swresample",
+                ff::swresample_license(),
+                ff::swresample_configuration(),
+            ),
         ]
     }
 }

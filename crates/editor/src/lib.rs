@@ -1,22 +1,26 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod drivers;
+mod film;
 mod media;
 mod project;
 mod render;
 
+pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
+pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use project::{ClipId, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 
+use film::Machine;
 use media::decoder::Devices;
 use media::video::Video;
 use project::Project;
 use render::Renderer;
-use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// One change to the film.
@@ -70,10 +74,9 @@ impl std::error::Error for PictureError {}
 /// A film being edited.
 pub struct Editor {
     project: Project,
-    videos: HashMap<PathBuf, Video>,
-    decoding: Decoding,
-    devices: Devices,
-    renderer: Renderer,
+    machine: Arc<Machine>,
+    /// Behind `picture_at`, with the decoders of the pictures shown last.
+    pictures: Pictures,
 }
 
 impl Editor {
@@ -83,12 +86,23 @@ impl Editor {
 
     pub fn with_decoding(decoding: Decoding) -> Result<Editor, RenderError> {
         media::quiet_logging();
+        let machine = Arc::new(Machine {
+            renderer: Renderer::new()?,
+            devices: Mutex::new(Devices::default()),
+            decoding,
+        });
+        let nothing = Film {
+            layout: Arc::default(),
+            machine: machine.clone(),
+        };
+        let size = Size {
+            width: 1,
+            height: 1,
+        };
         Ok(Editor {
             project: Project::default(),
-            videos: HashMap::new(),
-            decoding,
-            devices: Devices::default(),
-            renderer: Renderer::new()?,
+            pictures: nothing.pictures(size),
+            machine,
         })
     }
 
@@ -96,15 +110,21 @@ impl Editor {
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
         match edit {
             Edit::AddVideo(path) => {
-                let video =
-                    Video::open(&path, self.decoding, &mut self.devices).map_err(|reason| {
-                        EditError::CannotOpen {
-                            path: path.clone(),
-                            reason,
-                        }
-                    })?;
-                self.project.append_clip(path.clone(), video.length());
-                self.videos.insert(path, video);
+                let video = {
+                    let mut devices = self
+                        .machine
+                        .devices
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    Video::open(&path, self.machine.decoding, &mut devices)
+                }
+                .map_err(|reason| EditError::CannotOpen {
+                    path: path.clone(),
+                    reason,
+                })?;
+                let clip = self.project.append_clip(path.clone(), video.length());
+                self.pictures.set_film(self.film());
+                self.pictures.keep(clip, path, video);
             }
         }
         Ok(())
@@ -114,38 +134,17 @@ impl Editor {
         self.project.layout()
     }
 
+    /// The film as it is now, to play or export it.
+    pub fn film(&self) -> Film {
+        Film {
+            layout: Arc::new(self.project.layout()),
+            machine: self.machine.clone(),
+        }
+    }
+
     /// The picture of the film at a film time. Black where there is no clip.
     pub fn picture_at(&mut self, time: Duration, size: Size) -> Result<Picture, PictureError> {
-        let layout = self.project.layout();
-        let clip = layout
-            .clips
-            .iter()
-            .find(|clip| time >= clip.start && time < clip.start + clip.length);
-        let mut hardware_decoder = None;
-        let source = match clip {
-            Some(clip) => {
-                let video = self.videos.get_mut(&clip.source).expect("opened on import");
-                let frame = video
-                    .frame_at(time - clip.start)
-                    .and_then(|frame| frame.into_renderable())
-                    .ok_or_else(|| PictureError::CannotDecode {
-                        path: clip.source.clone(),
-                    })?;
-                hardware_decoder = video.hardware();
-                Some((frame, video.orientation()))
-            }
-            None => None,
-        };
-        let source = source
-            .as_ref()
-            .map(|(frame, orientation)| (frame, *orientation));
-        let picture = self
-            .renderer
-            .compose(source, size)
-            .map_err(PictureError::Render)?;
-        Ok(Picture {
-            hardware_decoder,
-            ..picture
-        })
+        self.pictures.set_size(size);
+        self.pictures.at(time)
     }
 }

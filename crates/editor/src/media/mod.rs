@@ -1,9 +1,54 @@
 //! Access to media files through the FFmpeg libraries. All unsafe FFmpeg code lives here.
 
+pub mod audio;
 pub mod decoder;
 pub mod frame;
 pub mod libraries;
 pub mod video;
+
+/// An opened file.
+struct Input(*mut ffmpeg_sys_next::AVFormatContext);
+
+impl Input {
+    /// `None` if the file cannot be opened or is not in a known format.
+    fn open(path: &std::path::Path) -> Option<Input> {
+        let name = std::ffi::CString::new(path.to_str()?).ok()?;
+        unsafe {
+            let mut format = std::ptr::null_mut();
+            let opened = ffmpeg_sys_next::avformat_open_input(
+                &mut format,
+                name.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+            );
+            if opened < 0 {
+                return None;
+            }
+            // Closes the file on every early return.
+            let input = Input(format);
+            let found = ffmpeg_sys_next::avformat_find_stream_info(format, std::ptr::null_mut());
+            (found >= 0).then_some(input)
+        }
+    }
+
+    /// Lets the demuxer leave out every stream but `keep`.
+    unsafe fn only(&self, keep: std::ffi::c_int) {
+        unsafe {
+            for index in 0..(*self.0).nb_streams {
+                if index as std::ffi::c_int != keep {
+                    let stream = *(*self.0).streams.add(index as usize);
+                    (*stream).discard = ffmpeg_sys_next::AVDiscard::AVDISCARD_ALL;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for Input {
+    fn drop(&mut self) {
+        unsafe { ffmpeg_sys_next::avformat_close_input(&mut self.0) }
+    }
+}
 
 /// FFmpeg reports progress and file details on standard error; keep only its errors.
 pub fn quiet_logging() {
