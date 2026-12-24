@@ -205,9 +205,6 @@ impl Editor {
         self.project = project;
         self.history = History::default();
         self.file = file;
-        // Fresh decoders: nothing of the other project is read any further.
-        let size = self.pictures.size();
-        self.pictures = self.film().pictures(size);
         self.found.clear();
         let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
         for source in sources {
@@ -215,6 +212,9 @@ impl Editor {
                 self.found.insert(source);
             }
         }
+        // Drops the decoders of the project that is left.
+        self.project_number += 1;
+        self.pictures.set_film(self.film());
         self.saver.set_failed(false);
     }
 

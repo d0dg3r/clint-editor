@@ -1,0 +1,85 @@
+//! Playback in the window: the player with its sound output, and play and pause with the
+//! film time between the preview and the film strip.
+
+use crate::sound::Output;
+use crate::view::MainView;
+use editor::{Film, Player, Size};
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::Button;
+use gpui_kit::*;
+use rust_i18n::t;
+use std::time::Duration;
+
+/// The size the preview is composed in.
+const PREVIEW: Size = Size {
+    width: 1920,
+    height: 1080,
+};
+
+pub struct Transport {
+    // Dropped first: it pulls from the player.
+    pub output: Output,
+    pub player: Player,
+    /// While the playhead is dragged: whether the film was playing before.
+    pub dragging: Option<bool>,
+    /// Whether the film was playing at the last redraw.
+    pub was_playing: bool,
+}
+
+impl Transport {
+    /// Also returns why there is no sound, if so.
+    pub fn new(film: Film) -> (Transport, Option<String>) {
+        let player = Player::new(film, PREVIEW);
+        let (output, silent_because) = Output::open(player.sound_feed());
+        let transport = Transport {
+            output,
+            player,
+            dragging: None,
+            was_playing: false,
+        };
+        (transport, silent_because)
+    }
+
+    /// The play button and where the playhead stands in the film.
+    pub fn controls(&self, position: Duration, cx: &mut Context<MainView>) -> impl IntoElement {
+        let length = self.player.length();
+        let playing = self.player.is_playing() || self.dragging == Some(true);
+        let label = if playing { t!("pause") } else { t!("play") };
+        let play = Button::new("play")
+            .label(label.into_owned())
+            .min_w(px(96.))
+            .disabled(length.is_zero())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(play)
+            .child(div().child(format!("{} / {}", clock(position), clock(length))))
+    }
+}
+
+/// A time as minutes, seconds and tenths, with hours only when there are some.
+fn clock(time: Duration) -> String {
+    let tenths = (time.as_millis() + 50) / 100;
+    let (seconds, tenth) = (tenths / 10, tenths % 10);
+    let (minutes, seconds) = (seconds / 60, seconds % 60);
+    if minutes >= 60 {
+        format!("{}:{:02}:{seconds:02}.{tenth}", minutes / 60, minutes % 60)
+    } else {
+        format!("{minutes}:{seconds:02}.{tenth}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: GPUI has a `test` attribute of its own.
+    use super::{Duration, clock};
+
+    #[test]
+    fn times_are_read_as_minutes_and_seconds() {
+        assert_eq!(clock(Duration::ZERO), "0:00.0");
+        assert_eq!(clock(Duration::from_millis(61_960)), "1:02.0");
+        assert_eq!(clock(Duration::from_secs(3723)), "1:02:03.0");
+    }
+}

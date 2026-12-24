@@ -7,8 +7,8 @@ use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::project::{ClipId, Layout, PlacedClip};
 use crate::render::{Picture, Renderer, Size};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -24,6 +24,7 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
+    /// Also used for thumbnails.
     pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
     pub decoding: Decoding,
@@ -33,6 +34,9 @@ pub(crate) struct Machine {
 #[derive(Clone)]
 pub struct Film {
     pub(crate) layout: Arc<Layout>,
+    /// The originals that were not there; their clips have neither picture nor sound.
+    pub(crate) missing: Arc<HashSet<PathBuf>>,
+    pub(crate) project_number: u64,
     pub(crate) machine: Arc<Machine>,
 }
 
@@ -52,6 +56,18 @@ impl std::fmt::Display for SoundError {
 impl std::error::Error for SoundError {}
 
 impl Film {
+    /// Whether both look and sound the same.
+    pub(crate) fn same_as(&self, other: &Film) -> bool {
+        self.same_project(other)
+            && self.layout.clips == other.layout.clips
+            && self.missing == other.missing
+    }
+
+    /// Whether this is a film of the same opened project as `other`, edited or not.
+    pub(crate) fn same_project(&self, other: &Film) -> bool {
+        self.project_number == other.project_number
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -126,17 +142,16 @@ impl Pictures {
 
     /// Replaces the film, keeping the decoders of clips that are still in it.
     pub fn set_film(&mut self, film: Film) {
+        let same_project = film.same_project(&self.film);
         self.videos.retain(|id, (source, _)| {
-            film.layout
-                .clips
-                .iter()
-                .any(|clip| clip.id == *id && clip.source == *source)
+            same_project
+                && film
+                    .layout
+                    .clips
+                    .iter()
+                    .any(|clip| clip.id == *id && clip.source == *source)
         });
         self.film = film;
-    }
-
-    pub(crate) fn size(&self) -> Size {
-        self.size
     }
 
     pub fn set_size(&mut self, size: Size) {
@@ -167,6 +182,7 @@ impl Pictures {
             .iter()
             .find(|clip| clip.start > time && clip.start <= time + OPEN_AHEAD);
         if let Some(clip) = next.cloned()
+            && !self.film.missing.contains(&clip.source)
             && !self.videos.contains_key(&clip.id)
             && let Ok(video) = self.open(&clip)
         {
@@ -175,11 +191,6 @@ impl Pictures {
             video.frame_at(Duration::ZERO);
             self.videos.insert(clip.id, (clip.source, video));
         }
-    }
-
-    /// Keeps a video that was already opened for `clip`.
-    pub(crate) fn keep(&mut self, clip: ClipId, source: PathBuf, video: Video) {
-        self.videos.insert(clip, (source, video));
     }
 
     fn open(&self, clip: &PlacedClip) -> Result<Video, PictureError> {
@@ -210,6 +221,11 @@ impl Pictures {
         let mut hardware_decoder = None;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => {
+                if self.film.missing.contains(&clip.source) {
+                    return Err(PictureError::Missing {
+                        path: clip.source.clone(),
+                    });
+                }
                 if !self.videos.contains_key(&clip.id) {
                     let video = self.open(clip)?;
                     self.videos.insert(clip.id, (clip.source.clone(), video));
@@ -262,10 +278,11 @@ impl SoundMix {
         let end = start + (out.len() / CHANNELS) as u64;
         let layout = self.film.layout.clone();
         let mut heard = Vec::new();
+        let mut missing = None;
         for clip in &layout.clips {
             let from = sample_of(clip.start);
             let to = sample_of(clip.start + clip.length);
-            if to <= start || from >= end {
+            if to <= start || from >= end || self.film.missing.contains(&clip.source) {
                 continue;
             }
             heard.push(clip.id);
@@ -273,9 +290,8 @@ impl SoundMix {
                 let audio = Audio::open(&clip.source);
                 // A missing file is an error, a file without sound is not.
                 if audio.is_none() && !clip.source.is_file() {
-                    return Err(SoundError {
-                        path: clip.source.clone(),
-                    });
+                    missing.get_or_insert_with(|| clip.source.clone());
+                    continue;
                 }
                 entry.insert(audio);
             }
@@ -287,6 +303,9 @@ impl SoundMix {
             }
         }
         self.audios.retain(|id, _| heard.contains(id));
-        Ok(())
+        match missing {
+            Some(path) => Err(SoundError { path }),
+            None => Ok(()),
+        }
     }
 }

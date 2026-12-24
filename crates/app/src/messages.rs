@@ -2,6 +2,7 @@
 
 use editor::{
     EditError, ExportError, OpenError, PictureError, ProjectError, RenderError, SaveState,
+    SoundError,
 };
 use rust_i18n::t;
 use std::path::{Path, PathBuf};
@@ -46,6 +47,10 @@ pub fn render(error: &RenderError) -> String {
         }
         RenderError::UnsupportedSize => t!("error_picture_size").into_owned(),
     }
+}
+
+pub fn sound(error: &SoundError) -> String {
+    t!("error_sound", file = file_name(&error.path)).into_owned()
 }
 
 pub fn project(error: &ProjectError) -> String {

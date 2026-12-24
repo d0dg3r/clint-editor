@@ -4,8 +4,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod export;
+mod measure;
 mod messages;
+mod sound;
 mod theme;
+mod transport;
 mod view;
 
 use gpui_kit::*;

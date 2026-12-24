@@ -49,10 +49,10 @@ impl MainView {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     // The ruler starts where the window's content does.
                     let time = scale.time(event.position.x - crate::view::MARGIN);
-                    this.set_playhead(time, window, cx);
+                    this.scrub_to(time, cx);
                 }),
             )
             .on_click(|_, _, cx| cx.stop_propagation())

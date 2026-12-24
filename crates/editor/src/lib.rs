@@ -6,6 +6,7 @@ mod files;
 mod film;
 mod history;
 mod media;
+mod playback;
 mod project;
 mod project_file;
 mod render;
@@ -20,6 +21,7 @@ pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
+pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{ClipId, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
@@ -117,6 +119,8 @@ pub struct Editor {
     saver: Saver,
     /// The originals that could be opened; the others are missing.
     found: HashSet<PathBuf>,
+    /// Counts the projects that were opened, so that readers of a film drop their files.
+    project_number: u64,
     machine: Arc<Machine>,
     /// Behind `picture_at`, with the decoders of the pictures shown last.
     pictures: Pictures,
@@ -136,6 +140,8 @@ impl Editor {
         });
         let nothing = Film {
             layout: Arc::default(),
+            missing: Arc::default(),
+            project_number: 0,
             machine: machine.clone(),
         };
         let size = Size {
@@ -149,6 +155,7 @@ impl Editor {
             data_folder: None,
             saver: Saver::new(),
             found: HashSet::new(),
+            project_number: 0,
             pictures: nothing.pictures(size),
             machine,
         })
@@ -207,17 +214,13 @@ impl Editor {
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
             Edit::AddVideo(path) => {
-                let (path, video) = self.import(&path)?;
-                let id = self.project.append_clip(path.clone(), video.length());
-                self.pictures.keep(id, path, video);
+                let (path, length) = self.import(&path)?;
+                let id = self.project.append_clip(path, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertVideo { path, playhead } => {
-                let (path, video) = self.import(&path)?;
-                let id = self
-                    .project
-                    .insert_after(playhead, path.clone(), video.length());
-                self.pictures.keep(id, path, video);
+                let (path, length) = self.import(&path)?;
+                let id = self.project.insert_after(playhead, path, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Delete(Item::Clip(clip)) => {
@@ -235,12 +238,12 @@ impl Editor {
         }
     }
 
-    /// Opens a video to be added, with its path as it is kept.
-    fn import(&mut self, path: &Path) -> Result<(PathBuf, Video), EditError> {
+    /// Opens a video to be added: its path as it is kept, and its length.
+    fn import(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
         let path = absolute(path).unwrap_or_else(|_| path.to_owned());
-        let video = self.open_video(&path)?;
+        let length = self.open_video(&path)?.length();
         self.found.insert(path.clone());
-        Ok((path, video))
+        Ok((path, length))
     }
 
     /// How saving goes. The handle stays valid and needs no access to the editor.
@@ -248,7 +251,7 @@ impl Editor {
         self.saver.status()
     }
 
-    fn open_video(&mut self, path: &Path) -> Result<Video, EditError> {
+    fn open_video(&self, path: &Path) -> Result<Video, EditError> {
         let mut devices = self
             .machine
             .devices
@@ -295,7 +298,7 @@ impl Editor {
 
     /// A maker of small pictures of sources, to be used on another thread.
     pub fn thumbnails(&self) -> Thumbnails {
-        Thumbnails::new(self.machine.renderer.clone())
+        Thumbnails::new(Arc::clone(&self.machine.renderer))
     }
 
     pub fn layout(&self) -> Layout {
@@ -306,6 +309,8 @@ impl Editor {
     pub fn film(&self) -> Film {
         Film {
             layout: Arc::new(self.project.layout()),
+            missing: Arc::new(self.missing().into_iter().collect()),
+            project_number: self.project_number,
             machine: self.machine.clone(),
         }
     }
@@ -317,14 +322,6 @@ impl Editor {
 
     /// The picture of the film at a film time. Black where there is no clip.
     pub fn picture_at(&mut self, time: Duration, size: Size) -> Result<Picture, PictureError> {
-        let layout = self.project.layout();
-        if let Some(clip) = layout.clip_at(time)
-            && !self.found.contains(&clip.source)
-        {
-            return Err(PictureError::Missing {
-                path: clip.source.clone(),
-            });
-        }
         self.pictures.set_size(size);
         self.pictures.at(time)
     }
