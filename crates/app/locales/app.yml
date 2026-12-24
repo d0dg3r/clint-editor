@@ -10,6 +10,18 @@ add_video:
 add_sound:
   en: + Sound
   de: + Ton
+clip_binding:
+  en: Clip
+  de: Clip
+pin_to_clip:
+  en: Pin to clip
+  de: An Clip anheften
+pin_hint:
+  en: The sound moves with its clip and is deleted with it.
+  de: Der Ton wandert mit seinem Clip mit und wird mit ihm gelöscht.
+pin_past_end:
+  en: This sound starts after the end of the film, where there is no clip.
+  de: Dieser Ton beginnt nach dem Filmende, wo es keinen Clip gibt.
 volume:
   en: Volume
   de: Lautstärke

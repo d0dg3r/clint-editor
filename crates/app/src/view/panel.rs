@@ -109,7 +109,7 @@ impl MainView {
                     title: t!("length").into_owned(),
                     body: div().child(seconds(sound.length)).into_any_element(),
                 };
-                let mut sections = vec![length];
+                let mut sections = vec![length, self.pin_section(sound, cx)];
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }
