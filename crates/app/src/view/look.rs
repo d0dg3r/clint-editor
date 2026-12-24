@@ -13,8 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// Three previews side by side fill the panel.
-const PREVIEW_WIDTH: Pixels = px(81.);
-const PREVIEW_HEIGHT: Pixels = px(46.);
+const PREVIEW_WIDTH: Pixels = px(76.);
+const PREVIEW_HEIGHT: Pixels = px(43.);
 
 /// The adjustments in the order of their sliders.
 #[derive(Clone, Copy)]

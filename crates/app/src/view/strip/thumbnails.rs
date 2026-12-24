@@ -109,8 +109,12 @@ impl Cache {
             .pictures
             .iter()
             .filter(|(other, picture)| other.source == key.source && picture.is_some())
-            // Better the right look than the right moment.
-            .min_by_key(|(other, _)| (other.look != key.look, other.millis.abs_diff(key.millis)))
+            // Better the right look than the right moment, and better the right effect than
+            // none, as when a slider has just been moved.
+            .min_by_key(|(other, _)| {
+                let look = (other.look != key.look, other.look.effect != key.look.effect);
+                (look, other.millis.abs_diff(key.millis))
+            })
             .map(|(other, picture)| (other.clone(), picture.clone()));
         if !self.missing.contains(&key) {
             self.missing.push(key);
