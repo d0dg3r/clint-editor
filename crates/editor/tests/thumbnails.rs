@@ -56,3 +56,26 @@ fn a_file_that_is_gone_gives_no_thumbnail() {
         Err(PictureError::CannotDecode { path: file })
     );
 }
+
+/// Each open video holds a decoder's memory, and on Windows its file stays locked.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_the_last_two_videos_stay_open() {
+    let dir = common::folder("thumbnail_open");
+    let mut thumbnails = Editor::new().unwrap().thumbnails();
+    for number in 0..4 {
+        let file = dir.join(format!("{number}.mp4"));
+        common::video(&file, (64, 36), 5, common::H264, |_, _, _| common::RED);
+        thumbnails
+            .picture(&file, Duration::ZERO, 0, Look::default(), SMALL)
+            .unwrap();
+    }
+
+    let open: std::collections::BTreeSet<_> = std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|entry| std::fs::read_link(entry.unwrap().path()).ok())
+        .filter(|file| file.starts_with(&dir))
+        .filter_map(|file| file.file_name().map(|name| name.to_owned()))
+        .collect();
+    assert_eq!(open, ["2.mp4".into(), "3.mp4".into()].into());
+}

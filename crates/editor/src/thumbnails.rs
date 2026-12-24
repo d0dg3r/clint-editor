@@ -7,21 +7,24 @@ use crate::media::video::Video;
 use crate::render::{Renderer, Scene, Source};
 use crate::text::Setting;
 use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+/// How many videos stay open.
+const KEPT: usize = 2;
+
 pub struct Thumbnails {
     renderer: Arc<Renderer>,
-    videos: HashMap<PathBuf, Video>,
+    /// The videos asked for last, the latest at the end.
+    videos: Vec<(PathBuf, Video)>,
 }
 
 impl Thumbnails {
     pub(crate) fn new(renderer: Arc<Renderer>) -> Thumbnails {
         Thumbnails {
             renderer,
-            videos: HashMap::new(),
+            videos: Vec::new(),
         }
     }
 
@@ -70,21 +73,26 @@ impl Thumbnails {
         let cannot = || PictureError::CannotDecode {
             path: source.to_owned(),
         };
-        if !self.videos.contains_key(source) {
-            // The CPU does: the graphics card is left to the preview.
-            let video = Video::open(source, Decoding::CpuOnly, &mut Devices::default())
-                .map_err(|_| cannot())?;
-            self.videos.insert(source.to_owned(), video);
-        }
-        let video = self.videos.get_mut(source).expect("just opened");
+        let mut video = match self.videos.iter().position(|(path, _)| path == source) {
+            Some(index) => self.videos.remove(index).1,
+            None => {
+                // The CPU does: the graphics card is left to the preview.
+                Video::open(source, Decoding::CpuOnly, &mut Devices::default())
+                    .map_err(|_| cannot())?
+            }
+        };
         let frame = video
             .frame_at(time)
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
         let orientation = video.orientation().turned(rotation);
-        // A photo needs no decoder to be kept, and its picture is large.
-        if video.is_photo() {
-            self.videos.remove(source);
+        // A decoder costs much memory and keeps its file open, so only a few stay. A photo
+        // needs none, and one that could not be read is opened anew.
+        if !video.is_photo() && !video.failed() {
+            if self.videos.len() >= KEPT {
+                self.videos.remove(0);
+            }
+            self.videos.push((source.to_owned(), video));
         }
         let number = Film::frame_of(time);
         looks
