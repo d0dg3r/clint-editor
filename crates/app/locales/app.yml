@@ -5,8 +5,8 @@ window_title:
   en: Clint
   de: Clint
 add_video:
-  en: Add videos and photos
-  de: Videos & Fotos hinzufügen
+  en: + Videos & photos
+  de: + Videos & Fotos
 play:
   en: Play
   de: Abspielen
