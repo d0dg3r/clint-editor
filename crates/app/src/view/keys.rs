@@ -6,10 +6,11 @@ use gpui_kit::*;
 pub const CONTEXT: &str = "Editor";
 const OUTSIDE_TEXT: Option<&str> = Some("Editor && !Input");
 
-gpui_kit::actions!(clint, [DeleteSelected, Undo, Redo, Deselect]);
+gpui_kit::actions!(clint, [DeleteSelected, Undo, Redo, Deselect, Split]);
 
 pub fn bind(cx: &mut App) {
     cx.bind_keys([
+        KeyBinding::new("s", Split, OUTSIDE_TEXT),
         KeyBinding::new("delete", DeleteSelected, OUTSIDE_TEXT),
         KeyBinding::new("backspace", DeleteSelected, OUTSIDE_TEXT),
         KeyBinding::new("ctrl-z", Undo, OUTSIDE_TEXT),

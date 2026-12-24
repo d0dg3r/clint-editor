@@ -89,7 +89,7 @@ impl MainView {
         self.preview.wanted = false;
         self.preview.working = true;
         // At the very end the last picture stays.
-        let last = self.layout.length.saturating_sub(Duration::from_millis(33));
+        let last = self.layout.length.saturating_sub(Duration::from_millis(1));
         let time = self.playhead.min(last);
         let task = cx.background_executor().spawn(async move {
             lock(&editor)

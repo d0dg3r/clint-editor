@@ -14,7 +14,7 @@ pub use files::ProjectError;
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
-pub use project::{ClipId, Item, Layout, PlacedClip};
+pub use project::{ClipId, Edge, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use thumbnails::Thumbnails;
@@ -39,6 +39,16 @@ pub enum Edit {
     InsertVideo { path: PathBuf, playhead: Duration },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
+    /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
+    /// the start of its source, where that end lies afterwards. It stays within the source
+    /// and leaves a clip that can still be seen.
+    Trim {
+        clip: ClipId,
+        edge: Edge,
+        to: Duration,
+    },
+    /// Cuts the clip shown at a film time in two. The second part is what the edit adds.
+    Split { at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
     /// Says where a missing original is now. Other missing originals from the same folder
@@ -55,6 +65,9 @@ pub enum EditError {
     },
     /// What the edit was to change is not in the film any more.
     Gone,
+    /// There is no clip to split at this film time, or one of the two parts would be too
+    /// short.
+    NoRoomToSplit,
 }
 
 impl std::fmt::Display for EditError {
@@ -64,6 +77,7 @@ impl std::fmt::Display for EditError {
                 write!(f, "cannot open {}: {reason:?}", path.display())
             }
             EditError::Gone => write!(f, "no longer part of the film"),
+            EditError::NoRoomToSplit => write!(f, "no room to split here"),
         }
     }
 }
@@ -199,6 +213,16 @@ impl Editor {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::Trim { clip, edge, to } => {
+                self.project
+                    .trim_clip(clip, edge, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Split { at } => {
+                let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
+                Ok(Some(Item::Clip(id)))
+            }
             Edit::MoveClip { clip, to } => {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
                 Ok(None)
@@ -287,7 +311,7 @@ impl Editor {
                             path: clip.source.clone(),
                         })?;
                 let frame = video
-                    .frame_at(time - clip.start)
+                    .frame_at(clip.content_at(time))
                     .and_then(|frame| frame.into_renderable())
                     .ok_or_else(|| PictureError::CannotDecode {
                         path: clip.source.clone(),
