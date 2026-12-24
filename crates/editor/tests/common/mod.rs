@@ -82,10 +82,8 @@ pub fn video_at(
         stdin.write_all(&picture).unwrap();
     }
     drop(stdin);
-    assert!(
-        child.wait().unwrap().success(),
-        "ffmpeg failed for {path:?}"
-    );
+    let status = child.wait().unwrap();
+    assert!(status.success(), "ffmpeg failed for {path:?}: {status}");
 }
 
 /// Four differently coloured quarters, so turned or mirrored pictures are noticed:
