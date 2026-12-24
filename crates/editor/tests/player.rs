@@ -317,6 +317,29 @@ fn another_project_starts_at_its_beginning() {
 }
 
 #[test]
+fn no_picture_of_the_old_film_appears_after_a_change() {
+    let (mut editor, old) = two_clips("late_picture");
+    let first = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    let new = editor.film();
+    let mut player = Player::new(old.clone(), SMALL);
+
+    // The change arrives at different moments while the old picture is being made.
+    for step in 0..40 {
+        player.set_film(old.clone());
+        player.show(Film::frame_time(1 + step % 25));
+        std::thread::sleep(Duration::from_micros(250 * step));
+        player.set_film(new.clone());
+
+        while player.is_busy() {
+            let late = player.take_picture();
+            assert!(late.is_none(), "a picture of the old film at step {step}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[test]
 fn after_an_edit_the_exact_picture_follows_at_once() {
     let (_editor, film) = two_clips("show");
     let mut player = Player::new(film, SMALL);

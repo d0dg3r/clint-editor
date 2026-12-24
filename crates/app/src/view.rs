@@ -3,6 +3,7 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 pub mod keys;
+mod media;
 mod panel;
 mod preview;
 mod project;
@@ -46,6 +47,7 @@ pub struct MainView {
     sound_problem: Option<String>,
     strip: strip::Strip,
     title_card: title_card::TitleCardControls,
+    length_slider: media::LengthSlider,
     message: Option<String>,
     /// An action is being carried out.
     busy: bool,
@@ -130,6 +132,7 @@ impl MainView {
             sound_problem,
             strip,
             title_card: title_card::TitleCardControls::new(window, cx),
+            length_slider: media::LengthSlider::new(window, cx),
             message,
             busy: false,
             export: None,
@@ -670,6 +673,7 @@ impl Render for MainView {
             self.focus.focus(window, cx);
         }
         self.sync_title_card(window, cx);
+        self.sync_length_slider(window, cx);
         let middle = div()
             .flex_1()
             .min_h_0()
@@ -692,6 +696,11 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))
+            // Files from the file manager, wherever they are let go.
+            .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
+                this.add_files(files.paths().to_vec(), window, cx)
+            }))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
             .size_full()
             .flex()
             .flex_col()

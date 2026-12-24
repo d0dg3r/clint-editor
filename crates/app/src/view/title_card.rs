@@ -1,17 +1,14 @@
 //! Title cards in the window: adding one, and its settings in the panel.
 
 use super::panel::Section;
-use super::strip::seconds;
 use super::{MainView, lock};
 use crate::messages;
-use editor::{ClipId, ClipKind, Edit, PlacedClip, SHOWN_LENGTH, TextStyle, TitleCard};
+use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::*;
 use rust_i18n::t;
-use std::time::Duration;
 
 /// The colours offered for the background; a new card has the first.
 const BACKGROUNDS: [[u8; 3]; 6] = [
@@ -22,49 +19,29 @@ const BACKGROUNDS: [[u8; 3]; 6] = [
     [0xc7, 0x9a, 0x3b],
     [0x16, 0x1a, 0x1d],
 ];
-/// The shortest length the slider offers and its steps, in seconds.
-const SHORTEST: f32 = 1.0;
-const STEP: f32 = 0.5;
-
 /// The controls of the panel that keep a state of their own.
 pub struct TitleCardControls {
     text: Entity<TextareaState>,
-    length: Entity<SliderState>,
-    /// What the controls were last set to.
-    shown: Option<(ClipId, String, Duration)>,
-    /// Typing or a slider movement is under way, which is one undo step.
+    /// What the text field was last set to.
+    shown: Option<(ClipId, String)>,
+    /// Typing is under way, which is one undo step.
     adjusting: bool,
-    _events: [Subscription; 2],
+    _events: Subscription,
 }
 
 impl TitleCardControls {
     pub fn new(window: &mut Window, cx: &mut Context<MainView>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6));
-        let longest = SHOWN_LENGTH.end().as_secs_f32();
-        let length = cx.new(|_| SliderState::new().min(SHORTEST).max(longest).step(STEP));
-        let events = [
-            cx.subscribe_in(&text, window, |this, text, event, window, cx| match event {
-                InputEvent::Change => {
-                    let text = text.read(cx).value().to_string();
-                    this.change_card(window, cx, |card| card.text = text);
-                }
-                InputEvent::Blur => this.end_adjusting(window, cx),
-                _ => {}
-            }),
-            cx.subscribe_in(&length, window, |this, _, event, window, cx| match event {
-                SliderEvent::Change(value) => {
-                    let length = Duration::from_secs_f32(value.end());
-                    if let Some((clip, _)) = this.selected_card() {
-                        let clip = clip.id;
-                        this.adjust(Edit::SetLength { clip, length }, window, cx);
-                    }
-                }
-                SliderEvent::Release(_) => this.end_adjusting(window, cx),
-            }),
-        ];
+        let events = cx.subscribe_in(&text, window, |this, text, event, window, cx| match event {
+            InputEvent::Change => {
+                let text = text.read(cx).value().to_string();
+                this.change_card(window, cx, |card| card.text = text);
+            }
+            InputEvent::Blur => this.end_adjusting(window, cx),
+            _ => {}
+        });
         Self {
             text,
-            length,
             shown: None,
             adjusting: false,
             _events: events,
@@ -99,7 +76,7 @@ impl MainView {
         }
     }
 
-    /// Applies an edit that belongs to the typing or slider movement under way.
+    /// Applies an edit that belongs to the typing under way.
     fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
@@ -124,7 +101,7 @@ impl MainView {
         }
     }
 
-    /// Ends the undo step of typing or of a slider movement, if one is open.
+    /// Ends the undo step of typing, if one is open.
     pub(super) fn end_adjusting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.title_card.adjusting)
             && let Some(editor) = self.editor.clone()
@@ -165,25 +142,21 @@ impl MainView {
         self.end_adjusting(window, cx);
     }
 
-    /// Brings the text field and the slider up to date with the selected card. Call before
-    /// each drawing of the panel.
+    /// Brings the text field up to date with the selected card. Call before each drawing of
+    /// the panel.
     pub(super) fn sync_title_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = self
             .selected_card()
-            .map(|(clip, card)| (clip.id, card.text.clone(), clip.length));
+            .map(|(clip, card)| (clip.id, card.text.clone()));
         if now == self.title_card.shown {
             return;
         }
-        if let Some((_, text, length)) = &now {
+        if let Some((_, text)) = &now {
             self.title_card.text.update(cx, |state, cx| {
                 // Setting what is there already would move the cursor.
                 if state.value() != text.as_str() {
                     state.set_value(text.clone(), window, cx);
                 }
-            });
-            let length = length.as_secs_f32();
-            self.title_card.length.update(cx, |state, cx| {
-                state.set_value(length, window, cx);
             });
         }
         self.title_card.shown = now;
@@ -192,7 +165,6 @@ impl MainView {
     /// The panel's sections for a title card.
     pub(super) fn title_card_sections(
         &self,
-        clip: &PlacedClip,
         card: &TitleCard,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
@@ -236,16 +208,6 @@ impl MainView {
                 }))
         });
         let swatches = div().flex().flex_wrap().gap_2().children(swatches);
-        let length = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .child(
-                div()
-                    .flex_1()
-                    .child(Slider::new(&self.title_card.length).disabled(self.busy)),
-            )
-            .child(seconds(clip.length));
         let section = |title: String, body: AnyElement| Section { title, body };
         vec![
             section(
@@ -254,7 +216,6 @@ impl MainView {
             ),
             section(t!("style").into_owned(), styles.into_any_element()),
             section(t!("background").into_owned(), swatches.into_any_element()),
-            section(t!("length").into_owned(), length.into_any_element()),
         ]
     }
 }

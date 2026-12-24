@@ -6,6 +6,7 @@ use super::strip::{clip_name, seconds};
 use editor::{ClipKind, Item};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -66,15 +67,27 @@ impl MainView {
         match selection {
             Item::Clip(id) => {
                 let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
-                if let ClipKind::TitleCard(card) = &clip.kind {
-                    let sections = self.title_card_sections(clip, card, cx);
-                    return Some((t!("title_card").into_owned(), sections));
-                }
                 let length = Section {
                     title: t!("length").into_owned(),
-                    body: div().child(seconds(clip.length)).into_any_element(),
+                    body: div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(seconds(clip.length))
+                        .children(match clip.kind {
+                            ClipKind::Video { .. } => None,
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
+                        })
+                        .into_any_element(),
                 };
-                Some((clip_name(clip), vec![length]))
+                let ClipKind::TitleCard(card) = &clip.kind else {
+                    return Some((clip_name(clip), vec![length]));
+                };
+                let mut sections = self.title_card_sections(card, cx);
+                sections.push(length);
+                Some((t!("title_card").into_owned(), sections))
             }
         }
     }
