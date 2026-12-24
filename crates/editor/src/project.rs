@@ -5,6 +5,7 @@ use crate::framing::fills;
 use crate::look::Look;
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::sounds::{self, Levels, PlacedSound, Sound};
+use crate::speed::Speed;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
 use crate::{AspectRatio, Borders, EditError, Size};
@@ -69,6 +70,9 @@ struct Clip {
     levels: Levels,
     #[serde(default)]
     look: Look,
+    /// `Speed::Normal` for a photo or title card, which have none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    speed: Speed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -263,6 +267,8 @@ pub struct PlacedClip {
     /// Quarter turns clockwise, 0 to 3.
     pub rotation: u8,
     pub look: Look,
+    /// How fast a video plays.
+    pub speed: Speed,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -276,14 +282,19 @@ impl PlacedClip {
     /// counts as the clip's start (ADR 0001).
     pub fn film_time(&self, point: Duration) -> Duration {
         match point.checked_sub(self.content.start) {
-            Some(into) if point < self.content.end => self.start + into,
+            Some(into) if point < self.content.end => self.start + self.film_length(into),
             _ => self.start,
         }
     }
 
     /// How much content goes by in a length of film time.
     pub fn content_length(&self, length: Duration) -> Duration {
-        length
+        self.speed.content_length(length)
+    }
+
+    /// How long it takes to show a length of content.
+    pub fn film_length(&self, content: Duration) -> Duration {
+        self.speed.film_length(content)
     }
 
     /// The film time just after the clip, where the next one starts.
@@ -324,9 +335,11 @@ impl Layout {
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
         let texts = self.texts.iter().filter(|text| text.clip == clip);
         let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
+        let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
         texts
             .map(|text| Item::Text(text.id))
             .chain(overlays.map(|overlay| Item::Overlay(overlay.id)))
+            .chain(pinned.map(|sound| Item::Sound(sound.id)))
             .collect()
     }
 
@@ -385,6 +398,7 @@ impl Project {
             rotation: 0,
             levels: Levels::default(),
             look: Look::default(),
+            speed: Speed::default(),
         };
         self.main_track.insert(at, clip);
         id
@@ -442,8 +456,14 @@ impl Project {
 
     /// The anchors of everything that has one.
     fn anchors_mut(&mut self) -> impl Iterator<Item = &mut Anchor> {
+        let pins = self
+            .sounds
+            .iter_mut()
+            .filter_map(|sound| sound.pin.as_mut());
         let texts = self.texts.iter_mut().map(|text| &mut text.anchor);
-        texts.chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
+        texts
+            .chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
+            .chain(pins)
     }
 
     /// Removes everything that belongs to a clip.
@@ -451,6 +471,8 @@ impl Project {
         self.texts.retain(|text| text.anchor.clip() != clip);
         self.overlays
             .retain(|overlay| overlay.anchor.clip() != clip);
+        self.sounds
+            .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
     }
 
     pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
@@ -594,6 +616,17 @@ impl Project {
         Some(())
     }
 
+    /// Lets a video play slower or faster. `None` if there is no video with this name.
+    pub(crate) fn set_speed(&mut self, id: ClipId, speed: Speed) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        if clip.is_still() {
+            return None;
+        }
+        clip.speed = speed;
+        Some(())
+    }
+
     /// How a clip looks, to change it. `None` if there is no such clip.
     pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
         let index = self.index_of(id)?;
@@ -626,7 +659,7 @@ impl Project {
         };
         for clip in &self.main_track {
             let content = clip.content();
-            let length = content.end - content.start;
+            let length = clip.speed.film_length(content.end - content.start);
             layout.clips.push(PlacedClip {
                 id: clip.id,
                 kind: clip.kind.clone(),
@@ -639,11 +672,12 @@ impl Project {
                 rotation: clip.rotation % 4,
                 levels: clip.levels.within(length),
                 look: clip.look,
+                speed: clip.speed,
             });
             layout.length += length;
         }
         layout.texts = texts::place(&self.texts, &layout);
-        layout.sounds = sounds::place(&self.sounds);
+        layout.sounds = sounds::place(&self.sounds, &layout);
         layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }

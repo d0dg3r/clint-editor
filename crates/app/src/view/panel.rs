@@ -97,6 +97,7 @@ impl MainView {
                 let mut sections = vec![length];
                 sections.extend(self.framing_sections(&clip, cx));
                 if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.push(self.speed_section(&clip, cx));
                     sections.extend(self.level_sections(clip.levels));
                 }
                 let look = self.look_sections(&clip, window, cx);
@@ -109,7 +110,7 @@ impl MainView {
                     title: t!("length").into_owned(),
                     body: div().child(seconds(sound.length)).into_any_element(),
                 };
-                let mut sections = vec![length];
+                let mut sections = vec![length, self.pin_section(sound, cx)];
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }

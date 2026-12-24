@@ -70,7 +70,8 @@ impl Cache {
     }
 
     /// The pictures that fill this width with a part of a clip's source, each showing the
-    /// source where it lies, turned and looking as the clip does.
+    /// source where it lies, turned and looking as the clip does. `scale` is that of the
+    /// source.
     pub fn tiles(
         &mut self,
         clip: &PlacedClip,

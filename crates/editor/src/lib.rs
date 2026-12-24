@@ -18,6 +18,7 @@ mod project_file;
 mod render;
 mod saver;
 mod sounds;
+mod speed;
 mod text;
 mod texts;
 mod thumbnails;
@@ -43,6 +44,7 @@ pub use project::{
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use speed::Speed;
 pub use text::TextStyle;
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
@@ -74,7 +76,11 @@ pub enum Edit {
     InsertVideo { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
-    /// Gives a sound another film time to start at.
+    /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
+    /// lets it keep its film time again. Neither moves the sound.
+    PinSound { sound: SoundId, pinned: bool },
+    /// Gives a sound another film time to start at. A pinned one belongs to the clip there
+    /// afterwards.
     MoveSound { sound: SoundId, to: Duration },
     /// Shortens or lengthens a sound at one end: `to` is the time from the start of its
     /// source where that end lies afterwards. What stays keeps its film time.
@@ -143,6 +149,8 @@ pub enum Edit {
     SetBorders { clip: ClipId, borders: Borders },
     /// Turns a video or photo by a quarter clockwise.
     Rotate { clip: ClipId },
+    /// Lets a video play slower or faster. What is trimmed stays as it is.
+    SetSpeed { clip: ClipId, speed: Speed },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -166,7 +174,7 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
-    /// There is no clip that a text or overlay could belong to.
+    /// There is no clip that a text, an overlay or a pinned sound could belong to.
     NoClip,
 }
 
@@ -363,6 +371,10 @@ impl Editor {
                 self.project.rotate(clip).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::SetSpeed { clip, speed } => {
+                self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
                 Ok(None)
@@ -435,6 +447,10 @@ impl Editor {
             }
             Edit::Delete(Item::Sound(sound)) => {
                 self.project.delete_sound(sound).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::PinSound { sound, pinned } => {
+                self.project.pin_sound(sound, pinned)?;
                 Ok(None)
             }
             Edit::MoveSound { sound, to } => {

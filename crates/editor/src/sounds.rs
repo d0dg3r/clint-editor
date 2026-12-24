@@ -1,8 +1,9 @@
 //! Sounds: recordings at their own film time next to the main track, and how loud they and
 //! the clips are. Pure data and rules, like the rest of the project model.
 
-use crate::anchor::lanes;
-use crate::project::{Edge, Item, Project, SoundId, microseconds};
+use crate::EditError;
+use crate::anchor::{Anchor, lanes};
+use crate::project::{ClipId, Edge, Item, Layout, Project, SoundId, microseconds};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -61,7 +62,8 @@ pub(crate) struct Sound {
     /// The length of the whole source.
     #[serde(rename = "source_length_us", with = "microseconds")]
     source_length: Duration,
-    /// Where it starts in film time, whatever happens to the clips.
+    /// Where it starts in film time, whatever happens to the clips. Not used while `pin`
+    /// is there.
     #[serde(rename = "start_us", with = "microseconds")]
     start: Duration,
     /// The part of the source that is heard.
@@ -71,6 +73,9 @@ pub(crate) struct Sound {
     to: Duration,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    /// A pinned sound starts where this point of its anchor clip is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pin: Option<Anchor>,
 }
 
 impl Sound {
@@ -86,6 +91,8 @@ impl Sound {
 pub struct PlacedSound {
     pub id: SoundId,
     pub source: PathBuf,
+    /// The anchor clip of a pinned sound.
+    pub clip: Option<ClipId>,
     /// Where it starts in film time.
     pub start: Duration,
     /// How long it lasts. What lies past the film's end is not heard.
@@ -106,16 +113,19 @@ impl PlacedSound {
 }
 
 /// The sounds with the lanes they are shown in: each takes the first one that is free.
-pub(crate) fn place(sounds: &[Sound]) -> Vec<PlacedSound> {
+pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
     let mut placed: Vec<PlacedSound> = sounds
         .iter()
         .map(|sound| {
             let content = sound.content();
             let length = content.end - content.start;
+            // A damaged project file may name a clip that is not there.
+            let pinned = sound.pin.and_then(|pin| pin.place(layout));
             PlacedSound {
                 id: sound.id,
                 source: sound.source.clone(),
-                start: sound.start,
+                clip: pinned.map(|(clip, _)| clip.id),
+                start: pinned.map_or(sound.start, |(_, start)| start),
                 length,
                 content,
                 source_length: sound.source_length,
@@ -147,6 +157,7 @@ impl Project {
             from: Duration::ZERO,
             to: length,
             levels: Levels::default(),
+            pin: None,
         });
         id
     }
@@ -155,26 +166,80 @@ impl Project {
         self.sounds.iter_mut().find(|sound| sound.id == id)
     }
 
-    /// `None` if there is no such sound.
+    /// Pins a sound to the clip it starts over, or lets go of it. It stays where it is.
+    pub(crate) fn pin_sound(&mut self, id: SoundId, pinned: bool) -> Result<(), EditError> {
+        let layout = self.layout();
+        let placed = layout.sounds.iter().find(|sound| sound.id == id);
+        let placed = placed.ok_or(EditError::Gone)?;
+        // Pinning again would forget a point that is trimmed away.
+        if pinned == placed.clip.is_some() {
+            return Ok(());
+        }
+        let pin = if pinned {
+            // Past the end of the film there is no clip below it: it would have to move.
+            if placed.start >= layout.length {
+                return Err(EditError::NoClip);
+            }
+            Anchor::at(&layout, placed.start)
+        } else {
+            None
+        };
+        let start = placed.start;
+        let sound = self.sound_mut(id).ok_or(EditError::Gone)?;
+        sound.start = start;
+        sound.pin = pin;
+        Ok(())
+    }
+
+    /// A pinned sound belongs to the clip it then starts over. `None` if there is no such
+    /// sound.
     pub(crate) fn move_sound(&mut self, id: SoundId, to: Duration) -> Option<()> {
-        self.sound_mut(id)?.start = microsecond(to);
+        let layout = self.layout();
+        let placed = layout.sounds.iter().find(|sound| sound.id == id)?;
+        let to = microsecond(to);
+        // Anchoring it where it is would forget a point that is trimmed away.
+        if to == placed.start {
+            return Some(());
+        }
+        let sound = self.sound_mut(id)?;
+        if placed.clip.is_some() {
+            sound.pin = Anchor::at(&layout, to);
+        } else {
+            sound.start = to;
+        }
         Some(())
     }
 
     /// Moves one end of the part that is heard to the time `to` of the source. What stays
     /// keeps its film time. `None` if there is no such sound.
     pub(crate) fn trim_sound(&mut self, id: SoundId, edge: Edge, to: Duration) -> Option<()> {
+        let layout = self.layout();
+        let placed = layout.sounds.iter().find(|sound| sound.id == id)?;
         let sound = self.sound_mut(id)?;
         let to = microsecond(to);
         let content = sound.content();
         match edge {
             Edge::Start => {
-                let latest = content.end.saturating_sub(SHORTEST).max(content.start);
+                let mut latest = content.end.saturating_sub(SHORTEST).max(content.start);
+                // A pinned sound cannot start later than the film's last moment.
+                if placed.clip.is_some()
+                    && let Some(clip) = layout.clips.last()
+                {
+                    let room = clip.last_moment().saturating_sub(placed.start);
+                    latest = latest.min(content.start + room);
+                }
                 // No sound starts before the film does.
-                let earliest = content.start.saturating_sub(sound.start);
+                let earliest = content.start.saturating_sub(placed.start);
                 sound.from = to.clamp(earliest, latest);
-                sound.start = (sound.start + sound.from).saturating_sub(content.start);
                 sound.to = content.end;
+                if sound.from != content.start {
+                    let start = (placed.start + sound.from).saturating_sub(content.start);
+                    if placed.clip.is_some() {
+                        sound.pin = Anchor::at(&layout, start);
+                    } else {
+                        sound.start = start;
+                    }
+                }
             }
             Edge::End => {
                 let earliest = (content.start + SHORTEST).min(content.end);
