@@ -6,6 +6,7 @@
 #   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
 #                           sleep N | scheme (flip light and dark)
 #   PORTAL_FILES=/a.mp4     what the file dialog returns
+#   PORTAL_SAVE=/film.mp4   what the save dialog returns
 #   PORTAL_SCHEME=1|2       dark (default) or light
 #   APP_LANG=de_DE.UTF-8    system language of the app
 # Needs Xvfb, xdotool, ImageMagick, dbus-daemon, python-dbus and python-gobject.

@@ -1,6 +1,6 @@
 //! Turns the editor's errors into sentences for the user.
 
-use editor::{EditError, OpenError, PictureError, RenderError};
+use editor::{EditError, ExportError, OpenError, PictureError, RenderError};
 use rust_i18n::t;
 use std::path::Path;
 
@@ -42,4 +42,19 @@ pub fn render(error: &RenderError) -> String {
         }
         RenderError::UnsupportedSize => t!("error_picture_size").into_owned(),
     }
+}
+
+pub fn export(error: &ExportError, target: &Path) -> String {
+    // The details are for the one who looks into it; the sentence says what to do.
+    eprintln!("export: {error}");
+    match error {
+        ExportError::EmptyFilm => t!("error_empty_film"),
+        ExportError::TargetIsSource => t!("error_target_is_source", file = file_name(target)),
+        ExportError::NoProgram => t!("error_no_ffmpeg"),
+        ExportError::NoEncoder => t!("error_no_encoder"),
+        ExportError::CannotWrite { .. } => t!("error_cannot_write", file = file_name(target)),
+        ExportError::Picture(error) => return picture(error),
+        ExportError::Encoding { .. } | ExportError::Cancelled => t!("error_export"),
+    }
+    .into_owned()
 }

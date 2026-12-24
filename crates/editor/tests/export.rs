@@ -1,0 +1,301 @@
+mod common;
+
+use common::{BLUE, RED};
+use editor::{Edit, Editor, ExportError, PictureError, Size};
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+const FULL_HD: Size = Size {
+    width: 1920,
+    height: 1080,
+};
+
+/// The `ffmpeg` program of the pinned build.
+fn ffmpeg() -> std::path::PathBuf {
+    Path::new(env!("FFMPEG_DIR"))
+        .join("bin")
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// A film of three seconds: two seconds of quarters, then one second of blue.
+fn film(dir: &Path) -> Editor {
+    let (first, second) = (dir.join("quarters.mp4"), dir.join("blue.mp4"));
+    common::video(
+        &first,
+        (320, 180),
+        60,
+        common::H264,
+        |frame, x, y| match common::quarters(320, 180)(frame, x, y) {
+            // A grey bar that moves, so a picture at the wrong time is noticed.
+            _ if x >= frame * 5 && x < frame * 5 + 20 => [128; 3],
+            colour => colour,
+        },
+    );
+    common::video(&second, (320, 180), 30, common::H264, |_, _, _| BLUE);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(first)).unwrap();
+    editor.apply(Edit::AddVideo(second)).unwrap();
+    editor
+}
+
+fn export(editor: &Editor, target: &Path) {
+    editor
+        .export(target)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {})
+        .unwrap();
+}
+
+/// What `ffprobe` says about one entry, one line per value.
+fn probe(file: &Path, stream: &str, entries: &str) -> String {
+    let output = common::tool("ffprobe")
+        .args(["-count_frames", "-select_streams", stream])
+        .args(["-show_entries", entries, "-of", "default=nw=1"])
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "ffprobe failed for {file:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[track_caller]
+fn assert_has(report: &str, line: &str) {
+    assert!(
+        report.lines().any(|l| l == line),
+        "no line {line} in:\n{report}"
+    );
+}
+
+/// One picture of a file as `ffmpeg` decodes it, red, green, blue.
+fn decoded(file: &Path, frame: u32) -> Vec<u8> {
+    let output = common::tool("ffmpeg")
+        .arg("-i")
+        .arg(file)
+        .args([
+            "-vf",
+            &format!("select=eq(n\\,{frame}),scale=in_color_matrix=bt709:in_range=tv"),
+        ])
+        .args(["-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout.len(), 1920 * 1080 * 3, "no frame {frame}");
+    output.stdout
+}
+
+#[test]
+fn a_film_is_exported_in_full_hd_with_h264_and_sound() {
+    let dir = common::folder("export");
+    let mut editor = film(&dir);
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let video = probe(
+        &target,
+        "v",
+        "stream=codec_name,width,height,r_frame_rate,nb_read_frames,pix_fmt,color_space",
+    );
+    assert_has(&video, "codec_name=h264");
+    assert_has(&video, "width=1920");
+    assert_has(&video, "height=1080");
+    assert_has(&video, "r_frame_rate=30/1");
+    assert_has(&video, "nb_read_frames=90");
+    assert_has(&video, "pix_fmt=yuv420p");
+    assert_has(&video, "color_space=bt709");
+    let sound = probe(
+        &target,
+        "a",
+        "stream=codec_name,sample_rate,channels:format=duration",
+    );
+    assert_has(&sound, "codec_name=aac");
+    assert_has(&sound, "sample_rate=48000");
+    assert_has(&sound, "channels=2");
+    let duration: f64 = sound
+        .lines()
+        .find_map(|l| l.strip_prefix("duration="))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((duration - 3.0).abs() < 0.1, "{duration} s long");
+
+    // The pictures are those of the preview.
+    for frame in [0, 29, 59, 60, 89] {
+        // The middle of the frame's time, safe from rounding.
+        let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
+        let preview = editor.picture_at(time, FULL_HD).unwrap();
+        let exported = decoded(&target, frame);
+        let total: u64 = (preview.bgra.chunks_exact(4).zip(exported.chunks_exact(3)))
+            .flat_map(|(p, e)| {
+                [
+                    p[2].abs_diff(e[0]),
+                    p[1].abs_diff(e[1]),
+                    p[0].abs_diff(e[2]),
+                ]
+            })
+            .map(u64::from)
+            .sum();
+        let mean = total as f64 / exported.len() as f64;
+        assert!(mean < 2.0, "frame {frame} differs by {mean:.2} on average");
+    }
+}
+
+/// A short film of one red clip, and an earlier film at the target.
+fn red_film_over_an_old_one(test: &str) -> (Editor, std::path::PathBuf) {
+    let dir = common::folder(test);
+    let source = dir.join("red.mp4");
+    common::video(&source, (320, 180), 30, common::H264, |_, _, _| RED);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(source)).unwrap();
+    let target = dir.join("film.mp4");
+    std::fs::write(&target, "the old film").unwrap();
+    (editor, target)
+}
+
+/// The old film is as it was, and nothing was added beside it.
+#[track_caller]
+fn assert_untouched(target: &Path) {
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "the old film");
+    let mut names: Vec<_> = std::fs::read_dir(target.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != "red.mp4")
+        .collect();
+    names.sort();
+    assert_eq!(names, ["film.mp4"]);
+}
+
+#[test]
+fn a_cancelled_export_leaves_nothing_behind() {
+    let (editor, target) = red_film_over_an_old_one("cancel");
+    let cancel = AtomicBool::new(false);
+    let mut shares = Vec::new();
+
+    let result = editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg())
+        .run(&cancel, |share| {
+            shares.push(share);
+            cancel.store(shares.len() == 5, Ordering::Relaxed);
+        });
+
+    assert_eq!(result, Err(ExportError::Cancelled));
+    assert_eq!(shares.len(), 5);
+    assert_untouched(&target);
+}
+
+#[test]
+fn progress_grows_to_the_whole_and_the_old_film_is_replaced() {
+    let (editor, target) = red_film_over_an_old_one("progress");
+    let mut shares = vec![0.0];
+
+    editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |share| shares.push(share))
+        .unwrap();
+
+    assert!(
+        shares.windows(2).all(|pair| pair[0] < pair[1]),
+        "{shares:?}"
+    );
+    assert_eq!(shares.last(), Some(&1.0));
+    assert_has(&probe(&target, "v", "stream=codec_name"), "codec_name=h264");
+}
+
+#[test]
+fn an_export_that_fails_on_the_way_leaves_nothing_behind() {
+    let (editor, target) = red_film_over_an_old_one("fails");
+    let source = target.with_file_name("red.mp4");
+    let job = editor.export(&target).with_ffmpeg(ffmpeg());
+    drop(editor);
+    std::fs::remove_file(&source).unwrap();
+
+    let result = job.run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(
+        result,
+        Err(ExportError::Picture(PictureError::CannotDecode {
+            path: source
+        }))
+    );
+    assert_untouched(&target);
+}
+
+/// Stands in for a program that gives up, as with a full drive.
+#[cfg(unix)]
+#[test]
+fn what_the_program_complains_about_is_reported() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let (editor, target) = red_film_over_an_old_one("complains");
+    let program = common::folder("complains_program").join("ffmpeg");
+    // Lists an encoder and passes the trial, then fails while encoding.
+    let script = "#!/bin/sh\n\
+        case \"$*\" in\n\
+        *-encoders*) echo ' V..... libx264' ;;\n\
+        *lavfi*) ;;\n\
+        *) echo 'No space left on device' >&2; exit 1 ;;\n\
+        esac\n";
+    std::fs::write(&program, script).unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let result = editor
+        .export(&target)
+        .with_ffmpeg(&program)
+        .run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(
+        result,
+        Err(ExportError::Encoding {
+            detail: "No space left on device".into()
+        })
+    );
+    assert_untouched(&target);
+}
+
+#[test]
+fn a_missing_program_is_reported() {
+    let (editor, target) = red_film_over_an_old_one("no_program");
+
+    let result = editor
+        .export(&target)
+        .with_ffmpeg(target.with_file_name("no-such-ffmpeg"))
+        .run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(result, Err(ExportError::NoProgram));
+    assert_untouched(&target);
+}
+
+#[test]
+fn a_file_of_the_film_is_never_overwritten() {
+    let (editor, target) = red_film_over_an_old_one("onto_source");
+    let source = target.with_file_name("red.mp4");
+    let before = std::fs::read(&source).unwrap();
+
+    let result = editor
+        .export(&source)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(result, Err(ExportError::TargetIsSource));
+    assert_eq!(std::fs::read(&source).unwrap(), before);
+}
+
+#[test]
+fn an_empty_film_and_a_folder_that_is_not_there_are_reported() {
+    let (editor, target) = red_film_over_an_old_one("nowhere");
+
+    let empty = Editor::new()
+        .unwrap()
+        .export(&target)
+        .run(&AtomicBool::new(false), |_| {});
+    let nowhere = editor
+        .export(target.with_file_name("missing").join("film.mp4"))
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(empty, Err(ExportError::EmptyFilm));
+    assert!(matches!(nowhere, Err(ExportError::CannotWrite { .. })));
+    assert_untouched(&target);
+}

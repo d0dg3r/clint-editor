@@ -1,10 +1,12 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod drivers;
+mod export;
 mod media;
 mod project;
 mod render;
 
+pub use export::{ExportError, ExportJob};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
@@ -16,7 +18,8 @@ use media::video::Video;
 use project::Project;
 use render::Renderer;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::hash_map::Entry;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// One change to the film.
@@ -82,9 +85,14 @@ impl Editor {
     }
 
     pub fn with_decoding(decoding: Decoding) -> Result<Editor, RenderError> {
+        Editor::of(Project::default(), decoding)
+    }
+
+    /// An editor for a film that exists already; its files are opened when needed.
+    fn of(project: Project, decoding: Decoding) -> Result<Editor, RenderError> {
         media::quiet_logging();
         Ok(Editor {
-            project: Project::default(),
+            project,
             videos: HashMap::new(),
             decoding,
             devices: Devices::default(),
@@ -114,6 +122,11 @@ impl Editor {
         self.project.layout()
     }
 
+    /// A job that writes the film as it is now into an MP4 file.
+    pub fn export(&self, target: impl AsRef<Path>) -> ExportJob {
+        ExportJob::new(self.project.clone(), self.decoding, target.as_ref())
+    }
+
     /// The picture of the film at a film time. Black where there is no clip.
     pub fn picture_at(&mut self, time: Duration, size: Size) -> Result<Picture, PictureError> {
         let layout = self.project.layout();
@@ -124,7 +137,16 @@ impl Editor {
         let mut hardware_decoder = None;
         let source = match clip {
             Some(clip) => {
-                let video = self.videos.get_mut(&clip.source).expect("opened on import");
+                let video = match self.videos.entry(clip.source.clone()) {
+                    Entry::Occupied(open) => open.into_mut(),
+                    Entry::Vacant(closed) => {
+                        let video = Video::open(&clip.source, self.decoding, &mut self.devices)
+                            .map_err(|_| PictureError::CannotDecode {
+                                path: clip.source.clone(),
+                            })?;
+                        closed.insert(video)
+                    }
+                };
                 let frame = video
                     .frame_at(time - clip.start)
                     .and_then(|frame| frame.into_renderable())

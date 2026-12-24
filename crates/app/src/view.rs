@@ -1,5 +1,6 @@
-//! The window's content: the button that adds a video and the preview.
+//! The window's content: the buttons that add a video and export the film, and the preview.
 
+use crate::export::{self, ExportBar};
 use crate::{messages, theme};
 use editor::{Edit, Editor, Picture, Size};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,6 +23,8 @@ pub struct MainView {
     preview: Option<Arc<RenderImage>>,
     message: Option<String>,
     busy: bool,
+    /// The export that runs or has just ended.
+    export: Option<Entity<ExportBar>>,
     _appearance: Subscription,
 }
 
@@ -36,6 +39,7 @@ impl MainView {
             preview: None,
             message,
             busy: false,
+            export: None,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 theme::follow_system(window, cx)
             }),
@@ -95,6 +99,37 @@ impl MainView {
         .detach();
     }
 
+    fn export_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        self.message = None;
+        cx.notify();
+        let chosen = export::choose_target(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(chosen) = chosen.await else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                match chosen {
+                    Ok(target) => {
+                        let bar = cx.new(|cx| ExportBar::start(editor, target, cx));
+                        cx.subscribe(&bar, |this, _, _: &export::Closed, cx| {
+                            this.export = None;
+                            cx.notify();
+                        })
+                        .detach();
+                        this.export = Some(bar);
+                    }
+                    Err(message) => this.message = Some(message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     fn show(&mut self, picture: Picture, window: &mut Window) {
         // GPUI takes the bytes in the order the editor delivers them: blue, green, red.
         let Some(buffer) =
@@ -138,6 +173,14 @@ impl Render for MainView {
             .loading(self.busy)
             .disabled(self.busy || self.editor.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.choose_video(window, cx)));
+        let exporting = self
+            .export
+            .as_ref()
+            .is_some_and(|bar| bar.read(cx).running());
+        let export = Button::new("export")
+            .label(t!("export_film").into_owned())
+            .disabled(self.preview.is_none() || exporting)
+            .on_click(cx.listener(|this, _, window, cx| this.export_film(window, cx)));
         let preview = div()
             .flex_1()
             .min_h_0()
@@ -163,8 +206,16 @@ impl Render for MainView {
             .p_3()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(div().flex().gap_2().child(add))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_2()
+                    .child(add)
+                    .child(export),
+            )
             .child(preview)
             .children(self.message.clone().map(|message| div().child(message)))
+            .children(self.export.clone())
     }
 }
