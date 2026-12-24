@@ -8,7 +8,7 @@
 
 **Clint** is a simple video editor for people who have never edited a video. Line up your clips, add text and music, export the film. The name says it: **C**lips **L**ined-up **I**n **N**o **T**ime.
 
-> **Status: planning.** There is no usable version yet. The technical basis is decided and measured, the interface comes next.
+> **Status: testing.** Version 1 is built and is being tried out. There is no release yet.
 
 ## Why Clint
 
@@ -18,7 +18,7 @@
 
 **A nod to a legend.** The name also tips its hat to Clint Eastwood (1930–2026) — actor, director, and storyteller whose quiet Western heroes stood for few words, a steady hand, and getting the job done. He passed away in December 2026, and this project carries his first name in quiet tribute to a lifetime in cinema. That is how the editor should feel.
 
-## What version 1 will do
+## What version 1 does
 
 - Import videos, photos and sound, also by drag and drop
 - Reorder, trim, split, rotate and change the speed of clips
