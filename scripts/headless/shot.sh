@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Runs the built app on a private X server with a private D-Bus session and takes pictures
+# of its window, without touching the real desktop. Linux only.
+#
+# Usage: scripts/headless/shot.sh <output-folder> [command ...]
+#   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
+#                           sleep N | scheme (flip light and dark)
+#   PORTAL_FILES=/a.mp4     what the file dialog returns
+#   PORTAL_SCHEME=1|2       dark (default) or light
+#   APP_LANG=de_DE.UTF-8    system language of the app
+# Needs Xvfb, xdotool, ImageMagick, dbus-daemon, python-dbus and python-gobject.
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+app=$here/../../target/debug/rust-movie-maker
+out=$(mkdir -p "$1" && cd "$1" && pwd)
+shift
+
+# Private: X sockets aside, nothing of the real session is reachable from the app.
+runtime=$(mktemp -d "$out/runtime.XXXX")
+pids=()
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+  wait 2>/dev/null || true
+  rm -rf "$runtime"
+}
+trap cleanup EXIT
+
+exec 3>"$runtime/display"
+Xvfb -displayfd 3 -screen 0 1280x900x24 -nolisten tcp >"$out/xvfb.log" 2>&1 &
+pids+=($!)
+for _ in $(seq 50); do [ -s "$runtime/display" ] && break; sleep 0.1; done
+display=":$(cat "$runtime/display")"
+
+# --fork would hide the daemon's id from us, so run it as a child.
+env -u DISPLAY -u WAYLAND_DISPLAY XDG_RUNTIME_DIR="$runtime" \
+  dbus-daemon --config-file="$here/bus.conf" --nofork --print-address=4 4>"$runtime/bus" &
+pids+=($!)
+for _ in $(seq 50); do [ -s "$runtime/bus" ] && break; sleep 0.1; done
+bus=$(head -n1 "$runtime/bus")
+
+DBUS_SESSION_BUS_ADDRESS=$bus PORTAL_SCHEME=${PORTAL_SCHEME:-1} \
+  python3 -I "$here/fake_portal.py" >"$out/portal.log" 2>&1 &
+portal=$!
+pids+=("$portal")
+sleep 1
+
+language=${APP_LANG:-de_DE.UTF-8}
+env -u WAYLAND_DISPLAY DISPLAY="$display" XDG_RUNTIME_DIR="$runtime" \
+  DBUS_SESSION_BUS_ADDRESS="$bus" LANG="$language" LC_ALL="$language" \
+  "$app" >"$out/app.log" 2>&1 &
+application=$!
+pids+=("$application")
+
+export DISPLAY=$display
+window=
+for _ in $(seq 100); do
+  window=$(xdotool search --onlyvisible --pid "$application" 2>/dev/null | head -n1) && [ -n "$window" ] && break
+  sleep 0.1
+done
+[ -n "$window" ] || { echo "no window" >&2; cat "$out/app.log" >&2; exit 1; }
+sleep 2
+eval "$(xdotool getwindowgeometry --shell "$window")"
+left=$X top=$Y
+
+shot() { import -window "$window" "$out/$1.png"; }
+click() { xdotool mousemove $((left + $1)) $((top + $2)) sleep 0.2 click 1; }
+key() { xdotool windowfocus --sync "$window" key "$1"; }
+scheme() { kill -USR1 "$portal"; }
+
+for command in "$@"; do
+  # shellcheck disable=SC2086 # the command is split into its words on purpose
+  $command
+  sleep 0.5
+done
+# The files of the libraries the app really loaded.
+grep -oE '/[^ ]*/lib(av|sw)[^ ]*' "/proc/$application/maps" | sort -u >"$out/ffmpeg-loaded.txt"

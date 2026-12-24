@@ -1,0 +1,332 @@
+//! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
+//! Preview and export both use it.
+
+use crate::media::frame::{Frame, Orientation, Plane};
+use wgpu::util::DeviceExt as _;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
+
+/// Width and height in pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
+}
+
+/// A finished picture of the film.
+#[derive(Debug, Clone)]
+pub struct Picture {
+    pub size: Size,
+    /// Rows from top to bottom without padding; blue, green, red, alpha per pixel.
+    pub bgra: Vec<u8>,
+    /// How the graphics card was used to decode the source, `None` for the CPU or black.
+    pub hardware_decoder: Option<&'static str>,
+}
+
+/// Why the picture could not be composed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RenderError {
+    /// Neither a graphics card nor a software renderer is usable.
+    NoGraphics(String),
+    /// The requested or a source picture is empty or too large for the graphics device.
+    UnsupportedSize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Layer {
+    rect: [f32; 4],
+    turn: [[f32; 2]; 2],
+    range: [f32; 4],
+    matrix: [f32; 4],
+    interleaved: u32,
+    pad: [u32; 3],
+}
+
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::RenderPipeline,
+    sampler: wgpu::Sampler,
+}
+
+impl Renderer {
+    pub fn new() -> Result<Renderer, RenderError> {
+        // Vulkan and DirectX 12 first: an OpenGL adapter can be offered and then fail.
+        let (device, queue) = open_device(wgpu::Backends::PRIMARY)
+            .or_else(|_| open_device(wgpu::Backends::all()))
+            .map_err(RenderError::NoGraphics)?;
+        let module = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
+        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: None,
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("corner"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("colour"),
+                compilation_options: Default::default(),
+                targets: &[Some(FORMAT.into())],
+            }),
+            multiview_mask: None,
+            cache: None,
+        });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Ok(Renderer {
+            device,
+            queue,
+            pipeline,
+            sampler,
+        })
+    }
+
+    /// The film picture in `size`: the source centred with black bars, or all black.
+    pub fn compose(
+        &self,
+        source: Option<(&Frame, Orientation)>,
+        size: Size,
+    ) -> Result<Picture, RenderError> {
+        let limit = self.device.limits().max_texture_dimension_2d;
+        let fits = |w: u32, h: u32| w > 0 && h > 0 && w <= limit && h <= limit;
+        if !fits(size.width, size.height) {
+            return Err(RenderError::UnsupportedSize);
+        }
+        let layer = match source {
+            Some((frame, orientation)) => {
+                let (width, height) = frame.size();
+                if !fits(width, height) {
+                    return Err(RenderError::UnsupportedSize);
+                }
+                Some(self.layer(frame, orientation, size))
+            }
+            None => None,
+        };
+
+        let extent = wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
+            depth_or_array_layers: 1,
+        };
+        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: extent,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let row = size.width * 4;
+        let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(stride) * u64::from(size.height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self.device.create_command_encoder(&Default::default());
+        {
+            let view = target.create_view(&Default::default());
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            if let Some(bind_group) = &layer {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.draw(0..4, 0..1);
+            }
+        }
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(stride),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        self.queue.submit([encoder.finish()]);
+
+        let slice = readback.slice(..);
+        let (sender, receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result);
+        });
+        let lost = |e: &dyn std::fmt::Display| RenderError::NoGraphics(e.to_string());
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| lost(&e))?;
+        receiver
+            .recv()
+            .map_err(|e| lost(&e))?
+            .map_err(|e| lost(&e))?;
+        let bgra = slice
+            .get_mapped_range()
+            .chunks(stride as usize)
+            .flat_map(|line| &line[..row as usize])
+            .copied()
+            .collect();
+        Ok(Picture {
+            size,
+            bgra,
+            hardware_decoder: None,
+        })
+    }
+
+    /// Uploads a frame and describes where and how to draw it.
+    fn layer(&self, frame: &Frame, orientation: Orientation, film: Size) -> wgpu::BindGroup {
+        let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
+        let colours = frame.colours();
+        let (kr, kb) = (colours.kr, colours.kb);
+        let kg = 1.0 - kr - kb;
+        let range = if colours.full_range {
+            [0.0, 1.0, 128.0 / 255.0, 1.0]
+        } else {
+            [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
+        };
+        let uniform = Layer {
+            rect: fit(frame, orientation, film),
+            turn: orientation.0,
+            range,
+            matrix: [
+                2.0 * (1.0 - kr),
+                2.0 * kb * (1.0 - kb) / kg,
+                2.0 * kr * (1.0 - kr) / kg,
+                2.0 * (1.0 - kb),
+            ],
+            interleaved: frame.interleaved_chroma().into(),
+            pad: [0; 3],
+        };
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        // NV12 has no third plane; the shader ignores what is bound there.
+        let plane = |i: usize| wgpu::BindingResource::TextureView(&views[i.min(views.len() - 1)]);
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &self.pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: plane(0),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: plane(1),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: plane(2),
+                },
+            ],
+        })
+    }
+
+    fn upload(&self, plane: &Plane<'_>) -> wgpu::TextureView {
+        let size = wgpu::Extent3d {
+            width: plane.width,
+            height: plane.height,
+            depth_or_array_layers: 1,
+        };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: if plane.bytes_per_texel == 2 {
+                wgpu::TextureFormat::Rg8Unorm
+            } else {
+                wgpu::TextureFormat::R8Unorm
+            },
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            plane.data,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(plane.stride),
+                rows_per_image: None,
+            },
+            size,
+        );
+        texture.create_view(&Default::default())
+    }
+}
+
+fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), String> {
+    // Honours WGPU_BACKEND and friends.
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+    descriptor.backends &= backends;
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .map_err(|e| e.to_string())?;
+    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        // Source videos may be larger than the default limit for textures. Nothing else
+        // is raised: asking for all an adapter offers fails on some drivers.
+        required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
+        ..Default::default()
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// The rectangle of a picture that fills the film as far as it can without being cut off:
+/// left, top, width, height as fractions of the film.
+fn fit(frame: &Frame, orientation: Orientation, film: Size) -> [f32; 4] {
+    let (width, height) = frame.size();
+    let (mut width, mut height) = (width as f32 * frame.pixel_aspect(), height as f32);
+    if orientation.swaps_sides() {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let scale = (film.width as f32 / width).min(film.height as f32 / height);
+    let (w, h) = (
+        width * scale / film.width as f32,
+        height * scale / film.height as f32,
+    );
+    [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
+}

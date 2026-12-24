@@ -1,0 +1,36 @@
+# Every interface string in German and English. Keys are used with `t!` in the app.
+_version: 2
+
+window_title:
+  en: Video Editor
+  de: Videoeditor
+add_video:
+  en: Add video
+  de: Video hinzufügen
+empty_preview:
+  en: Add a video to start your film.
+  de: Füge ein Video hinzu, um deinen Film zu beginnen.
+loading:
+  en: Opening the video …
+  de: Video wird geöffnet …
+error_unreadable:
+  en: "\"%{file}\" cannot be read."
+  de: "„%{file}“ kann nicht gelesen werden."
+error_no_video:
+  en: "\"%{file}\" is not a video."
+  de: "„%{file}“ ist kein Video."
+error_unsupported:
+  en: "\"%{file}\" uses a video format that is not supported."
+  de: "„%{file}“ verwendet ein Videoformat, das nicht unterstützt wird."
+error_cannot_decode:
+  en: "No picture of \"%{file}\" can be shown."
+  de: "Von „%{file}“ kann kein Bild gezeigt werden."
+error_graphics:
+  en: The picture cannot be drawn. The graphics driver reports a problem.
+  de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem.
+error_picture_size:
+  en: This picture is too large for your graphics device.
+  de: Dieses Bild ist zu groß für deine Grafikhardware.
+error_dialog:
+  en: The file dialog cannot be opened.
+  de: Der Dateidialog kann nicht geöffnet werden.
