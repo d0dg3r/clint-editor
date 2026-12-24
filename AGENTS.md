@@ -48,7 +48,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 - Files from the user are added with `Editor::add_files` or `add_sounds` (`import.rs`), which name each one they refuse.
 - New field in the project file: add it in `project.rs` with `#[serde(default)]`, so older files open. `VERSION` in `project_file.rs` stays 1 until version 1 is released; after that, raise it whenever what is written changes, because an older app would drop the new part on its next save.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
-- `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English; editor errors become sentences in `messages.rs`.
+- `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English (`tests/strings.rs` checks it); editor errors become sentences in `messages.rs`.
 - `xtask`: the FFmpeg pin.
 
 ## Adding to the editor
@@ -62,7 +62,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 - **Something that is heard** is one `Voice` in `mix.rs` (`voices`), with its `Levels` and an `Item` to tell its decoder apart. Whatever changes the sound must be part of `Film::same_as`; what changes only the sound must also be left out by `Film::same_pictures`, so that playback goes on.
 - **A change of looks, texts or the look of overlays alone** does not pause the `Player`. `Film::same_but_looks` decides that; all other fields of `PlacedClip` count as a change of the film.
 - **The preview** shows the `Player`'s pictures; the interface never composes one itself. The frame that moves and resizes a text or overlay on it is `view/handles.rs`. Move the playhead with `MainView::set_playhead`.
-- **A lane:** a module in `view/strip/` with a method that returns the lane on the given `Scale`, added as a child in `film_strip`. A kind of drag gets its `on_drag_move` there.
+- **A lane:** a module in `view/strip/` with a method that returns the lane on the given `Scale`, added as a child in `film_strip`. A kind of drag gets its `on_drag_move` there. The strip zooms and scrolls (`view/strip/viewport.rs`): lanes lay themselves out from film time 0, and a mouse position is turned into time only after adding the scroll offset.
 - **A panel section:** an arm per `Item` in `panel_contents` (`view/panel.rs`) returns the heading and the `Section`s.
 
 ## Tests

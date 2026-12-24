@@ -2,7 +2,7 @@
 //! waveforms. A sound is moved by dragging it and trimmed by dragging its ends.
 
 use super::trim::{Held, Place};
-use super::{Scale, waveforms};
+use super::{Scale, is_low, waveforms};
 use crate::messages::file_name;
 use crate::view::MainView;
 use crate::view::pin::pin_mark;
@@ -15,13 +15,16 @@ const LANE: f32 = 36.;
 const GAP: f32 = 4.;
 /// More lanes than this are scrolled, so that the preview stays usably large.
 const LANES_SHOWN: f32 = 3.5;
+/// And as many in a low window.
+const LOW_LANES_SHOWN: f32 = 1.;
 
 impl MainView {
-    /// `None` without sounds. `width` is that of the strip.
+    /// `None` without sounds. `width` is that of the window's part of the strip.
     pub(super) fn sound_lanes(
         &mut self,
         scale: Scale,
         width: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let lanes = self
@@ -30,19 +33,34 @@ impl MainView {
             .iter()
             .map(|sound| sound.lane + 1)
             .max()?;
+        let seen = self.strip.viewport.scroll + width;
+        let shown = if is_low(window) {
+            LOW_LANES_SHOWN
+        } else {
+            LANES_SHOWN
+        };
+        let scrolls = lanes as f32 > shown;
         let sounds: Vec<AnyElement> = self
             .layout
             .sounds
             .clone()
             .iter()
-            .map(|sound| self.sound(sound, scale, width, cx))
+            .map(|sound| self.sound(sound, scale, seen, cx))
             .collect();
         let height = |lanes: f32| px(lanes * (LANE + GAP) - GAP);
         Some(
             div()
                 .id("sound-lanes")
-                .max_h(height(LANES_SHOWN))
+                .max_h(height(shown))
                 .overflow_y_scroll()
+                // The wheel moves through the lanes here, not along the strip.
+                .on_scroll_wheel(move |event, _, cx| {
+                    let down = matches!(event.delta, ScrollDelta::Lines(by) if by.x == 0.)
+                        || matches!(event.delta, ScrollDelta::Pixels(by) if by.x == px(0.));
+                    if scrolls && down && !event.modifiers.control {
+                        cx.stop_propagation();
+                    }
+                })
                 .child(
                     div()
                         .relative()
@@ -57,14 +75,15 @@ impl MainView {
         &mut self,
         sound: &PlacedSound,
         scale: Scale,
-        strip_width: Pixels,
+        // Where the window ends, in the strip.
+        seen: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = sound.id;
         let item = Item::Sound(id);
         let left = scale.x(sound.start);
         // A long sound ends at the window's edge, and so does the handle at its end.
-        let width = scale.x(sound.length).min(strip_width - left).max(px(6.));
+        let width = scale.x(sound.length).min(seen - left).max(px(6.));
         let selected = self.selection == Some(item);
         let color = cx.theme().primary;
         let waveform = self.strip.waveforms.get(&sound.source, cx).map(|waveform| {

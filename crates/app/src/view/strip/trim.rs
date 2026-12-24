@@ -197,7 +197,8 @@ impl MainView {
             (Item::Sound(sound), None) => {
                 // It does not leave the window, where it could not be taken again.
                 let width = window.viewport_size().width - MARGIN * 2.;
-                let to = moved(held.from, time, later).min(held.strip.time(width - HANDLE * 2.));
+                let seen = self.strip.viewport.scroll + width;
+                let to = moved(held.from, time, later).min(held.strip.time(seen - HANDLE * 2.));
                 Some(Edit::MoveSound { sound, to })
             }
             // Clips are moved by dropping them.

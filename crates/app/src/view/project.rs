@@ -1,9 +1,10 @@
 //! The project in the window: its name and whether it is saved, opening and naming it, and
 //! the question where missing files are now.
 
-use super::{Action, MainView};
+use super::{Action, MainView, about};
 use crate::messages;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -11,6 +12,8 @@ use rust_i18n::t;
 use std::path::PathBuf;
 
 const EXTENSION: &str = "clint";
+/// The narrowest window that shows the project's name beside the playback controls.
+const NAME_ROOM: Pixels = px(820.);
 
 /// What the window shows about the project, copied so that drawing never waits for the editor.
 #[derive(Default)]
@@ -27,7 +30,7 @@ pub fn data_folder() -> Option<PathBuf> {
 }
 
 impl MainView {
-    fn choose_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn choose_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = choose_file(cx);
         self.perform(
             async move { Ok(chosen.await?.map(Action::Open)) },
@@ -79,43 +82,48 @@ impl MainView {
         );
     }
 
-    /// The buttons that open and name projects.
-    pub(super) fn project_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The menu that opens and names projects, and tells about the app.
+    pub(super) fn project_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let idle = !self.busy && self.editor.is_some();
         let unnamed = self.project.name.is_none();
-        let other = if self.project.has_unnamed {
-            t!("unnamed_project_back")
-        } else {
-            t!("new_project")
-        };
-        div()
-            .flex()
-            .gap_2()
-            .child(
-                Button::new("open-project")
-                    .label(t!("open_project").into_owned())
-                    .disabled(!idle)
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx))),
-            )
-            .child(
-                Button::new("save-as")
-                    .label(t!("save_as").into_owned())
-                    .disabled(!idle)
-                    .on_click(cx.listener(|this, _, window, cx| this.choose_name(window, cx))),
-            )
-            .child(
-                Button::new("unnamed-project")
-                    .label(other.into_owned())
+        let has_unnamed = self.project.has_unnamed;
+        let view = cx.entity();
+        Button::new("project")
+            .label(t!("project").into_owned())
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, window, _| {
+                let open = window
+                    .listener_for(&view, |this, _, window, cx| this.choose_project(window, cx));
+                let save_as =
+                    window.listener_for(&view, |this, _, window, cx| this.choose_name(window, cx));
+                let other = window.listener_for(&view, |this, _, window, cx| {
+                    this.perform(async { Ok(Some(Action::OpenUnnamed)) }, window, cx)
+                });
+                let other_name = if has_unnamed {
+                    t!("unnamed_project_back")
+                } else {
+                    t!("new_project")
+                };
+                let item = |name: std::borrow::Cow<'_, str>| PopupMenuItem::new(name.into_owned());
+                menu.item(item(t!("open_project")).disabled(!idle).on_click(open))
+                    .item(item(t!("save_as")).disabled(!idle).on_click(save_as))
                     // There is one project without a name, and it is the open one.
-                    .disabled(!idle || (unnamed && !self.project.has_unnamed))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.perform(async { Ok(Some(Action::OpenUnnamed)) }, window, cx)
-                    })),
-            )
+                    .item(
+                        item(other_name)
+                            .disabled(!idle || (unnamed && !has_unnamed))
+                            .on_click(other),
+                    )
+                    .separator()
+                    .item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
+            })
     }
 
     /// The project's name and whether it is saved.
-    pub(super) fn project_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn project_status(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let name = self
             .project
             .name
@@ -127,7 +135,10 @@ impl MainView {
             .items_center()
             .gap_2()
             .min_w_0()
-            .child(div().truncate().child(name))
+            // A narrow window has room for whether it is saved only.
+            .children(
+                (window.viewport_size().width >= NAME_ROOM).then(|| div().truncate().child(name)),
+            )
             .children(state.map(|state| {
                 div()
                     .text_color(cx.theme().muted_foreground)

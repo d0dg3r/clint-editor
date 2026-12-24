@@ -3,15 +3,15 @@
 //! anchors it to the clip it then starts over; dragging it up or down changes which of
 //! those that share its time is in front. What lies past the end of the film is dimmed.
 
-use super::Scale;
+use super::{ROW, Scale, row_height};
 use crate::messages::file_name;
 use crate::view::MainView;
 use editor::{Edit, Item, OverlayId, PlacedOverlay};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 
-const ROW: Pixels = px(24.);
 /// Sideways movements below this do not move an overlay that is dragged up or down.
 const SLOP: Pixels = px(6.);
 
@@ -45,7 +45,12 @@ impl super::Strip {
 }
 
 impl MainView {
-    pub(super) fn overlay_lanes(&mut self, scale: Scale, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn overlay_lanes(
+        &mut self,
+        scale: Scale,
+        collapsed: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let rows = self.layout.overlays.iter().map(|o| o.lane + 1).max()?;
         let bars: Vec<_> = self
             .layout
@@ -53,13 +58,13 @@ impl MainView {
             .clone()
             .iter()
             // The first lane is the lowest, next to the main track.
-            .map(|overlay| self.overlay_bar(overlay, rows - 1 - overlay.lane, scale, cx))
+            .map(|overlay| self.overlay_bar(overlay, rows - 1 - overlay.lane, scale, collapsed, cx))
             .collect();
         Some(
             div()
                 .relative()
                 .w_full()
-                .h(ROW * rows as f32)
+                .h(row_height(collapsed) * rows as f32)
                 .children(bars),
         )
     }
@@ -69,8 +74,10 @@ impl MainView {
         overlay: &PlacedOverlay,
         row: usize,
         scale: Scale,
+        collapsed: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let row_height = row_height(collapsed);
         let id = overlay.id;
         let start = overlay.start;
         let width = scale.x(overlay.settings.length).max(px(8.));
@@ -89,22 +96,26 @@ impl MainView {
             .id(("overlay", id.number()))
             .absolute()
             .left(scale.x(start))
-            .top(ROW * row as f32)
+            .top(row_height * row as f32)
             .w(width)
-            .h(ROW - px(2.))
+            .h(row_height - px(2.))
             .overflow_hidden()
             .rounded_sm()
-            .border_2()
-            .border_color(if selected {
-                cx.theme().foreground
-            } else {
-                transparent_black()
+            // A thin line has room for neither.
+            .when(!collapsed, |bar| {
+                bar.border_2().border_color(if selected {
+                    cx.theme().foreground
+                } else {
+                    transparent_black()
+                })
             })
             .bg(cx.theme().info)
             .text_color(cx.theme().background)
             .text_xs()
             .cursor_grab()
-            .child(div().px_1().truncate().child(file_name(&overlay.source)))
+            .children(
+                (!collapsed).then(|| div().px_1().truncate().child(file_name(&overlay.source))),
+            )
             .children(dimmed)
             .on_mouse_down(
                 MouseButton::Left,
