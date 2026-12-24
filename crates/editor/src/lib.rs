@@ -14,7 +14,7 @@ pub use files::ProjectError;
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
-pub use project::{ClipId, Item, Layout, PlacedClip};
+pub use project::{ClipId, ClipKind, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use thumbnails::Thumbnails;
@@ -187,12 +187,14 @@ impl Editor {
         match edit {
             Edit::AddVideo(path) => {
                 let (path, length) = self.import(&path)?;
-                let id = self.project.append_clip(path, length);
+                let kind = ClipKind::Video { source: path };
+                let id = self.project.append_clip(kind, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertVideo { path, playhead } => {
                 let (path, length) = self.import(&path)?;
-                let id = self.project.insert_after(playhead, path, length);
+                let kind = ClipKind::Video { source: path };
+                let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Delete(Item::Clip(clip)) => {
@@ -279,22 +281,20 @@ impl Editor {
         let clip = layout.clip_at(time);
         let mut hardware_decoder = None;
         let source = match clip {
-            Some(clip) => {
-                let video =
-                    self.videos
-                        .get_mut(&clip.source)
-                        .ok_or_else(|| PictureError::Missing {
-                            path: clip.source.clone(),
-                        })?;
-                let frame = video
-                    .frame_at(time - clip.start)
-                    .and_then(|frame| frame.into_renderable())
-                    .ok_or_else(|| PictureError::CannotDecode {
-                        path: clip.source.clone(),
-                    })?;
-                hardware_decoder = video.hardware();
-                Some((frame, video.orientation()))
-            }
+            Some(clip) => match &clip.kind {
+                ClipKind::Video { source: path } | ClipKind::Photo { source: path } => {
+                    let video = self
+                        .videos
+                        .get_mut(path)
+                        .ok_or_else(|| PictureError::Missing { path: path.clone() })?;
+                    let frame = video
+                        .frame_at(time - clip.start)
+                        .and_then(|frame| frame.into_renderable())
+                        .ok_or_else(|| PictureError::CannotDecode { path: path.clone() })?;
+                    hardware_decoder = video.hardware();
+                    Some((frame, video.orientation()))
+                }
+            },
             None => None,
         };
         let source = source

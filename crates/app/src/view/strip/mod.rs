@@ -6,13 +6,12 @@ mod ruler;
 mod thumbnails;
 
 use super::{MARGIN, MainView};
-use editor::{Item, Thumbnails};
+use editor::{Item, PlacedClip, Thumbnails};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use main_track::{DragClip, Landing};
 use ruler::Scrub;
 use rust_i18n::t;
-use std::path::Path;
 use std::time::Duration;
 
 /// A shorter film does not fill the whole width, so that clips stay a handy size.
@@ -63,11 +62,11 @@ impl Scale {
     }
 }
 
-pub fn file_name(path: &Path) -> String {
-    path.file_name()
-        .unwrap_or(path.as_os_str())
-        .to_string_lossy()
-        .into_owned()
+/// What a clip is called on the strip and in the panel.
+pub fn clip_name(clip: &PlacedClip) -> String {
+    clip.source()
+        .map(crate::messages::file_name)
+        .unwrap_or_default()
 }
 
 /// A length such as "2.5 s".
