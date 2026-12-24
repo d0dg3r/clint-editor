@@ -135,6 +135,29 @@ fn a_film_plays_to_its_end_with_each_picture_at_its_time() {
     assert_eq!(statistics.shown + statistics.dropped, 60);
 }
 
+/// A picture also counts as dropped if no other follows it, as at the end of the film.
+#[test]
+fn pictures_that_nobody_took_count_as_dropped() {
+    let (_editor, film) = two_clips("dropped");
+    let mut player = Player::new(film.clone(), SMALL);
+    let feed = player.sound_feed();
+    let mut chunk = vec![0.0; SAMPLE_RATE as usize / 100 * CHANNELS];
+    let started = Instant::now();
+
+    player.play();
+    while player.is_playing() {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "playback hangs"
+        );
+        feed.fill(&mut chunk, Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    let statistics = player.statistics();
+    assert_eq!((statistics.shown, statistics.dropped), (0, film.frames()));
+}
+
 #[test]
 fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
     let (_editor, film) = two_clips("pause");

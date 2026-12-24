@@ -19,11 +19,13 @@ mod text;
 mod title_card;
 
 use crate::export::{self, ExportBar};
+use crate::export_dialog::{self, ExportDialog};
 use crate::measure::{Measure, Next};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
-use editor::{Edit, Editor, ExportJob, Item, Layout, SaveState, SaveStatus};
+use editor::{Codec, Edit, Editor, ExportJob, Item, Layout, Preset, SaveState, SaveStatus};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
@@ -98,7 +100,11 @@ enum Action {
     Open(PathBuf),
     OpenUnnamed,
     SaveAs(PathBuf),
-    Export(PathBuf),
+    Export {
+        target: PathBuf,
+        preset: Preset,
+        codec: Codec,
+    },
     Relocate {
         from: PathBuf,
         to: PathBuf,
@@ -570,13 +576,37 @@ impl MainView {
             cx.notify();
             return;
         }
+        let dialog = cx.new(|_| ExportDialog::new(self.layout.aspect_ratio, self.layout.length));
+        cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
+            window.close_dialog(cx);
+            this.export_as(chosen, window, cx)
+        })
+        .detach();
+        ExportDialog::open(dialog, window, cx);
+    }
+
+    /// Asks for the file and exports the film into it as chosen.
+    fn export_as(
+        &mut self,
+        chosen: &export_dialog::Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let &export_dialog::Chosen { preset, codec } = chosen;
         let name = self.project.name.clone();
-        let chosen = export::choose_target(
+        let target = export::choose_target(
             &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
             cx,
         );
         self.perform(
-            async move { Ok(chosen.await.transpose()?.map(Action::Export)) },
+            async move {
+                let target = target.await.transpose()?;
+                Ok(target.map(|target| Action::Export {
+                    target,
+                    preset,
+                    codec,
+                }))
+            },
             window,
             cx,
         );
@@ -767,8 +797,13 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map(|()| outcome.switched = true)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
-        Action::Export(target) => {
-            outcome.export = Some((editor.export(&target), target));
+        Action::Export {
+            target,
+            preset,
+            codec,
+        } => {
+            let job = editor.export(&target).with_preset(preset).with_codec(codec);
+            outcome.export = Some((job, target));
             Ok(())
         }
         Action::SaveAs(path) => editor

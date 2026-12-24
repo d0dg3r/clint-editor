@@ -110,7 +110,8 @@ struct State {
     sound_error: Option<SoundError>,
 
     statistics: Statistics,
-    last_frame: Option<u64>,
+    /// The first frame that is neither shown nor counted as dropped.
+    uncounted: u64,
     last_shown: Option<Instant>,
 }
 
@@ -148,6 +149,8 @@ impl State {
         if self.playing && self.clock() >= time_of(self.film.samples()) {
             self.playing = false;
             self.position = self.film.length();
+            // No picture follows that would count the ones missed at the end.
+            self.statistics.dropped += self.film.frames().saturating_sub(self.uncounted);
         }
     }
 
@@ -161,7 +164,7 @@ impl State {
         self.pulled = sample;
         self.last_pull = None;
         self.next_frame = Film::frame_of(self.position);
-        self.last_frame = None;
+        self.uncounted = self.next_frame;
         self.last_shown = None;
     }
 
@@ -205,7 +208,7 @@ impl Player {
                 last_pull: None,
                 sound_error: None,
                 statistics: Statistics::default(),
-                last_frame: None,
+                uncounted: 0,
                 last_shown: None,
             }),
             changed: Condvar::new(),
@@ -259,7 +262,7 @@ impl Player {
                 // The pictures made ahead still look as before.
                 state.ahead.clear();
                 state.next_frame = Film::frame_of(state.clock());
-                state.last_frame = None;
+                state.uncounted = state.next_frame;
                 return false;
             }
             state.position = if film.same_project(&state.film) {
@@ -386,11 +389,11 @@ impl Player {
             let now = Instant::now();
             let statistics = &mut state.statistics;
             statistics.shown += 1;
-            statistics.dropped += state.last_frame.map_or(0, |last| frame - last - 1);
+            statistics.dropped += frame.saturating_sub(state.uncounted);
             if let Some(last) = state.last_shown {
                 statistics.longest_gap = statistics.longest_gap.max(now - last);
             }
-            state.last_frame = Some(frame);
+            state.uncounted = frame + 1;
             state.last_shown = Some(now);
             Some(Shown {
                 time: Film::frame_time(frame),
