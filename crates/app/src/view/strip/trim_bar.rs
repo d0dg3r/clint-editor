@@ -69,14 +69,15 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        // A photo has nothing trimmed away that could be brought back.
+        // A photo or title card has nothing trimmed away that could be brought back.
         let clip = self
             .selected_clip()
-            .filter(|clip| !matches!(clip.kind, ClipKind::Photo { .. }))?;
+            .filter(|clip| matches!(clip.kind, ClipKind::Video { .. }))?;
         let (scale, width) = scale_of(&clip, window);
         let tiles = self.strip.thumbnails.tiles(
             &clip.kind,
             Duration::ZERO..clip.source_length,
+            clip.look,
             (width, HEIGHT),
             scale,
             window,

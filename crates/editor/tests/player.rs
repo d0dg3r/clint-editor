@@ -3,7 +3,10 @@
 
 mod common;
 
-use editor::{CHANNELS, Edit, Editor, Film, Item, PictureError, Player, SAMPLE_RATE, Shown, Size};
+use editor::{
+    Adjustments, CHANNELS, Edit, Editor, Effect, Film, Item, PictureError, Player, SAMPLE_RATE,
+    Shown, Size, TextStyle, TitleCard,
+};
 use std::time::{Duration, Instant};
 
 const SMALL: Size = Size {
@@ -367,4 +370,87 @@ fn a_film_that_did_not_change_keeps_playing() {
     editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
     assert!(player.set_film(editor.film()));
     assert!(!player.is_playing());
+}
+
+#[test]
+fn a_new_look_shows_at_once_while_playback_and_sound_go_on() {
+    let (mut editor, film) = two_clips("look_playing");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.play();
+    let first = listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(400)
+    });
+    let clip = editor.layout().clips[0].id;
+    let adjustments = Adjustments {
+        brightness: 100,
+        ..Adjustments::default()
+    };
+    editor
+        .apply(Edit::SetAdjustments { clip, adjustments })
+        .unwrap();
+
+    let again = player.set_film(editor.film());
+
+    // Nothing has to be asked for again: the playing film brings it.
+    assert!(!again);
+    assert!(player.is_playing());
+    let rest = listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(900)
+    });
+    let mut samples = first.samples;
+    samples.extend_from_slice(&rest.samples);
+    assert!(samples == film_sound(&film, 0, samples.len()));
+    let (_, last) = rest.pictures.last().unwrap();
+    let frame = Film::frame_of(last.time);
+    let found = common::colour_at(last.picture.as_ref().unwrap(), 160, 90)[0];
+    assert!(found > grey(frame) + 30, "picture {frame} has grey {found}");
+}
+
+#[test]
+fn a_new_look_while_paused_is_to_be_shown_again() {
+    let (mut editor, film) = two_clips("look_paused");
+    let mut player = Player::new(film, SMALL);
+    let clip = editor.layout().clips[0].id;
+    let effect = Some(Effect::Soft);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+
+    assert!(player.set_film(editor.film()));
+}
+
+#[test]
+fn a_changed_title_card_is_shown_anew() {
+    let mut editor = Editor::new().unwrap();
+    let card = |background| TitleCard {
+        text: "Title".into(),
+        style: TextStyle::Plain,
+        background,
+    };
+    let edit = Edit::InsertTitleCard {
+        playhead: Duration::ZERO,
+        card: card(common::RED),
+    };
+    let Some(Item::Clip(clip)) = editor.apply(edit).unwrap() else {
+        panic!("no clip was added");
+    };
+    let mut player = Player::new(editor.film(), SMALL);
+    player.seek(Duration::ZERO);
+    loop {
+        let shown = next_picture(&mut player);
+        if shown.exact {
+            common::assert_colour(&shown.picture.unwrap(), 2, 2, common::RED);
+            break;
+        }
+    }
+
+    editor
+        .apply(Edit::SetTitleCard {
+            clip,
+            card: card(common::BLUE),
+        })
+        .unwrap();
+
+    assert!(player.set_film(editor.film()));
+    player.show(Duration::ZERO);
+    let shown = next_picture(&mut player);
+    common::assert_colour(&shown.picture.unwrap(), 2, 2, common::BLUE);
 }

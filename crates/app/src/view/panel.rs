@@ -11,14 +11,18 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 /// One titled block of settings.
-struct Section {
-    title: String,
-    body: AnyElement,
+pub(super) struct Section {
+    pub(super) title: String,
+    pub(super) body: AnyElement,
 }
 
 impl MainView {
-    pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?)?;
+    pub(super) fn panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
@@ -59,10 +63,15 @@ impl MainView {
     }
 
     /// The heading and the sections for a selection.
-    fn panel_contents(&self, selection: Item) -> Option<(String, Vec<Section>)> {
+    fn panel_contents(
+        &mut self,
+        selection: Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
-                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
+                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?.clone();
                 let length = Section {
                     title: t!("length").into_owned(),
                     body: div()
@@ -72,11 +81,22 @@ impl MainView {
                         .child(seconds(clip.length))
                         .children(match clip.kind {
                             ClipKind::Video { .. } => None,
-                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
                         })
                         .into_any_element(),
                 };
-                Some((clip_name(clip), vec![length]))
+                let ClipKind::TitleCard(card) = &clip.kind else {
+                    let title = clip_name(&clip);
+                    let mut sections = vec![length];
+                    let look = self.look_sections(&clip, window, cx);
+                    sections.extend(look.map(|(title, body)| Section { title, body }));
+                    return Some((title, sections));
+                };
+                let mut sections = self.title_card_sections(card, cx);
+                sections.push(length);
+                Some((t!("title_card").into_owned(), sections))
             }
         }
     }

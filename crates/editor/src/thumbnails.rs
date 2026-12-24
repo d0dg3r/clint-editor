@@ -1,10 +1,11 @@
 //! Small pictures of sources, for the film strip. They are made apart from the editor, with
 //! decoders of their own, so that the interface can have them made while it goes on working.
 
+use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::Renderer;
-use crate::{Picture, PictureError, Size};
+use crate::{Film, Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,13 +24,43 @@ impl Thumbnails {
         }
     }
 
-    /// The picture at a time from the start of the source, fitted into `size`.
+    /// A title card as it looks in the film.
+    pub fn title_card(&self, card: &TitleCard, size: Size) -> Result<Picture, PictureError> {
+        let words = self.renderer.text(&card.text, card.style, size);
+        let words = words.as_ref().map(|layer| (layer, 1.0));
+        self.renderer
+            .compose(
+                card.background,
+                None,
+                Look::default(),
+                0,
+                words.as_slice(),
+                size,
+            )
+            .map_err(PictureError::Render)
+    }
+
+    /// The picture at a time from the start of the source, fitted into `size` and looking
+    /// like `look`.
     pub fn picture(
         &mut self,
         source: &Path,
         time: Duration,
+        look: Look,
         size: Size,
     ) -> Result<Picture, PictureError> {
+        let mut pictures = self.pictures(source, time, &[look], size)?;
+        Ok(pictures.pop().expect("one for each look"))
+    }
+
+    /// The same picture with each of several looks, decoded only once: to choose from.
+    pub fn pictures(
+        &mut self,
+        source: &Path,
+        time: Duration,
+        looks: &[Look],
+        size: Size,
+    ) -> Result<Vec<Picture>, PictureError> {
         let cannot = || PictureError::CannotDecode {
             path: source.to_owned(),
         };
@@ -49,8 +80,21 @@ impl Thumbnails {
         if video.is_photo() {
             self.videos.remove(source);
         }
-        self.renderer
-            .compose(Some((&frame, orientation)), size)
-            .map_err(PictureError::Render)
+        let number = Film::frame_of(time);
+        looks
+            .iter()
+            .map(|&look| {
+                self.renderer
+                    .compose(
+                        [0, 0, 0],
+                        Some((&frame, orientation)),
+                        look,
+                        number,
+                        &[],
+                        size,
+                    )
+                    .map_err(PictureError::Render)
+            })
+            .collect()
     }
 }

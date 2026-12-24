@@ -6,26 +6,30 @@ mod files;
 mod film;
 mod history;
 mod import;
+mod look;
 mod media;
 mod playback;
 mod project;
 mod project_file;
 mod render;
 mod saver;
+mod text;
 mod thumbnails;
 
 pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
 pub use import::Added;
+pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH};
+pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, TitleCard};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
+pub use text::TextStyle;
 pub use thumbnails::Thumbnails;
 
 use film::Machine;
@@ -40,6 +44,9 @@ use std::path::{Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+/// How long a new title card is shown.
+const TITLE_CARD: Duration = Duration::from_secs(3);
+
 /// One change to the film.
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -47,6 +54,11 @@ pub enum Edit {
     AddVideo(PathBuf),
     /// Puts a video or photo behind the clip shown at the playhead.
     InsertVideo { path: PathBuf, playhead: Duration },
+    /// Puts a title card behind the clip shown at the playhead, at the end if there is
+    /// none. It is shown for three seconds.
+    InsertTitleCard { playhead: Duration, card: TitleCard },
+    /// Gives a title card other words, another style or background.
+    SetTitleCard { clip: ClipId, card: TitleCard },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -61,7 +73,19 @@ pub enum Edit {
     Split { at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
-    /// Says how long a photo is shown. The length is kept within `SHOWN_LENGTH`.
+    /// Gives a clip a picture effect, or takes it away.
+    SetEffect {
+        clip: ClipId,
+        effect: Option<Effect>,
+    },
+    /// Sets brightness, contrast and saturation of a clip. Values beyond the limits of
+    /// [`Adjustments`] count as the limit.
+    SetAdjustments {
+        clip: ClipId,
+        adjustments: Adjustments,
+    },
+    /// Says how long a photo or title card is shown. The length is kept within
+    /// `SHOWN_LENGTH`.
     SetLength { clip: ClipId, length: Duration },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
@@ -249,6 +273,17 @@ impl Editor {
                 let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
             }
+            Edit::InsertTitleCard { playhead, card } => {
+                let kind = ClipKind::TitleCard(card);
+                let id = self.project.insert_after(playhead, kind, TITLE_CARD);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::SetTitleCard { clip, card } => {
+                self.project
+                    .set_title_card(clip, card)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
             Edit::SetLength { clip, length } => {
                 self.project.set_length(clip, length)?;
                 Ok(None)
@@ -269,6 +304,15 @@ impl Editor {
             }
             Edit::MoveClip { clip, to } => {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetEffect { clip, effect } => {
+                self.project.look_mut(clip).ok_or(EditError::Gone)?.effect = effect;
+                Ok(None)
+            }
+            Edit::SetAdjustments { clip, adjustments } => {
+                let look = self.project.look_mut(clip).ok_or(EditError::Gone)?;
+                look.adjustments = adjustments.clamped();
                 Ok(None)
             }
             Edit::Relocate { from, to } => {

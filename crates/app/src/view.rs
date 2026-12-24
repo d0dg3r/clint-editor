@@ -3,11 +3,13 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 pub mod keys;
+mod look;
 mod media;
 mod panel;
 mod preview;
 mod project;
 mod strip;
+mod title_card;
 
 use crate::export::{self, ExportBar};
 use crate::measure::{Measure, Next};
@@ -45,6 +47,8 @@ pub struct MainView {
     /// Why the film is silent.
     sound_problem: Option<String>,
     strip: strip::Strip,
+    look: look::LookPanel,
+    title_card: title_card::TitleCardControls,
     length_slider: media::LengthSlider,
     message: Option<String>,
     /// An action is being carried out.
@@ -98,6 +102,7 @@ impl MainView {
             Err(error) => (None, Some(messages::render(&error))),
         };
         let strip = strip::Strip::new(editor.as_ref().map(Editor::thumbnails));
+        let look = look::LookPanel::new(editor.as_ref().map(Editor::thumbnails), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
@@ -129,6 +134,8 @@ impl MainView {
             measure: Measure::from_arguments(),
             sound_problem,
             strip,
+            look,
+            title_card: title_card::TitleCardControls::new(window, cx),
             length_slider: media::LengthSlider::new(window, cx),
             message,
             busy: false,
@@ -177,6 +184,8 @@ impl MainView {
         if self.busy {
             return None;
         }
+        // Another change does not belong to the typing under way.
+        self.end_adjusting(window, cx);
         let editor = self.editor.clone()?;
         let result = change(&mut lock(&editor));
         self.message = None;
@@ -202,6 +211,7 @@ impl MainView {
             (project, editor.film())
         };
         self.show_project(project, window);
+        self.strip.hold_thumbnails(self.look.dragging);
         self.watch_saving(cx);
         if let Some(Item::Clip(id)) = self.selection
             && !self.layout.clips.iter().any(|clip| clip.id == id)
@@ -250,6 +260,8 @@ impl MainView {
     /// Shows the exact picture where the drag or click ended, and plays on if the film was
     /// playing.
     fn end_scrub(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A slider whose panel disappeared under the mouse never reports its release.
+        self.end_look_step(cx);
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -444,6 +456,7 @@ impl MainView {
         let Some(editor) = self.editor.clone() else {
             return;
         };
+        self.end_adjusting(window, cx);
         self.busy = true;
         self.message = None;
         cx.notify();
@@ -516,6 +529,7 @@ impl MainView {
         }
         if outcome.switched || outcome.found {
             self.strip.retry_thumbnails();
+            self.look.retry();
         }
         self.film_changed(window, cx);
         if let Some(item) = outcome.added {
@@ -544,6 +558,10 @@ impl MainView {
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
+        let title_card = Button::new("add-title-card")
+            .label(t!("add_title_card").into_owned())
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -567,6 +585,7 @@ impl MainView {
             .flex_wrap()
             .gap_2()
             .child(add)
+            .child(title_card)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
@@ -661,6 +680,7 @@ impl Render for MainView {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.sync_title_card(window, cx);
         self.sync_length_slider(window, cx);
         let middle = div()
             .flex_1()
@@ -668,7 +688,7 @@ impl Render for MainView {
             .flex()
             .gap_3()
             .child(self.preview.element(self.layout.clips.is_empty(), cx))
-            .children(self.panel(cx));
+            .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
             .track_focus(&self.focus)
