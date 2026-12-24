@@ -1527,6 +1527,7 @@ dependencies = [
  "bytemuck",
  "ffmpeg-sys-next",
  "image",
+ "libloading",
  "pollster 0.4.0",
  "serde",
  "serde_json",
