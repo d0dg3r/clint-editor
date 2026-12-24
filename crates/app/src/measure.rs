@@ -17,6 +17,10 @@ pub struct Measure {
     first: Vec<Duration>,
     exact: Vec<Duration>,
     drag_pictures: u32,
+    /// Redraws of the window while playing: it cannot show more pictures than that.
+    redraws: u32,
+    playing_since: Option<Instant>,
+    played: Duration,
     decoder: Option<&'static str>,
     memory_before_playing: Option<u64>,
 }
@@ -55,6 +59,9 @@ impl Measure {
             first: Vec::new(),
             exact: Vec::new(),
             drag_pictures: 0,
+            redraws: 0,
+            playing_since: None,
+            played: Duration::ZERO,
             decoder: None,
             memory_before_playing: None,
         })
@@ -132,12 +139,15 @@ impl Measure {
             Step::Play(false) => {
                 self.memory_before_playing = resident_memory();
                 self.step = Step::Play(true);
+                self.playing_since = Some(Instant::now());
                 Next::Play
             }
             Step::Play(true) => {
                 if playing && position < PLAY {
+                    self.redraws += 1;
                     return Next::Nothing;
                 }
+                self.played = self.playing_since.map_or(Duration::ZERO, |at| at.elapsed());
                 self.step = Step::Done;
                 Next::Quit
             }
@@ -168,6 +178,7 @@ impl Measure {
              seek to the exact picture: {}\n\
              pictures per second while dragging: {:.1}\n\
              playback: {frames} pictures, {} dropped ({:.1}%), longest gap {} ms\n\
+             window redraws per second while playing: {:.1}\n\
              memory before and after playing: {} and {}",
             film.as_secs_f64(),
             self.decoder.unwrap_or("CPU"),
@@ -177,6 +188,7 @@ impl Measure {
             statistics.dropped,
             100.0 * statistics.dropped as f64 / frames.max(1) as f64,
             statistics.longest_gap.as_millis(),
+            f64::from(self.redraws) / self.played.as_secs_f64().max(0.001),
             memory(self.memory_before_playing),
             memory(resident_memory()),
         )
