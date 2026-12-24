@@ -2,11 +2,11 @@
 //! the panel the choice of kind and length. What is chosen is played at once.
 
 use super::MainView;
+use super::chooser;
 use super::panel::Section;
 use super::strip::seconds;
 use editor::{ClipId, Edit, Editor, Item, Layout, TRANSITION_LENGTH, Transition, TransitionKind};
-use gpui_kit::component::Selectable as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::*;
 use rust_i18n::t;
@@ -77,13 +77,11 @@ impl MainView {
             .enumerate()
             .map(|(i, kind)| {
                 let chosen = current.is_some_and(|t| t.kind == kind);
-                let button = Button::new(("transition-kind", i))
+                chooser(("transition-kind", i), chosen)
                     .label(kind_name(kind))
-                    .selected(chosen)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_transition(clip, kind, window, cx)
-                    }));
-                if chosen { button.primary() } else { button }
+                    }))
             });
         let mut sections = vec![Section {
             title: t!("transition_kind").into_owned(),

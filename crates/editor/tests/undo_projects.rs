@@ -2,27 +2,12 @@
 
 mod common;
 
+use common::{sources, started};
 use editor::{Edit, Editor, Item, SaveState};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn video(path: &Path) {
     common::video(path, (64, 36), 30, common::H264, |_, _, _| common::RED);
-}
-
-fn sources(editor: &Editor) -> Vec<PathBuf> {
-    let layout = editor.layout();
-    layout
-        .clips
-        .iter()
-        .filter_map(|clip| clip.source().map(Into::into))
-        .collect()
-}
-
-/// An editor as the app starts it, with all it saved on disk.
-fn started(data: &Path) -> Editor {
-    let mut editor = Editor::new().unwrap();
-    editor.resume(data).unwrap();
-    editor
 }
 
 /// What a restart would find now. Read from a copy: the first app still has the project.
@@ -39,8 +24,8 @@ fn undo_and_redo_are_saved() {
     let (file, data) = (dir.join("one.mp4"), dir.join("data"));
     video(&file);
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
 
     editor.undo();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
@@ -57,11 +42,11 @@ fn another_project_starts_without_anything_to_undo() {
     let (file, data) = (dir.join("one.mp4"), dir.join("data"));
     video(&file);
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
     editor.save_as(&dir.join("named.clint")).unwrap();
     // Naming the project keeps what can be undone.
     assert!(editor.can_undo());
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
     editor.undo();
 
     editor.open_unnamed().unwrap();
@@ -77,7 +62,7 @@ fn undo_and_redo_keep_the_new_place_of_a_relocated_file() {
     video(&old);
     let project = dir.join("moved.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(old.clone())).unwrap();
+    editor.apply(Edit::AddMedia(old.clone())).unwrap();
     editor.save_as(&project).unwrap();
     std::fs::rename(&old, &new).unwrap();
     let mut editor = Editor::new().unwrap();

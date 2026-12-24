@@ -69,7 +69,6 @@ impl Voice<'_> {
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
-    // Of the clips only videos bring sound along.
     // How long a clip blends with the one behind it, in samples.
     let blend = |index: usize| {
         let clips = &film.layout.clips;
@@ -78,6 +77,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
             None => 0,
         }
     };
+    // Of the clips only videos bring sound along.
     let clips = film
         .layout
         .clips

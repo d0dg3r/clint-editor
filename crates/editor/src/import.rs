@@ -24,7 +24,7 @@ impl Editor {
         self.begin_step();
         for path in paths {
             let path = path.clone();
-            let insert = Edit::InsertVideo {
+            let insert = Edit::InsertMedia {
                 path: path.clone(),
                 playhead,
             };

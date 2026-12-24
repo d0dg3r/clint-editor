@@ -1,12 +1,12 @@
 //! Title cards in the window: adding one, and its settings in the panel.
 
+use super::MainView;
+use super::chooser;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
-use super::{MainView, lock};
 use crate::messages;
 use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
@@ -49,8 +49,6 @@ pub struct TitleCardControls {
     text: Entity<TextareaState>,
     /// What the text field was last set to.
     shown: Option<(ClipId, String)>,
-    /// Typing is under way, which is one undo step.
-    adjusting: bool,
     _events: Subscription,
 }
 
@@ -68,7 +66,6 @@ impl TitleCardControls {
         Self {
             text,
             shown: None,
-            adjusting: false,
             _events: events,
         }
     }
@@ -92,7 +89,7 @@ impl MainView {
         }
     }
 
-    fn selected_card(&self) -> Option<(&PlacedClip, &TitleCard)> {
+    pub(super) fn selected_card(&self) -> Option<(&PlacedClip, &TitleCard)> {
         let Some(editor::Item::Clip(id)) = self.selection else {
             return None;
         };
@@ -100,43 +97,6 @@ impl MainView {
         match &clip.kind {
             ClipKind::TitleCard(card) => Some((clip, card)),
             _ => None,
-        }
-    }
-
-    /// Applies an edit that belongs to the typing under way.
-    pub(super) fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
-        if self.busy {
-            return;
-        }
-        let Some(editor) = self.editor.clone() else {
-            return;
-        };
-        let result = {
-            let mut editor = lock(&editor);
-            editor.begin_step();
-            editor.apply(edit)
-        };
-        self.title_card.adjusting = true;
-        self.message = result.err().map(|error| messages::edit(&error));
-        self.film_changed(window, cx);
-        // What is being changed should be seen.
-        self.show_selected_text(window, cx);
-        self.show_selected_overlay(window, cx);
-        if let Some((clip, _)) = self.selected_card() {
-            let (start, end) = (clip.start, clip.start + clip.length);
-            if self.playhead < start || self.playhead >= end {
-                self.set_playhead(start, window, cx);
-            }
-        }
-    }
-
-    /// Ends the undo step of typing, if one is open.
-    pub(super) fn end_adjusting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.title_card.adjusting)
-            && let Some(editor) = self.editor.clone()
-        {
-            lock(&editor).end_step();
-            self.film_changed(window, cx);
         }
     }
 
@@ -198,12 +158,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
-            let button = Button::new(("style", i)).label(style_name(style));
-            let button = if card.style == style {
-                button.primary()
-            } else {
-                button
-            };
+            let button = chooser(("style", i), card.style == style).label(style_name(style));
             button.on_click(cx.listener(move |this, _, window, cx| {
                 this.click_card(window, cx, |card| card.style = style);
             }))

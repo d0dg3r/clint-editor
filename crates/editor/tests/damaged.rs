@@ -68,7 +68,7 @@ fn a_picture_that_cannot_be_decoded_is_skipped() {
     counting_video(&file);
     damage(&file, &[0, 5]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
 
     // The picture before stays on; at the very start there is none, so the next one shows.
     assert_grey(grey_shown_at(&mut editor, 5), 4);
@@ -84,7 +84,7 @@ fn a_video_without_a_single_decodable_picture_gives_an_error() {
     let mut editor = Editor::new().unwrap();
 
     // Refusing it on import would be right too; crashing would not.
-    if editor.apply(Edit::AddVideo(file.clone())).is_ok() {
+    if editor.apply(Edit::AddMedia(file.clone())).is_ok() {
         let result = editor.picture_at(Duration::ZERO, PREVIEW);
         assert_eq!(
             result.unwrap_err(),
@@ -115,7 +115,7 @@ fn a_file_that_is_no_video_or_photo_is_refused_and_changes_nothing() {
         (text, OpenError::NoVideo),
         (sound, OpenError::Sound),
     ] {
-        let result = editor.apply(Edit::AddVideo(path.clone()));
+        let result = editor.apply(Edit::AddMedia(path.clone()));
 
         assert_eq!(result, Err(EditError::CannotOpen { path, reason }));
     }

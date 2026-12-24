@@ -21,7 +21,7 @@ fn film(dir: &Path) -> Editor {
     let video = dir.join("red.mp4");
     common::video(&video, (320, 180), 30, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    let clip = editor.apply(Edit::AddVideo(video)).unwrap().unwrap();
+    let clip = editor.apply(Edit::AddMedia(video)).unwrap().unwrap();
     editor
         .apply(Edit::InsertTitleCard {
             playhead: Duration::ZERO,

@@ -4,7 +4,7 @@
 //! a new kind is added, and `Layout::anchored_to`.
 
 use crate::film::last_picture;
-use crate::project::{ClipId, Layout, PlacedClip, microseconds};
+use crate::project::{ClipId, Layout, PlacedClip, microsecond, microseconds};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::time::Duration;
@@ -79,11 +79,6 @@ pub(crate) struct Split {
     pub at: Duration,
     /// The content of the second part is counted from zero again, as a photo's is.
     pub from_zero: bool,
-}
-
-/// The finest the project file holds.
-pub(crate) fn microsecond(time: Duration) -> Duration {
-    Duration::from_micros(time.as_micros() as u64)
 }
 
 /// For each span from start to end the lane it is shown in, counted from zero: each takes

@@ -76,7 +76,7 @@ fn silent_film(dir: &Path, seconds: u32) -> Editor {
         common::RED
     });
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     editor
 }
 
@@ -93,7 +93,7 @@ fn a_sound_starts_at_the_playhead_and_is_mixed_with_the_clips() {
     let video = dir.join("video.mp4");
     loud_video(&video, 3);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let quiet = tone(&dir.join("quiet.wav"), 1, 1000, 0.2);
 
     let id = add_sound(&mut editor, quiet, 1.0);
@@ -139,7 +139,7 @@ fn sounds_keep_their_film_time_when_clips_change() {
     let mut editor = silent_film(&dir, 2);
     let first = editor.layout().clips[0].id;
     editor
-        .apply(Edit::AddVideo(dir.join("silent.mp4")))
+        .apply(Edit::AddMedia(dir.join("silent.mp4")))
         .unwrap();
     let beep = tone(&dir.join("beep.wav"), 1, 1000, 0.4);
     add_sound(&mut editor, beep, 2.5);
@@ -246,7 +246,7 @@ fn volume_and_fades_are_heard_for_sounds_and_clips() {
     let video = dir.join("video.mp4");
     loud_video(&video, 4);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let clip = Item::Clip(editor.layout().clips[0].id);
     let levels = Levels {
         volume: 50,
@@ -378,7 +378,7 @@ fn sounds_are_kept_with_the_project_and_a_missing_one_can_be_found_again() {
     editor.resume(&data).unwrap();
     // `resume` starts over, with the saved project that has no name.
     editor
-        .apply(Edit::AddVideo(dir.join("silent.mp4")))
+        .apply(Edit::AddMedia(dir.join("silent.mp4")))
         .unwrap();
     let id = add_sound(&mut editor, beep.clone(), 1.0);
     let levels = Levels {
@@ -491,7 +491,7 @@ fn the_exported_film_has_the_same_mix() {
     let video = dir.join("video.mp4");
     loud_video(&video, 2);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let loud = tone(&dir.join("loud.wav"), 1, 400, 0.9);
     add_sound(&mut editor, loud.clone(), 1.0);
     let preview = whole(&editor);
@@ -542,7 +542,7 @@ fn a_split_clip_keeps_the_fade_in_in_front_and_the_fade_out_behind() {
     let video = dir.join("video.mp4");
     loud_video(&video, 4);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let clip = Item::Clip(editor.layout().clips[0].id);
     let levels = Levels {
         volume: 50,
@@ -595,7 +595,7 @@ fn a_trimmed_video_is_heard_from_where_it_begins() {
         &["-c:a", "pcm_s16le", "-f", "mov"],
     );
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let clip = editor.layout().clips[0].id;
 
     editor

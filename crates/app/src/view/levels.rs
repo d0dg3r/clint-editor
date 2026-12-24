@@ -81,10 +81,7 @@ impl MainView {
     fn levels_of(&self, item: Item) -> Option<Levels> {
         match item {
             Item::Clip(id) => Some(self.layout.clip(id)?.levels),
-            Item::Sound(id) => {
-                let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
-                Some(sound.levels)
-            }
+            Item::Sound(id) => Some(self.layout.sound(id)?.levels),
             // A text has nothing to be heard; an overlay's volume is one of its settings.
             Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => None,
         }

@@ -22,7 +22,7 @@ fn test_file(name: &str) -> PathBuf {
 
 fn shown(file: &Path) -> Picture {
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file.to_owned())).unwrap();
+    editor.apply(Edit::AddMedia(file.to_owned())).unwrap();
     let kind = editor.layout().clips[0].kind.clone();
     assert!(matches!(kind, ClipKind::Photo { .. }), "{kind:?}");
     in_wide_with_bars(&mut editor);
@@ -83,7 +83,7 @@ fn a_tiled_photo_selects_the_ratio_of_the_whole_photo() {
         ("rotated.heic", AspectRatio::Tall),
     ] {
         let mut editor = Editor::new().unwrap();
-        editor.apply(Edit::AddVideo(test_file(name))).unwrap();
+        editor.apply(Edit::AddMedia(test_file(name))).unwrap();
 
         assert_eq!(editor.layout().aspect_ratio, ratio, "{name}");
     }
@@ -190,7 +190,7 @@ fn a_heic_photo_is_trimmed_split_saved_and_exported_like_any_photo() {
     let project = dir.join("film.clint");
     let mut editor = Editor::new().unwrap();
     editor
-        .apply(Edit::AddVideo(test_file("tiled.heic")))
+        .apply(Edit::AddMedia(test_file("tiled.heic")))
         .unwrap();
     let clip = editor.layout().clips[0].id;
     let length = Duration::from_secs(2);
@@ -225,6 +225,6 @@ fn a_heic_photo_is_trimmed_split_saved_and_exported_like_any_photo() {
 /// The exported film is 16:9, so it fills the preview as it is.
 fn shown_video(file: &Path) -> Picture {
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file.to_owned())).unwrap();
+    editor.apply(Edit::AddMedia(file.to_owned())).unwrap();
     editor.picture_at(Duration::from_secs(1), PREVIEW).unwrap()
 }

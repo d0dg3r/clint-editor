@@ -7,6 +7,11 @@ use editor::{
 use rust_i18n::t;
 use std::path::{Path, PathBuf};
 
+/// A number with a decimal point, written the way the language does.
+pub fn decimal(number: &str) -> String {
+    number.replace('.', &t!("decimal_separator"))
+}
+
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())

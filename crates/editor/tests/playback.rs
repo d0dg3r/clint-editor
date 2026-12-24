@@ -32,7 +32,7 @@ fn videos_with_other_frame_rates_play_at_their_own_speed() {
         let count = |frame, _, _| [grey(u64::from(frame)); 3];
         common::video_at(&file, rate, (320, 180), rate, common::H264, count);
         let mut editor = Editor::new().unwrap();
-        editor.apply(Edit::AddVideo(file)).unwrap();
+        editor.apply(Edit::AddMedia(file)).unwrap();
         let film = editor.film();
         assert_eq!(film.frames(), 30);
 
@@ -54,7 +54,7 @@ fn a_cut_shows_the_next_clip_from_its_first_picture() {
         let file = dir.join(format!("{name}.mp4"));
         let count = |frame, _, _| [grey(u64::from(frame)); 3];
         common::video(&file, (320, 180), 31, common::H264, count);
-        editor.apply(Edit::AddVideo(file)).unwrap();
+        editor.apply(Edit::AddMedia(file)).unwrap();
     }
     let film = editor.film();
     assert_eq!(film.frames(), 93);
@@ -79,7 +79,7 @@ fn the_key_picture_is_the_last_one_that_needs_no_other_pictures() {
         [grey(u64::from(frame)); 3]
     });
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
     let mut pictures = editor.film().pictures(SMALL);
 
     for (frame, key) in [(0, 0), (19, 0), (20, 20), (55, 40), (33, 20)] {
@@ -95,10 +95,10 @@ fn an_edit_does_not_change_a_film_that_was_taken_before() {
     let file = common::folder("film_snapshot").join("red.mp4");
     common::video(&file, (320, 180), 30, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
     let before = editor.film();
 
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
 
     assert_eq!(before.frames(), 30);
     assert_eq!(editor.film().frames(), 60);

@@ -12,7 +12,7 @@ const PREVIEW: Size = Size {
 
 fn editor_with(file: &Path) -> Editor {
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file.to_owned())).unwrap();
+    editor.apply(Edit::AddMedia(file.to_owned())).unwrap();
     editor
 }
 
@@ -76,7 +76,7 @@ fn a_second_video_follows_the_first_without_a_gap() {
     common::video(&first, (320, 180), 30, common::H264, |_, _, _| RED);
     common::video(&second, (320, 180), 30, common::H264, |_, _, _| BLUE);
     let mut editor = editor_with(&first);
-    editor.apply(Edit::AddVideo(second)).unwrap();
+    editor.apply(Edit::AddMedia(second)).unwrap();
 
     let before = editor
         .picture_at(Duration::from_millis(966), PREVIEW)
@@ -116,7 +116,7 @@ fn a_tall_video_gets_black_bars_at_the_sides() {
     );
 
     let mut editor = Editor::new().unwrap();
-    let added = editor.apply(Edit::AddVideo(file)).unwrap();
+    let added = editor.apply(Edit::AddMedia(file)).unwrap();
     let Some(Item::Clip(clip)) = added else {
         panic!("no clip was added");
     };
@@ -220,7 +220,7 @@ fn graphics_card_and_cpu_decoding_show_the_same_picture() {
     );
     let time = Duration::from_secs(1);
     let mut cpu_only = Editor::with_decoding(Decoding::CpuOnly).unwrap();
-    cpu_only.apply(Edit::AddVideo(file.clone())).unwrap();
+    cpu_only.apply(Edit::AddMedia(file.clone())).unwrap();
 
     let chosen = editor_with(&file).picture_at(time, PREVIEW).unwrap();
     let cpu = cpu_only.picture_at(time, PREVIEW).unwrap();
@@ -265,7 +265,7 @@ fn hevc_and_av1_videos_show_their_picture() {
     for file in [hevc, av1] {
         for decoding in [Decoding::Auto, Decoding::CpuOnly] {
             let mut editor = Editor::with_decoding(decoding).unwrap();
-            editor.apply(Edit::AddVideo(file.clone())).unwrap();
+            editor.apply(Edit::AddMedia(file.clone())).unwrap();
 
             let picture = editor
                 .picture_at(Duration::from_millis(200), PREVIEW)

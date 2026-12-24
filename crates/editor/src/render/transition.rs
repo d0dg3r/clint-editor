@@ -6,7 +6,7 @@ use crate::text::TextLayer;
 use crate::transition::TransitionKind;
 
 /// The picture of one clip: its source on a background, and the words of a title card.
-pub(crate) struct Scene<'a> {
+pub(crate) struct ClipPicture<'a> {
     pub(crate) background: [u8; 3],
     pub(crate) source: Option<Source<'a>>,
     pub(crate) words: Option<&'a TextLayer>,
@@ -46,8 +46,8 @@ impl Renderer {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn transition(
         &self,
-        from: Scene<'_>,
-        to: Scene<'_>,
+        from: ClipPicture<'_>,
+        to: ClipPicture<'_>,
         kind: TransitionKind,
         progress: f32,
         overlays: &[Laid<'_>],
@@ -56,8 +56,8 @@ impl Renderer {
     ) -> Result<Picture, RenderError> {
         self.render(size, |gpu, encoder, target| {
             let [old, new] = [(); 2].map(|()| gpu.canvas(size));
-            for (scene, canvas) in [(from, &old), (to, &new)] {
-                gpu.draw_picture(encoder, canvas, scene, &[], &[], size)?;
+            for (clip, canvas) in [(from, &old), (to, &new)] {
+                gpu.draw_picture(encoder, canvas, clip, &[], &[], size)?;
             }
             let blend = gpu.blend(kind, progress, &old, &new, size);
             let overlays = gpu.overlay_bindings(overlays, size)?;

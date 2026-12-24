@@ -5,32 +5,13 @@ mod common;
 
 use common::sound::{peak, tone_video};
 use common::{BLUE, GREEN, RED, YELLOW};
+use common::{ms, two_cards};
 use editor::{
     AspectRatio, CHANNELS, ClipId, Corner, Edit, EditError, Editor, Item, OpenError, Overlay,
     OverlayId, Picture, Place, SAMPLE_RATE, Size, Text, TitleCard,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
-
-/// Two title cards of three seconds with black behind them.
-fn two_cards() -> (Editor, ClipId, ClipId) {
-    let mut editor = Editor::new().unwrap();
-    let ids = [0, 3000].map(|at| {
-        let edit = Edit::InsertTitleCard {
-            playhead: ms(at),
-            card: TitleCard::default(),
-        };
-        let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-            panic!("no clip was added");
-        };
-        id
-    });
-    (editor, ids[0], ids[1])
-}
 
 /// An image of one colour, 160 by 90.
 fn image(dir: &Path, name: &str, colour: [u8; 3]) -> PathBuf {

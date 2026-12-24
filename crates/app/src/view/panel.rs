@@ -105,7 +105,7 @@ impl MainView {
                 Some((title, sections))
             }
             Item::Sound(id) => {
-                let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
+                let sound = self.layout.sound(id)?;
                 let length = Section {
                     title: t!("length").into_owned(),
                     body: div().child(seconds(sound.length)).into_any_element(),

@@ -44,8 +44,8 @@ fn film(dir: &Path) -> Editor {
     );
     common::video(&second, (320, 180), 30, common::H264, |_, _, _| BLUE);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(first)).unwrap();
-    editor.apply(Edit::AddVideo(second)).unwrap();
+    editor.apply(Edit::AddMedia(first)).unwrap();
+    editor.apply(Edit::AddMedia(second)).unwrap();
     editor
 }
 
@@ -273,7 +273,7 @@ fn red_film_over_an_old_one(test: &str) -> (Editor, std::path::PathBuf) {
     let source = dir.join("red.mp4");
     common::video(&source, (320, 180), 30, common::H264, |_, _, _| RED);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(source)).unwrap();
+    editor.apply(Edit::AddMedia(source)).unwrap();
     let target = dir.join("film.mp4");
     std::fs::write(&target, "the old film").unwrap();
     (editor, target)
@@ -426,8 +426,8 @@ fn the_exported_film_sounds_like_the_preview() {
     tone_video(&low, 1, 400, 48_000, &["-c:a", "aac"]);
     tone_video(&high, 1, 1000, 44_100, &["-c:a", "aac"]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(low)).unwrap();
-    editor.apply(Edit::AddVideo(high)).unwrap();
+    editor.apply(Edit::AddMedia(low)).unwrap();
+    editor.apply(Edit::AddMedia(high)).unwrap();
     let target = dir.join("film.mp4");
 
     export(&editor, &target);
@@ -464,7 +464,7 @@ fn a_film_with_missing_originals_is_not_exported_and_they_are_named() {
     let dir = target.parent().unwrap();
     let blue = dir.join("blue.mp4");
     common::video(&blue, (320, 180), 30, common::H264, |_, _, _| BLUE);
-    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    editor.apply(Edit::AddMedia(blue.clone())).unwrap();
     let red = dir.join("red.mp4");
     std::fs::remove_file(&red).unwrap();
     std::fs::remove_file(&blue).unwrap();
@@ -512,7 +512,7 @@ fn a_title_card_is_exported_as_previewed_and_is_silent() {
             },
         })
         .unwrap();
-    editor.apply(Edit::AddVideo(tone)).unwrap();
+    editor.apply(Edit::AddMedia(tone)).unwrap();
 
     let film = editor.film();
     let mut samples = vec![0.0; film.samples() as usize * CHANNELS];
@@ -549,8 +549,8 @@ fn photos_are_exported_like_videos() {
     common::photo(&photo, (320, 180), |_, _| RED);
     common::video(&video, (320, 180), 30, common::H264, |_, _, _| BLUE);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(photo.clone())).unwrap();
-    editor.apply(Edit::AddVideo(video)).unwrap();
+    editor.apply(Edit::AddMedia(photo.clone())).unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
     let target = dir.join("film.mp4");
 
     export(&editor, &target);
@@ -813,7 +813,7 @@ fn the_size_of_the_file_is_estimated_beforehand() {
         .unwrap();
     assert!(made.success());
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(source)).unwrap();
+    editor.apply(Edit::AddMedia(source)).unwrap();
     let layout = editor.layout();
 
     for preset in [Preset::FullHd, Preset::Small] {
@@ -866,7 +866,7 @@ fn what_is_added_or_dragged_to_the_end_is_in_the_last_picture_of_the_export() {
     let white = dir.join("white.png");
     common::photo(&white, (320, 180), |_, _| [255; 3]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(photo)).unwrap();
+    editor.apply(Edit::AddMedia(photo)).unwrap();
     let end = editor.layout().length;
     let without = editor
         .picture_at(end - Duration::from_millis(34), SMALL)

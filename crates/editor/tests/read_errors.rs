@@ -49,7 +49,7 @@ fn film(test: &str) -> (PathBuf, PathBuf, Editor) {
     let video = dir.join("noise.mp4");
     noisy_video(&video);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(video.clone())).unwrap();
+    editor.apply(Edit::AddMedia(video.clone())).unwrap();
     (dir, video, editor)
 }
 
@@ -134,7 +134,7 @@ fn a_next_clip_that_cannot_be_opened_is_not_tried_again_and_again() {
     let mut editor = Editor::new().unwrap();
     for file in [&first, &second] {
         common::video(file, (320, 180), 30, common::H264, |_, _, _| [90; 3]);
-        editor.apply(Edit::AddVideo(file.clone())).unwrap();
+        editor.apply(Edit::AddMedia(file.clone())).unwrap();
     }
     let video = std::fs::read(&second).unwrap();
     std::fs::write(&second, b"no video").unwrap();

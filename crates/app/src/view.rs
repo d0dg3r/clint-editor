@@ -32,6 +32,7 @@ use crate::{messages, theme};
 use editor::{
     Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
 };
+use gpui_kit::component::Selectable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -79,6 +80,8 @@ pub struct MainView {
     deleted_with_clip: Option<usize>,
     /// An action is being carried out.
     busy: bool,
+    /// A step begun by `adjust` is open.
+    adjusting: bool,
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
     project: ProjectInfo,
@@ -133,6 +136,12 @@ struct Outcome {
     switched: bool,
     /// Files may be readable that were not before.
     found: bool,
+}
+
+/// A button that stands out while it is the chosen one.
+pub(crate) fn chooser(id: impl Into<ElementId>, chosen: bool) -> Button {
+    let button = Button::new(id).selected(chosen);
+    if chosen { button.primary() } else { button }
 }
 
 impl MainView {
@@ -192,6 +201,7 @@ impl MainView {
             message,
             deleted_with_clip: None,
             busy: false,
+            adjusting: false,
             export: None,
             project: ProjectInfo::default(),
             save,
@@ -226,6 +236,44 @@ impl MainView {
         this
     }
 
+    /// Applies an edit that belongs to the step under way, which `end_adjusting` ends: typing
+    /// in a field, moving a slider, or dragging in a lane or on the preview.
+    pub(super) fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let result = {
+            let mut editor = lock(&editor);
+            editor.begin_step();
+            editor.apply(edit)
+        };
+        self.adjusting = true;
+        self.message = result.err().map(|error| messages::edit(&error));
+        self.film_changed(window, cx);
+        // What is being changed should be seen.
+        self.show_selected_text(window, cx);
+        self.show_selected_overlay(window, cx);
+        if let Some((clip, _)) = self.selected_card() {
+            let (start, end) = (clip.start, clip.start + clip.length);
+            if self.playhead < start || self.playhead >= end {
+                self.set_playhead(start, window, cx);
+            }
+        }
+    }
+
+    /// Ends the step that `adjust` began, if one is open.
+    pub(super) fn end_adjusting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.adjusting)
+            && let Some(editor) = self.editor.clone()
+        {
+            lock(&editor).end_step();
+            self.film_changed(window, cx);
+        }
+    }
+
     /// Runs a quick `change` on the editor and brings the window up to date with the film.
     /// Nothing happens while an action is being carried out.
     fn edit<T>(
@@ -237,7 +285,7 @@ impl MainView {
         if self.busy {
             return None;
         }
-        // Another change does not belong to the typing under way.
+        // Another change does not belong to the step under way.
         self.end_adjusting(window, cx);
         let editor = self.editor.clone()?;
         let result = change(&mut lock(&editor));
@@ -270,8 +318,8 @@ impl MainView {
         self.watch_saving(cx);
         let gone = match self.selection {
             Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
-            Some(Item::Text(id)) => !self.layout.texts.iter().any(|text| text.id == id),
-            Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
+            Some(Item::Text(id)) => self.layout.text(id).is_none(),
+            Some(Item::Sound(id)) => self.layout.sound(id).is_none(),
             // Gone with its clip, or because no clip follows any more.
             Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
             Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
@@ -710,7 +758,7 @@ impl MainView {
                 index.map(|i| self.layout.clips[i].start + transition::incoming(&self.layout, i))
             }
             Item::Text(id) => {
-                let text = self.layout.texts.iter().find(|text| text.id == id);
+                let text = self.layout.text(id);
                 text.map(|text| text.start)
             }
             Item::Sound(_) | Item::Transition(_) => None,
@@ -724,9 +772,9 @@ impl MainView {
     /// The actions on top.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let idle = !self.busy && self.editor.is_some();
-        let add = Button::new("add-video")
+        let add = Button::new("add-media")
             .primary()
-            .label(t!("add_video").into_owned())
+            .label(t!("add_media").into_owned())
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));

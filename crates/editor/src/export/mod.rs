@@ -82,6 +82,7 @@ impl std::error::Error for ExportError {}
 /// it can run on another thread while the film is being edited.
 pub struct ExportJob {
     film: Film,
+    sources: Vec<PathBuf>,
     /// The originals that were missing when the job was made.
     missing: Vec<PathBuf>,
     target: PathBuf,
@@ -91,9 +92,16 @@ pub struct ExportJob {
 }
 
 impl ExportJob {
-    pub(crate) fn new(film: Film, missing: Vec<PathBuf>, target: &Path) -> ExportJob {
+    /// `sources` are the originals the film is made of.
+    pub(crate) fn new(
+        film: Film,
+        sources: Vec<PathBuf>,
+        missing: Vec<PathBuf>,
+        target: &Path,
+    ) -> ExportJob {
         ExportJob {
             film,
+            sources,
             missing,
             target: target.to_owned(),
             ffmpeg: None,
@@ -136,13 +144,9 @@ impl ExportJob {
         }
         let mut missing = self.missing;
         // Some may have disappeared since.
-        let clips = layout.clips.iter().filter_map(|clip| clip.source());
-        let sounds = layout.sounds.iter().map(|sound| sound.source.as_path());
-        let overlays = layout.overlays.iter().map(|o| o.source.as_path());
-        let sources: Vec<&Path> = clips.chain(sounds).chain(overlays).collect();
-        for &source in &sources {
+        for source in &self.sources {
             if !source.is_file() && !missing.iter().any(|m| m == source) {
-                missing.push(source.to_owned());
+                missing.push(source.clone());
             }
         }
         if !missing.is_empty() {
@@ -150,7 +154,8 @@ impl ExportJob {
         }
         let target = std::path::absolute(&self.target).map_err(cannot_write)?;
         if let Ok(existing) = target.canonicalize()
-            && sources
+            && self
+                .sources
                 .iter()
                 .any(|source| source.canonicalize().is_ok_and(|s| s == existing))
         {

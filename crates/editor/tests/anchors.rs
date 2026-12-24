@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::{added, ms, two_cards};
 use editor::{
     AspectRatio, ClipId, Edge, Edit, EditError, Editor, Item, Picture, Size, Text, TextId,
     TextStyle, TitleCard,
@@ -9,22 +10,11 @@ use editor::{
 use std::path::Path;
 use std::time::Duration;
 
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
-
 fn words(words: &str) -> Text {
     Text {
         words: words.into(),
         ..Text::default()
     }
-}
-
-fn clip(editor: &mut Editor, edit: Edit) -> ClipId {
-    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-        panic!("no clip was added");
-    };
-    id
 }
 
 fn text(editor: &mut Editor, at: Duration, written: &str) -> TextId {
@@ -44,22 +34,7 @@ fn two_videos(dir: &Path) -> (Editor, ClipId, ClipId) {
     let ids = [("red.mp4", common::RED), ("blue.mp4", common::BLUE)].map(|(name, colour)| {
         let file = dir.join(name);
         common::video(&file, (64, 36), 60, common::H264, |_, _, _| colour);
-        clip(&mut editor, Edit::AddVideo(file))
-    });
-    (editor, ids[0], ids[1])
-}
-
-/// Two title cards of three seconds: nothing has to be generated.
-fn two_cards() -> (Editor, ClipId, ClipId) {
-    let mut editor = Editor::new().unwrap();
-    let ids = [0, 3000].map(|at| {
-        clip(
-            &mut editor,
-            Edit::InsertTitleCard {
-                playhead: ms(at),
-                card: TitleCard::default(),
-            },
-        )
+        added(&mut editor, Edit::AddMedia(file))
     });
     (editor, ids[0], ids[1])
 }
@@ -155,7 +130,7 @@ fn splitting_sends_each_text_to_the_half_with_its_point() {
     text(&mut editor, ms(1000), "On the cut");
     text(&mut editor, ms(2500), "After");
 
-    let second = clip(&mut editor, Edit::Split { at: ms(1000) });
+    let second = added(&mut editor, Edit::Split { at: ms(1000) });
 
     assert_eq!(
         placed(&editor),
@@ -187,7 +162,7 @@ fn splitting_a_video_leaves_texts_where_they_are() {
         })
         .unwrap();
 
-    let second = clip(&mut editor, Edit::Split { at: ms(600) });
+    let second = added(&mut editor, Edit::Split { at: ms(600) });
 
     assert_eq!(placed(&editor), [(second, 1000)]);
 }
@@ -311,7 +286,7 @@ fn texts_and_their_anchors_survive_saving() {
     let mut editor = Editor::new().unwrap();
     editor.resume(&dir).unwrap();
     let card = |editor: &mut Editor, at| {
-        clip(
+        added(
             editor,
             Edit::InsertTitleCard {
                 playhead: ms(at),

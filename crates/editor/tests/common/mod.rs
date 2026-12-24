@@ -2,9 +2,13 @@
 
 #![allow(dead_code)] // Each test file uses its own part.
 
+use editor::{ClipId, Edit, Editor, Item, TitleCard};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
+
+pub mod counting;
 
 pub const RED: [u8; 3] = [220, 30, 30];
 pub const GREEN: [u8; 3] = [30, 200, 30];
@@ -216,4 +220,46 @@ pub fn hold_camera(path: &Path, orientation: u16) {
     with.extend(exif);
     with.extend(&jpeg[2..]);
     std::fs::write(path, with).unwrap();
+}
+
+pub fn ms(n: u64) -> Duration {
+    Duration::from_millis(n)
+}
+
+/// Applies an edit that adds a clip and says which.
+pub fn added(editor: &mut Editor, edit: Edit) -> ClipId {
+    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
+        panic!("no clip was added");
+    };
+    id
+}
+
+/// Two title cards of three seconds.
+pub fn two_cards() -> (Editor, ClipId, ClipId) {
+    let mut editor = Editor::new().unwrap();
+    let ids = [0, 3000].map(|at| {
+        let edit = Edit::InsertTitleCard {
+            playhead: ms(at),
+            card: TitleCard::default(),
+        };
+        added(&mut editor, edit)
+    });
+    (editor, ids[0], ids[1])
+}
+
+/// An editor as the app starts it, with its data in `data`.
+pub fn started(data: &Path) -> Editor {
+    let mut editor = Editor::new().unwrap();
+    editor.resume(data).unwrap();
+    editor
+}
+
+/// The originals of the clips, in the order of the film.
+pub fn sources(editor: &Editor) -> Vec<PathBuf> {
+    let layout = editor.layout();
+    layout
+        .clips
+        .iter()
+        .filter_map(|clip| clip.source().map(Path::to_owned))
+        .collect()
 }

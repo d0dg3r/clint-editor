@@ -1,8 +1,8 @@
 //! Texts: words over the picture that belong to a point in a clip. Pure data and rules,
 //! like the rest of the project model.
 
-use crate::anchor::{Anchor, lanes, microsecond};
-use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microseconds};
+use crate::anchor::{Anchor, lanes};
+use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microsecond, microseconds};
 use crate::text::{Setting, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};

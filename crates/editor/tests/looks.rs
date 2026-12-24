@@ -17,7 +17,7 @@ const PREVIEW: Size = Size {
 
 fn editor_with(file: &Path) -> (Editor, editor::ClipId) {
     let mut editor = Editor::new().unwrap();
-    let added = editor.apply(Edit::AddVideo(file.to_owned())).unwrap();
+    let added = editor.apply(Edit::AddMedia(file.to_owned())).unwrap();
     let Some(Item::Clip(clip)) = added else {
         panic!("no clip was added");
     };
