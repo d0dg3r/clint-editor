@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Clint">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f9b233"/><stop offset="1" stop-color="#d9431e"/></linearGradient>
+    <clipPath id="crown"><path d="M150 236 C156 160 172 100 204 92 C226 87 238 104 256 104 C274 104 286 87 308 92 C340 100 356 160 364 262 L148 262 Z"/></clipPath>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#sky)"/>
+  <path d="M196 268 L196 418 Q196 440 215 429 L345 354 Q364 343 345 332 L240 268 Z" fill="#fff3dc" stroke="#fff3dc" stroke-width="10" stroke-linejoin="round"/>
+    <g transform="rotate(-7 256 230)">
+      <path d="M150 240 C156 160 172 100 204 92 C226 87 238 104 256 104 C274 104 286 87 308 92 C340 100 356 160 364 262 L148 262 Z" fill="#1f1720"/>
+      <g clip-path="url(#crown)"><rect x="130" y="180" width="252" height="80" fill="#8c2a14"/><rect x="143" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="143" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="170" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="170" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="197" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="197" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="224" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="224" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="251" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="251" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="278" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="278" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="305" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="305" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="332" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="332" y="221" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="359" y="187" width="15" height="11" rx="3" fill="#fff3dc"/><rect x="359" y="221" width="15" height="11" rx="3" fill="#fff3dc"/></g>
+      <path d="M52 214 C62 200 82 204 98 216 C150 250 362 250 414 216 C430 204 450 200 460 214 C468 228 450 252 420 266 C330 302 182 302 92 266 C62 252 44 228 52 214 Z" fill="#1f1720"/>
+    </g>
+</svg>
