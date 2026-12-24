@@ -163,7 +163,7 @@ impl MainView {
         let width = strip_width(window);
         let held = self.strip.trimming.map(|held| held.strip);
         let scale = held.unwrap_or_else(|| self.scale(width));
-        let content = scale.x(Duration::from_secs_f32(Scale::shown(self.extent())));
+        let content = self.strip_content(scale);
         // Nothing may move under the mouse while something is held.
         let holding = held.is_some()
             || self.strip.held_text.is_some()
@@ -259,7 +259,11 @@ impl MainView {
                 width / 2.
             }
         });
-        self.strip.viewport = view.zoomed(factor, anchor, width, most);
+        // The strip's width while it is not zoomed, which may be more than the window's.
+        let fitted = self
+            .strip_content(Scale::fit(self.extent(), width))
+            .max(width);
+        self.strip.viewport = view.zoomed(factor, anchor, width, most, fitted);
         cx.notify();
     }
 
@@ -405,6 +409,21 @@ impl MainView {
         past.map_or(length, |start| start + Duration::from_secs(1))
     }
 
+    /// How wide the strip is drawn: what it shows without scrolling, and further to the end
+    /// of whatever lies past the film's end, which is reached by scrolling.
+    fn strip_content(&self, scale: Scale) -> Pixels {
+        let sounds = self.layout.sounds.iter().map(|sound| sound.end());
+        let texts = self.layout.texts.iter().map(|text| text.end());
+        let overlays = self.layout.overlays.iter().map(|overlay| overlay.end());
+        let last = sounds
+            .chain(texts)
+            .chain(overlays)
+            .max()
+            .unwrap_or_default();
+        let shown = Duration::from_secs_f32(Scale::shown(self.extent()));
+        scale.x(shown.max(last))
+    }
+
     fn film_strip(
         &mut self,
         scale: Scale,
@@ -414,7 +433,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let scroll = self.strip.viewport.scroll;
-        let content = scale.x(Duration::from_secs_f32(Scale::shown(self.extent())));
+        let content = self.strip_content(scale);
         let ruler = self.ruler(scale, width, cx);
         let text_lane = self.text_lane(scale, collapsed, cx);
         let overlay_lanes = self.overlay_lanes(scale, collapsed, cx);
