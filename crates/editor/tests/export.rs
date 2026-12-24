@@ -303,18 +303,10 @@ fn an_export_that_fails_on_the_way_leaves_nothing_behind() {
 #[cfg(unix)]
 #[test]
 fn what_the_program_complains_about_is_reported() {
-    use std::os::unix::fs::PermissionsExt as _;
     let (editor, target) = red_film_over_an_old_one("complains");
-    let program = common::folder("complains_program").join("ffmpeg");
-    // Lists an encoder and passes the trial, then fails while encoding.
-    let script = "#!/bin/sh\n\
-        case \"$*\" in\n\
-        *-encoders*) echo ' V..... libx264' ;;\n\
-        *lavfi*) ;;\n\
-        *) echo 'No space left on device' >&2; exit 1 ;;\n\
-        esac\n";
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Not written by the test: Linux refuses to start a file that was just written while
+    // another test starts a program.
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/failing-ffmpeg.sh");
 
     let result = editor
         .export(&target)
