@@ -118,6 +118,11 @@ impl MainView {
                 t!("transition").into_owned(),
                 self.transition_sections(clip, cx),
             )),
+            Item::Overlay(_) => {
+                let overlay = self.selected_overlay()?.clone();
+                let title = file_name(&overlay.source);
+                Some((title, self.overlay_sections(&overlay, cx)))
+            }
             Item::Text(_) => {
                 let text = self.selected_text()?.text.clone();
                 Some((t!("text").into_owned(), self.text_sections(&text, cx)))

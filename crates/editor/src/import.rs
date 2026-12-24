@@ -52,6 +52,22 @@ impl Editor {
         added
     }
 
+    /// Lays each video or image over the film from a film time on. Otherwise like
+    /// `add_files`.
+    pub fn add_overlays(&mut self, paths: &[PathBuf], at: Duration) -> Added {
+        let mut added = Added::default();
+        self.begin_step();
+        for path in paths {
+            let path = path.clone();
+            match self.apply(Edit::AddOverlay { path, at }) {
+                Ok(item) => added.items.extend(item),
+                Err(error) => added.refused.push(error),
+            }
+        }
+        self.end_step();
+        added
+    }
+
     /// Lays the sound of each file over the film from a film time on, also the sound of a
     /// video. Otherwise like `add_files`.
     pub fn add_sounds(&mut self, paths: &[PathBuf], at: Duration) -> Added {

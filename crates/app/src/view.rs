@@ -3,10 +3,12 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 mod framing;
+mod handles;
 pub mod keys;
 mod levels;
 mod look;
 mod media;
+mod overlay;
 mod panel;
 mod pin;
 mod preview;
@@ -18,11 +20,13 @@ mod title_card;
 mod transition;
 
 use crate::export::{self, ExportBar};
+use crate::export_dialog::{self, ExportDialog};
 use crate::measure::{Measure, Next};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
-use editor::{Edit, Editor, ExportJob, Item, Layout, SaveState, SaveStatus};
+use editor::{Codec, Edit, Editor, ExportJob, Item, Layout, Preset, SaveState, SaveStatus};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
@@ -56,6 +60,8 @@ pub struct MainView {
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
     texts: text::TextControls,
+    overlays: overlay::OverlayControls,
+    handles: handles::Handles,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
     transition_slider: transition::TransitionSlider,
@@ -81,6 +87,11 @@ enum Action {
         paths: Vec<PathBuf>,
         playhead: Duration,
     },
+    /// Lays videos and images over the film, from the film time `at` on.
+    AddOverlays {
+        paths: Vec<PathBuf>,
+        at: Duration,
+    },
     /// Lays the sound of files over the film, from the film time `at` on.
     AddSounds {
         paths: Vec<PathBuf>,
@@ -91,7 +102,11 @@ enum Action {
     Open(PathBuf),
     OpenUnnamed,
     SaveAs(PathBuf),
-    Export(PathBuf),
+    Export {
+        target: PathBuf,
+        preset: Preset,
+        codec: Codec,
+    },
     Relocate {
         from: PathBuf,
         to: PathBuf,
@@ -156,6 +171,8 @@ impl MainView {
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
             texts: text::TextControls::new(window, cx),
+            overlays: overlay::OverlayControls::new(window, cx),
+            handles: handles::Handles::default(),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
             transition_slider: transition::TransitionSlider::new(window, cx),
@@ -244,6 +261,7 @@ impl MainView {
             Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
             // Gone with its clip, or because no clip follows any more.
             Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
+            Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
             None => false,
         };
         if gone {
@@ -425,7 +443,7 @@ impl MainView {
         if let Some(item) = self.selection {
             let attached = match item {
                 Item::Clip(id) => self.layout.anchored_to(id).len(),
-                Item::Text(_) | Item::Sound(_) | Item::Transition(_) => 0,
+                Item::Text(_) | Item::Sound(_) | Item::Overlay(_) | Item::Transition(_) => 0,
             };
             self.apply(Edit::Delete(item), window, cx);
             if attached > 0 && self.message.is_none() && !self.busy {
@@ -509,6 +527,19 @@ impl MainView {
         );
     }
 
+    fn choose_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddOverlays { paths, at }))
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Waits for the user's choice, carries it out in the background and shows the result.
     fn perform(
         &mut self,
@@ -562,13 +593,37 @@ impl MainView {
             cx.notify();
             return;
         }
+        let dialog = cx.new(|_| ExportDialog::new(self.layout.aspect_ratio, self.layout.length));
+        cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
+            window.close_dialog(cx);
+            this.export_as(chosen, window, cx)
+        })
+        .detach();
+        ExportDialog::open(dialog, window, cx);
+    }
+
+    /// Asks for the file and exports the film into it as chosen.
+    fn export_as(
+        &mut self,
+        chosen: &export_dialog::Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let &export_dialog::Chosen { preset, codec } = chosen;
         let name = self.project.name.clone();
-        let chosen = export::choose_target(
+        let target = export::choose_target(
             &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
             cx,
         );
         self.perform(
-            async move { Ok(chosen.await.transpose()?.map(Action::Export)) },
+            async move {
+                let target = target.await.transpose()?;
+                Ok(target.map(|target| Action::Export {
+                    target,
+                    preset,
+                    codec,
+                }))
+            },
             window,
             cx,
         );
@@ -618,6 +673,7 @@ impl MainView {
                 text.map(|text| text.start)
             }
             Item::Sound(_) | Item::Transition(_) => None,
+            Item::Overlay(id) => self.layout.overlay(id).map(|overlay| overlay.start),
         };
         if let Some(start) = start {
             self.set_playhead(start, window, cx);
@@ -645,6 +701,10 @@ impl MainView {
             .label(t!("text").into_owned())
             .disabled(!idle || self.layout.clips.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.add_text(window, cx)));
+        let overlay = Button::new("add-overlay")
+            .label(t!("overlay").into_owned())
+            .disabled(!idle || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.choose_overlays(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -671,6 +731,7 @@ impl MainView {
             .child(add_sound)
             .child(title_card)
             .child(text)
+            .child(overlay)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
@@ -735,6 +796,7 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::AddFiles { paths, playhead } => {
             report(editor.add_files(&paths, playhead), &mut outcome)
         }
+        Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
@@ -756,8 +818,13 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map(|()| outcome.switched = true)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
-        Action::Export(target) => {
-            outcome.export = Some((editor.export(&target), target));
+        Action::Export {
+            target,
+            preset,
+            codec,
+        } => {
+            let job = editor.export(&target).with_preset(preset).with_codec(codec);
+            outcome.export = Some((job, target));
             Ok(())
         }
         Action::SaveAs(path) => editor
@@ -794,6 +861,7 @@ impl Render for MainView {
         }
         self.sync_title_card(window, cx);
         self.sync_text(window, cx);
+        self.sync_overlay(window, cx);
         self.sync_length_slider(window, cx);
         self.sync_level_sliders(window, cx);
         self.sync_transition_slider(window, cx);
@@ -802,7 +870,7 @@ impl Render for MainView {
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.preview_with_text(cx))
+            .child(self.preview_with_handles(cx))
             .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
@@ -817,10 +885,10 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_text(window, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.release_text(window, cx)),
+                cx.listener(|this, _, window, cx| this.release_held(window, cx)),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))

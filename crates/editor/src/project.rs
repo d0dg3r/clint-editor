@@ -3,6 +3,7 @@
 use crate::anchor::{Anchor, Split};
 use crate::framing::fills;
 use crate::look::Look;
+use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
 use crate::text::TextStyle;
@@ -34,6 +35,9 @@ pub(crate) struct Project {
     pub(crate) texts: Vec<StoredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sounds: Vec<Sound>,
+    /// In their order: a later one is in front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) overlays: Vec<StoredOverlay>,
     next_id: u64,
     /// The aspect ratio the user chose.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -207,12 +211,24 @@ impl SoundId {
     }
 }
 
+/// Names an overlay for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayId(pub(crate) u64);
+
+impl OverlayId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// One thing in the film that can be selected, changed and deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Clip(ClipId),
     Text(TextId),
     Sound(SoundId),
+    Overlay(OverlayId),
     /// The transition from this clip to the next.
     Transition(ClipId),
 }
@@ -227,6 +243,8 @@ pub struct Layout {
     pub texts: Vec<PlacedText>,
     /// In the order they were added.
     pub sounds: Vec<PlacedSound>,
+    /// In their order: a later one is in front. All of them lie behind the texts.
+    pub overlays: Vec<PlacedOverlay>,
     /// The length of the film.
     pub length: Duration,
     /// The width of the film's picture in relation to its height.
@@ -327,12 +345,18 @@ impl Layout {
         self.clips.iter().find(|clip| clip.id == id)
     }
 
+    pub fn overlay(&self, id: OverlayId) -> Option<&PlacedOverlay> {
+        self.overlays.iter().find(|overlay| overlay.id == id)
+    }
+
     /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
         let texts = self.texts.iter().filter(|text| text.clip == clip);
+        let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
         let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
         texts
             .map(|text| Item::Text(text.id))
+            .chain(overlays.map(|overlay| Item::Overlay(overlay.id)))
             .chain(pinned.map(|sound| Item::Sound(sound.id)))
             .collect()
     }
@@ -455,15 +479,17 @@ impl Project {
             .sounds
             .iter_mut()
             .filter_map(|sound| sound.pin.as_mut());
-        self.texts
-            .iter_mut()
-            .map(|text| &mut text.anchor)
+        let texts = self.texts.iter_mut().map(|text| &mut text.anchor);
+        texts
+            .chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
             .chain(pins)
     }
 
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
         self.texts.retain(|text| text.anchor.clip() != clip);
+        self.overlays
+            .retain(|overlay| overlay.anchor.clip() != clip);
         self.sounds
             .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
     }
@@ -547,13 +573,14 @@ impl Project {
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());
-        clips.chain(self.sound_sources())
+        clips
+            .chain(self.sound_sources())
+            .chain(self.overlay_sources())
     }
 
-    /// Whether the original is used for a clip, and so must have a picture.
-    pub(crate) fn has_clip_of(&self, source: &Path) -> bool {
-        let mut clips = self.main_track.iter();
-        clips.any(|clip| clip.kind.source() == Some(source))
+    /// Whether the original is used for a clip or an overlay, and so must have a picture.
+    pub(crate) fn needs_picture(&self, source: &Path) -> bool {
+        self.is_photo(source).is_some()
     }
 
     /// Every use of the original `from` now uses `to`; clips take its picture's shape, which
@@ -568,6 +595,7 @@ impl Project {
             }
         }
         self.relocate_sounds(from, to);
+        self.relocate_overlays(from, to, shape);
     }
 
     /// `None` if there is no such clip.
@@ -590,12 +618,15 @@ impl Project {
         Ok(())
     }
 
-    /// What the clips that use this original are.
-    pub(crate) fn kind_of(&self, source: &Path) -> Option<&ClipKind> {
-        self.main_track
-            .iter()
-            .map(|clip| &clip.kind)
-            .find(|kind| kind.source() == Some(source))
+    /// Whether this original is used as a photo rather than a video. `None` if neither
+    /// a clip nor an overlay uses it.
+    pub(crate) fn is_photo(&self, source: &Path) -> Option<bool> {
+        let kinds = self.main_track.iter().map(|clip| &clip.kind);
+        let clip = kinds
+            .filter(|kind| kind.source() == Some(source))
+            .map(|kind| matches!(kind, ClipKind::Photo { .. }))
+            .next();
+        clip.or_else(|| self.overlay_is_photo(source))
     }
 
     /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
@@ -718,6 +749,7 @@ impl Project {
         }
         layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds, &layout);
+        layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }
 }

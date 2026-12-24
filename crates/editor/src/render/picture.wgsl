@@ -19,6 +19,9 @@ struct Layer {
     number: u32,
     // Width per height of the part of the picture that is seen.
     seen: f32,
+    opacity: f32,
+    // Whether the fourth plane says how opaque the picture is.
+    alpha: u32,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -26,6 +29,7 @@ struct Layer {
 @group(0) @binding(2) var plane_y: texture_2d<f32>;
 @group(0) @binding(3) var plane_u: texture_2d<f32>;
 @group(0) @binding(4) var plane_v: texture_2d<f32>;
+@group(0) @binding(5) var plane_a: texture_2d<f32>;
 
 struct Corner {
     @builtin(position) position: vec4f,
@@ -179,5 +183,10 @@ fn colour(in: Corner) -> @location(0) vec4f {
         rgb = (rgb * flicker + grain(in.shown, 0.17)) * vignette(in.shown, 0.6);
         rgb = mix(rgb, vec3f(0.85), scratches(in.shown.x, pixel) * 0.5);
     }
-    return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)), 1.0);
+    var opacity = layer.opacity;
+    if layer.alpha == 1u {
+        opacity *= textureSampleLevel(plane_a, samp, in.uv, 0.0).r;
+    }
+    // Colours multiplied by alpha, as the blending expects them.
+    return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)) * opacity, opacity);
 }

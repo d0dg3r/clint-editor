@@ -85,8 +85,8 @@ impl MainView {
                 let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
                 Some(sound.levels)
             }
-            // A text has nothing to be heard.
-            Item::Text(_) | Item::Transition(_) => None,
+            // A text has nothing to be heard; an overlay's volume is one of its settings.
+            Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => None,
         }
     }
 

@@ -6,8 +6,8 @@ use common::sound::{peak, tone_video, video_with_sound};
 use common::{BLUE, GREEN, RED, assert_colour, assert_matches_reference, colour_at};
 
 use editor::{
-    CHANNELS, ClipId, Edge, Edit, Editor, Item, Layout, Picture, SAMPLE_RATE, Size, Text,
-    TitleCard, Transition, TransitionKind,
+    CHANNELS, ClipId, Edge, Edit, Editor, Item, Layout, Picture, Place, SAMPLE_RATE, Size, Text,
+    TextStyle, TitleCard, Transition, TransitionKind,
 };
 use std::path::Path;
 use std::time::Duration;
@@ -393,4 +393,42 @@ fn two_title_cards_keep_their_words_while_they_blend() {
             "byte {i}: {found} {mean}"
         );
     }
+}
+
+#[test]
+fn overlays_and_the_words_of_title_cards_do_not_change_places_during_a_transition() {
+    let mut editor = Editor::new().unwrap();
+    let clips = [(); 2].map(|()| {
+        let card = TitleCard {
+            text: "MMMM".into(),
+            style: TextStyle::Big,
+            background: BLUE,
+        };
+        let playhead = Duration::MAX;
+        added(&mut editor, Edit::InsertTitleCard { playhead, card })
+    });
+    let file = common::folder("transition_overlay").join("red.png");
+    common::photo(&file, (384, 216), |_, _| RED);
+    let edit = Edit::AddOverlay {
+        path: file,
+        at: Duration::ZERO,
+    };
+    editor.apply(edit).unwrap();
+    let mut to = editor.layout().overlays[0].settings.clone();
+    to.place = Place::Middle([0.5, 0.5]);
+    to.length = ms(10_000);
+    to.fade_in = Duration::ZERO;
+    to.fade_out = Duration::ZERO;
+    let overlay = editor.layout().overlays[0].id;
+    editor.apply(Edit::SetOverlay { overlay, to }).unwrap();
+    let before = picture(&mut editor, ms(1000));
+    // The overlay covers the middle of the words.
+    assert_pixels(&before, &[((192, 108), RED)]);
+
+    fade(&mut editor, clips[0], ms(1000));
+    let during = picture(&mut editor, ms(2500));
+
+    assert_eq!(before.bgra.len(), during.bgra.len());
+    let apart = (before.bgra.iter().zip(&during.bgra)).filter(|(a, b)| a.abs_diff(**b) > 3);
+    assert_eq!(apart.count(), 0);
 }

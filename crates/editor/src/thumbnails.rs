@@ -4,7 +4,7 @@
 use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::render::{Renderer, Source};
+use crate::render::{Renderer, Scene, Source};
 use crate::text::Setting;
 use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
@@ -34,9 +34,13 @@ impl Thumbnails {
             scale: 1.0,
         };
         let words = self.renderer.text(&setting, size);
-        let words = words.as_ref().map(|layer| (layer, 1.0));
+        let scene = Scene {
+            background: card.background,
+            source: None,
+            words: words.as_ref(),
+        };
         self.renderer
-            .compose(card.background, None, words.as_slice(), size)
+            .compose(scene, &[], &[], size)
             .map_err(PictureError::Render)
     }
 
@@ -93,8 +97,13 @@ impl Thumbnails {
                     look,
                     number,
                 };
+                let scene = Scene {
+                    background: [0, 0, 0],
+                    source: Some(source),
+                    words: None,
+                };
                 self.renderer
-                    .compose([0, 0, 0], Some(source), &[], size)
+                    .compose(scene, &[], &[], size)
                     .map_err(PictureError::Render)
             })
             .collect()

@@ -214,6 +214,57 @@ export_done:
 show_in_folder:
   en: Show in folder
   de: Im Ordner zeigen
+start_export:
+  en: Export
+  de: Exportieren
+preset_full_hd:
+  en: 1080p
+  de: 1080p
+preset_full_hd_hint:
+  en: For TVs and computers
+  de: Für Fernseher und Computer
+preset_ultra_hd:
+  en: 4K
+  de: 4K
+preset_ultra_hd_hint:
+  en: Very sharp, large file
+  de: Sehr scharf, große Datei
+preset_vertical:
+  en: Vertical
+  de: Hochkant
+preset_vertical_hint:
+  en: For phones and short videos
+  de: Für Handys und Kurzvideos
+preset_small:
+  en: Small for sending
+  de: Klein zum Verschicken
+preset_small_hint:
+  en: For chat and e-mail
+  de: Für Chat und E-Mail
+advanced:
+  en: Advanced
+  de: Erweitert
+codec_h264_hint:
+  en: H.264 plays everywhere.
+  de: H.264 läuft überall.
+codec_hevc_hint:
+  en: HEVC makes smaller files, but not every device plays them.
+  de: HEVC macht kleinere Dateien, die aber nicht jedes Gerät abspielt.
+codec_av1_hint:
+  en: AV1 makes the smallest files. Only newer devices play them, and exporting can take longer.
+  de: AV1 macht die kleinsten Dateien. Nur neuere Geräte spielen sie ab, und der Export kann länger dauern.
+size_below_one_mb:
+  en: less than 1 MB
+  de: unter 1 MB
+size_mb:
+  en: "about %{number} MB"
+  de: "etwa %{number} MB"
+size_gb:
+  en: "about %{number} GB"
+  de: "etwa %{number} GB"
+decimal_mark:
+  en: "."
+  de: ","
 cancel:
   en: Cancel
   de: Abbrechen
@@ -227,8 +278,8 @@ error_no_ffmpeg:
   en: The film cannot be exported because the FFmpeg program was not found. Install FFmpeg and try again.
   de: Der Film kann nicht exportiert werden, weil das Programm FFmpeg nicht gefunden wurde. Installiere FFmpeg und versuche es erneut.
 error_no_encoder:
-  en: The film cannot be exported because the installed FFmpeg cannot make H.264 video.
-  de: Der Film kann nicht exportiert werden, weil das installierte FFmpeg kein H.264-Video erzeugen kann.
+  en: The film cannot be exported because no encoder for this format works here. Choose another format under "Advanced".
+  de: Der Film kann nicht exportiert werden, weil hier kein Encoder für dieses Format funktioniert. Wähle unter „Erweitert“ ein anderes Format.
 error_cannot_write:
   en: "\"%{file}\" cannot be saved there. Choose another folder."
   de: "„%{file}“ kann dort nicht gespeichert werden. Wähle einen anderen Ordner."
@@ -373,3 +424,21 @@ transition_zoom:
 transition_blur:
   en: Blur
   de: Unschärfe
+overlay:
+  en: Overlay
+  de: Overlay
+corner:
+  en: Corner
+  de: Ecke
+corner_top_left:
+  en: Top left
+  de: Oben links
+corner_top_right:
+  en: Top right
+  de: Oben rechts
+corner_bottom_left:
+  en: Bottom left
+  de: Unten links
+corner_bottom_right:
+  en: Bottom right
+  de: Unten rechts

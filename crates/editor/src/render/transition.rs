@@ -1,7 +1,7 @@
 //! The picture during a transition: the two clips are each composed as they would be on
 //! their own, on the graphics card, and then drawn into one. Texts go on top of that.
 
-use super::{Picture, RenderError, Renderer, Size, Source};
+use super::{Laid, Picture, RenderError, Renderer, Size, Source};
 use crate::text::TextLayer;
 use crate::transition::TransitionKind;
 use wgpu::util::DeviceExt as _;
@@ -43,35 +43,31 @@ fn kind_number(kind: TransitionKind) -> u32 {
 
 impl Renderer {
     /// The film picture in `size` while `from` changes into `to`, `progress` of the way
-    /// from 0 to 1, with the text layers on top.
+    /// from 0 to 1, with the overlays and then the text layers on top.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn transition(
         &self,
         from: Scene<'_>,
         to: Scene<'_>,
         kind: TransitionKind,
         progress: f32,
+        overlays: &[Laid<'_>],
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
         self.render(size, |encoder, target| {
             let [old, new] = [(); 2].map(|()| self.canvas(size));
             for (scene, canvas) in [(from, &old), (to, &new)] {
-                let words = scene.words.map(|words| (words, 1.0));
-                self.draw_picture(
-                    encoder,
-                    canvas,
-                    scene.background,
-                    scene.source,
-                    words.as_slice(),
-                    size,
-                )?;
+                self.draw_picture(encoder, canvas, scene, &[], &[], size)?;
             }
             let blend = self.blend(kind, progress, &old, &new, size);
+            let overlays = self.overlay_bindings(overlays, size)?;
             let texts = self.text_bindings(texts, size)?;
             let mut pass = super::begin_pass(encoder, target, wgpu::Color::BLACK);
             pass.set_pipeline(&self.gpu().transition);
             pass.set_bind_group(0, &blend, &[]);
             pass.draw(0..4, 0..1);
+            self.draw_overlays(&mut pass, &overlays);
             self.draw_texts(&mut pass, &texts);
             Ok(())
         })

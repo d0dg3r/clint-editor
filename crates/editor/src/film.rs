@@ -7,8 +7,9 @@ use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
-use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TextId, TitleCard};
-use crate::render::{Picture, Renderer, Scene, Size, Source};
+use crate::overlays::PlacedOverlay;
+use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
+use crate::render::{Laid, Picture, Renderer, Scene, Size, Source};
 use crate::text::{Setting, TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -79,7 +80,8 @@ pub struct Film {
 }
 
 impl Film {
-    /// Whether both sound the same and differ at most in the looks of clips and in texts.
+    /// Whether both sound the same and differ at most in the looks of clips, in texts and
+    /// in what is only seen of overlays.
     pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
         let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
             let mut a = a.clone();
@@ -92,6 +94,11 @@ impl Film {
             && mine.len() == theirs.len()
             && mine.iter().zip(theirs).all(same_but_look)
             && self.layout.sounds == other.layout.sounds
+            && (self.layout.overlays.iter().filter_map(PlacedOverlay::heard)).eq(other
+                .layout
+                .overlays
+                .iter()
+                .filter_map(PlacedOverlay::heard))
             && self.missing == other.missing
     }
 
@@ -100,6 +107,7 @@ impl Film {
         self.same_but_looks(other)
             && self.layout.clips == other.layout.clips
             && self.layout.texts == other.layout.texts
+            && self.layout.overlays == other.layout.overlays
     }
 
     /// Whether both look the same, however they sound.
@@ -120,9 +128,20 @@ impl Film {
                 })
                 .collect()
         };
+        let overlays = |film: &Film| -> Vec<(PlacedOverlay, bool)> {
+            let overlays = film.layout.overlays.iter();
+            overlays
+                .map(|overlay| {
+                    let mut silent = overlay.clone();
+                    silent.settings.volume = 100;
+                    (silent, film.missing.contains(&overlay.source))
+                })
+                .collect()
+        };
         self.same_project(other)
             && self.layout.aspect_ratio == other.layout.aspect_ratio
             && seen(self) == seen(other)
+            && overlays(self) == overlays(other)
             && self.layout.texts == other.layout.texts
     }
 
@@ -167,6 +186,7 @@ impl Film {
             size,
             videos: HashMap::new(),
             titles: HashMap::new(),
+            overlays: HashMap::new(),
             texts: HashMap::new(),
         }
     }
@@ -196,10 +216,20 @@ pub struct Pictures {
     film: Film,
     size: Size,
     videos: HashMap<ClipId, (PathBuf, Video)>,
+    /// The same for the overlays that are shown or soon will be.
+    overlays: HashMap<OverlayId, (PathBuf, Video)>,
     /// The words of the title cards shown last, which their next picture shows again.
     titles: HashMap<ClipId, Drawn>,
     /// The same for the texts over the picture that are shown.
     texts: HashMap<TextId, Drawn>,
+}
+
+/// The picture of an overlay, and where it goes.
+struct Decoded {
+    frame: Frame,
+    orientation: Orientation,
+    rect: [f32; 4],
+    opacity: f32,
 }
 
 /// Words that have been drawn, and what they were drawn from.
@@ -249,6 +279,14 @@ impl Pictures {
                     .iter()
                     .any(|clip| clip.id == *id && clip.source() == Some(source))
         });
+        self.overlays.retain(|id, (source, _)| {
+            same_project
+                && film
+                    .layout
+                    .overlays
+                    .iter()
+                    .any(|overlay| overlay.id == *id && overlay.source == *source)
+        });
         self.film = film;
     }
 
@@ -290,6 +328,66 @@ impl Pictures {
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
         }
+        let layout = self.film.layout.clone();
+        for overlay in &layout.overlays {
+            if overlay.start > time
+                && overlay.start <= time + OPEN_AHEAD
+                && !self.film.missing.contains(&overlay.source)
+                && !self.overlays.contains_key(&overlay.id)
+                && let Ok(mut video) = self.open(&overlay.source)
+            {
+                video.frame_at(Duration::ZERO);
+                self.overlays
+                    .insert(overlay.id, (overlay.source.clone(), video));
+            }
+        }
+    }
+
+    /// Decodes the pictures of the overlays shown at a film time, from back to front, and
+    /// says where each lies and how opaque it is. One whose file is missing is left out.
+    fn decode_overlays(
+        &mut self,
+        time: Duration,
+        key_frame: bool,
+    ) -> Result<Vec<Decoded>, PictureError> {
+        let layout = self.film.layout.clone();
+        // Decoders cost memory: keep those of what is shown or about to be.
+        self.overlays.retain(|id, _| {
+            layout.overlays.iter().any(|overlay| {
+                overlay.id == *id && overlay.end() > time && overlay.start <= time + OPEN_AHEAD
+            })
+        });
+        let mut shown = Vec::new();
+        for overlay in &layout.overlays {
+            let opacity = overlay.opacity_at(time + SLACK);
+            if opacity <= 0.0 || self.film.missing.contains(&overlay.source) {
+                continue;
+            }
+            if !self.overlays.contains_key(&overlay.id) {
+                let video = self.open(&overlay.source)?;
+                self.overlays
+                    .insert(overlay.id, (overlay.source.clone(), video));
+            }
+            let (_, video) = self.overlays.get_mut(&overlay.id).expect("just inserted");
+            let point = time.saturating_sub(overlay.start);
+            let frame = if key_frame {
+                video.key_frame_at(point, Duration::ZERO)
+            } else {
+                video.frame_at(point)
+            };
+            let frame = frame
+                .and_then(|frame| frame.into_renderable())
+                .ok_or_else(|| PictureError::CannotDecode {
+                    path: overlay.source.clone(),
+                })?;
+            shown.push(Decoded {
+                frame,
+                orientation: video.orientation(),
+                rect: overlay.area_in(self.size),
+                opacity,
+            });
+        }
+        Ok(shown)
     }
 
     /// Draws the words of a title card, unless they are drawn already.
@@ -379,7 +477,20 @@ impl Pictures {
                 .flatten()
                 .any(|shot| shot.card.is_some_and(|(card, _)| card == *id))
         });
-        // Past the end of the film there is nothing to write on.
+        // Past the end of the film there is nothing to lay or write on.
+        let overlays = match index {
+            Some(_) => self.decode_overlays(time, key_frame)?,
+            None => Vec::new(),
+        };
+        let laid: Vec<_> = overlays
+            .iter()
+            .map(|overlay| Laid {
+                frame: &overlay.frame,
+                orientation: overlay.orientation,
+                rect: overlay.rect,
+                opacity: overlay.opacity,
+            })
+            .collect();
         let texts = match index {
             Some(_) => self.draw_texts(time + SLACK),
             None => Vec::new(),
@@ -391,6 +502,7 @@ impl Pictures {
         let renderer = &self.film.machine.renderer;
         let scene = shot.scene(&self.titles);
         let transition = leaving.and_then(|before| layout.clips[before].transition);
+        let texts: Vec<_> = texts.collect();
         let picture = match (before.as_ref(), transition, index) {
             (Some(before), Some(transition), Some(index)) => {
                 let into = time.saturating_sub(layout.clips[index].start);
@@ -400,15 +512,12 @@ impl Pictures {
                     scene,
                     transition.kind,
                     progress,
-                    &texts.collect::<Vec<_>>(),
+                    &laid,
+                    &texts,
                     self.size,
                 )
             }
-            _ => {
-                let title = scene.words.map(|words| (words, 1.0));
-                let words: Vec<_> = title.into_iter().chain(texts).collect();
-                renderer.compose(scene.background, scene.source, &words, self.size)
-            }
+            _ => renderer.compose(scene, &laid, &texts, self.size),
         }
         .map_err(PictureError::Render)?;
         Ok(Picture {

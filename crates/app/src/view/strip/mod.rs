@@ -3,6 +3,7 @@
 //! The trim bar above it shows the source of the selected clip.
 
 mod main_track;
+mod overlay_lanes;
 mod ruler;
 mod seams;
 mod sound_lanes;
@@ -17,6 +18,7 @@ use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use main_track::{DragClip, Landing};
+use overlay_lanes::{DragOverlay, HeldOverlay};
 use ruler::Scrub;
 use rust_i18n::t;
 use std::time::Duration;
@@ -37,6 +39,8 @@ pub struct Strip {
     trimming: Option<Trimming>,
     /// The text held in its lane.
     held_text: Option<HeldText>,
+    /// The overlay held in its lane.
+    held_overlay: Option<HeldOverlay>,
 }
 
 impl Strip {
@@ -47,6 +51,7 @@ impl Strip {
             landing: None,
             trimming: None,
             held_text: None,
+            held_overlay: None,
         }
     }
 
@@ -180,6 +185,7 @@ impl MainView {
     ) -> impl IntoElement + use<> {
         let ruler = self.ruler(scale, cx);
         let text_lane = self.text_lane(scale, cx);
+        let overlay_lanes = self.overlay_lanes(scale, cx);
         let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, cx);
@@ -224,6 +230,11 @@ impl MainView {
                     this.drag_text(event.event.position.x, scale, window, cx);
                 }),
             )
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<DragOverlay>, window, cx| {
+                    this.drag_overlay(event.event.position, scale, window, cx);
+                },
+            ))
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
                 if let Some(landing) = this.strip.landing.take() {
                     this.selection = Some(Item::Clip(dragged.id));
@@ -240,6 +251,7 @@ impl MainView {
             }))
             .child(ruler)
             .children(text_lane)
+            .children(overlay_lanes)
             .children(seams)
             .child(main_track)
             .children(sound_lanes)
