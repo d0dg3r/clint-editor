@@ -184,9 +184,11 @@ impl Render for ExportBar {
                 let cancelled = self.cancel.load(Ordering::Relaxed);
                 bar.child(t!("exporting", file = file_name(&self.target)).into_owned())
                     .child(
-                        div()
-                            .flex_1()
-                            .child(Progress::new("export-progress").value(share * 100.0)),
+                        div().flex_1().child(
+                            Progress::new("export-progress")
+                                .color(cx.theme().primary)
+                                .value(share * 100.0),
+                        ),
                     )
                     .child(format!("{percent} %"))
                     .child(
