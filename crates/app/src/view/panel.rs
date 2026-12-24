@@ -11,14 +11,14 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 /// One titled block of settings.
-struct Section {
-    title: String,
-    body: AnyElement,
+pub(super) struct Section {
+    pub(super) title: String,
+    pub(super) body: AnyElement,
 }
 
 impl MainView {
     pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?)?;
+        let (title, sections) = self.panel_contents(self.selection?, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
@@ -59,7 +59,11 @@ impl MainView {
     }
 
     /// The heading and the sections for a selection.
-    fn panel_contents(&self, selection: Item) -> Option<(String, Vec<Section>)> {
+    fn panel_contents(
+        &self,
+        selection: Item,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
                 let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
@@ -72,11 +76,18 @@ impl MainView {
                         .child(seconds(clip.length))
                         .children(match clip.kind {
                             ClipKind::Video { .. } => None,
-                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
                         })
                         .into_any_element(),
                 };
-                Some((clip_name(clip), vec![length]))
+                let ClipKind::TitleCard(card) = &clip.kind else {
+                    return Some((clip_name(clip), vec![length]));
+                };
+                let mut sections = self.title_card_sections(card, cx);
+                sections.push(length);
+                Some((t!("title_card").into_owned(), sections))
             }
         }
     }

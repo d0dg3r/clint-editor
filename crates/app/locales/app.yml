@@ -193,3 +193,33 @@ error_export:
 error_export_missing:
   en: "The film cannot be exported while files are missing: %{files}"
   de: "Der Film kann nicht exportiert werden, solange Dateien fehlen: %{files}"
+add_title_card:
+  en: Title card
+  de: Titelkarte
+title_card:
+  en: Title card
+  de: Titelkarte
+new_title:
+  en: New title
+  de: Neuer Titel
+text:
+  en: Text
+  de: Text
+style:
+  en: Style
+  de: Stil
+style_plain:
+  en: Plain
+  de: Schlicht
+style_box:
+  en: Box
+  de: Kasten
+style_lower_third:
+  en: Lower third
+  de: Bauchbinde
+style_big:
+  en: Big
+  de: Groß
+background:
+  en: Background
+  de: Hintergrund

@@ -4,7 +4,7 @@
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::Renderer;
-use crate::{Picture, PictureError, Size};
+use crate::{Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -21,6 +21,15 @@ impl Thumbnails {
             renderer,
             videos: HashMap::new(),
         }
+    }
+
+    /// A title card as it looks in the film.
+    pub fn title_card(&self, card: &TitleCard, size: Size) -> Result<Picture, PictureError> {
+        let words = self.renderer.text(&card.text, card.style, size);
+        let words = words.as_ref().map(|layer| (layer, 1.0));
+        self.renderer
+            .compose(card.background, None, words.as_slice(), size)
+            .map_err(PictureError::Render)
     }
 
     /// The picture at a time from the start of the source, fitted into `size`.
@@ -50,7 +59,7 @@ impl Thumbnails {
             self.videos.remove(source);
         }
         self.renderer
-            .compose(Some((&frame, orientation)), size)
+            .compose([0, 0, 0], Some((&frame, orientation)), &[], size)
             .map_err(PictureError::Render)
     }
 }

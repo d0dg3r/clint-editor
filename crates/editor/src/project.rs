@@ -1,6 +1,7 @@
 //! The project model: pure data and rules, without any media access.
 
 use crate::EditError;
+use crate::text::TextStyle;
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::time::Duration;
 /// Neither trimming nor splitting leaves a clip that is shown shorter than this.
 const SHORTEST: Duration = Duration::from_millis(200);
 
-/// The shortest and longest time a photo can be shown.
+/// The shortest and longest time a photo or title card can be shown.
 pub const SHOWN_LENGTH: RangeInclusive<Duration> = SHORTEST..=Duration::from_secs(60);
 
 /// How long a photo is shown until the user says otherwise.
@@ -30,8 +31,8 @@ struct Clip {
     id: ClipId,
     #[serde(flatten, deserialize_with = "kind_or_video")]
     kind: ClipKind,
-    /// The length of the whole source. A photo has none of its own: it is how long the
-    /// photo is shown, and `trim` stays empty.
+    /// The length of the whole source. A photo or title card has none of its own: it is how
+    /// long the clip is shown, and `trim` stays empty.
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
     /// The part of the source that is shown. `None` for the whole of it.
@@ -62,7 +63,7 @@ impl Clip {
     fn is_still(&self) -> bool {
         match self.kind {
             ClipKind::Video { .. } => false,
-            ClipKind::Photo { .. } => true,
+            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => true,
         }
     }
 
@@ -92,8 +93,26 @@ pub enum Edge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClipKind {
-    Video { source: PathBuf },
-    Photo { source: PathBuf },
+    Video {
+        source: PathBuf,
+    },
+    Photo {
+        source: PathBuf,
+    },
+    /// Made of nothing but what it says, so there is no file that can go missing.
+    TitleCard(TitleCard),
+}
+
+/// A clip that shows only text on a background.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TitleCard {
+    /// May have several lines.
+    pub text: String,
+    #[serde(default)]
+    pub style: TextStyle,
+    /// Red, green, blue.
+    #[serde(default)]
+    pub background: [u8; 3],
 }
 
 impl ClipKind {
@@ -101,12 +120,14 @@ impl ClipKind {
     pub fn source(&self) -> Option<&Path> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 
     fn source_mut(&mut self) -> Option<&mut PathBuf> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 }
@@ -328,7 +349,7 @@ impl Project {
         Some(())
     }
 
-    /// Sets how long a photo is shown, within `SHOWN_LENGTH`. A video's length is its own.
+    /// Sets how long a photo or title card is shown, within `SHOWN_LENGTH`. A video's length is its own.
     pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Result<(), EditError> {
         let index = self.index_of(id).ok_or(EditError::Gone)?;
         let clip = &mut self.main_track[index];
@@ -352,6 +373,16 @@ impl Project {
         let index = self.index_of(id)?;
         let clip = self.main_track.remove(index);
         self.main_track.insert(to.min(self.main_track.len()), clip);
+        Some(())
+    }
+
+    /// `None` if there is no title card with this name.
+    pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
+        let index = self.index_of(id)?;
+        match &mut self.main_track[index].kind {
+            ClipKind::TitleCard(old) => *old = card,
+            _ => return None,
+        }
         Some(())
     }
 
