@@ -6,7 +6,7 @@ status: accepted
 
 Overlays require decoding several videos at once, and seeking in the preview must be fast. Preview and import therefore use FFmpeg as an LGPL library. Export encodes through the separate FFmpeg program so that x264 and x265 (GPL) are not linked into the MIT-licensed app.
 
-The [prototype](https://github.com/d0dg3r/rust-movie-maker/blob/0bca7c5/prototypes/playback/README.md) on branch `prototype/tech` compared this with using FFmpeg only as a program, with three H.264 tracks in 1080p. The agreed limits were a median seek of 150 ms, 95% of seeks under 300 ms, at most 1% dropped frames, and 10 pictures per second while dragging the playhead. On a 2019 notebook with integrated graphics, only the library with GPU decoding met them:
+The [prototype](https://github.com/d0dg3r/clint-editor/blob/0bca7c5/prototypes/playback/README.md) on branch `prototype/tech` compared this with using FFmpeg only as a program, with three H.264 tracks in 1080p. The agreed limits were a median seek of 150 ms, 95% of seeks under 300 ms, at most 1% dropped frames, and 10 pictures per second while dragging the playhead. On a 2019 notebook with integrated graphics, only the library with GPU decoding met them:
 
 | Decoder | Seek median / 95% | Dropped | Pictures per second while dragging |
 |---|---|---|---|

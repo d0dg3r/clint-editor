@@ -1,6 +1,6 @@
 # Clint
 
-A simple video editor in Rust for people without editing experience. "Clint" is short for "Clips Lined-up In No Time". The repository still has its working title, `rust-movie-maker`.
+A simple video editor in Rust for people without editing experience. "Clint" is short for "Clips Lined-up In No Time".
 
 Everything in this repo is in English: code, docs, issues and commits. The app itself ships in German and English.
 
@@ -30,7 +30,7 @@ This file is the single source for all agents. `CLAUDE.md`, `GEMINI.md` and `.gi
 
 ### Issue tracker
 
-Issues and specs live as GitHub issues in `d0dg3r/rust-movie-maker` (CLI `gh`). See `docs/agents/issue-tracker.md`.
+Issues and specs live as GitHub issues in `d0dg3r/clint-editor` (CLI `gh`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
