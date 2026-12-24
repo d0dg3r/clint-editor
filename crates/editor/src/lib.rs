@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod drivers;
+mod export;
 mod files;
 mod film;
 mod history;
@@ -12,6 +13,7 @@ mod render;
 mod saver;
 mod thumbnails;
 
+pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
@@ -309,6 +311,11 @@ impl Editor {
             project_number: self.project_number,
             machine: self.machine.clone(),
         }
+    }
+
+    /// A job that writes the film as it is now into an MP4 file.
+    pub fn export(&self, target: impl AsRef<Path>) -> ExportJob {
+        ExportJob::new(self.film(), self.missing(), target.as_ref())
     }
 
     /// The picture of the film at a film time. Black where there is no clip.

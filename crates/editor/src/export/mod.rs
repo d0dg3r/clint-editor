@@ -1,0 +1,308 @@
+//! Writes the film into an MP4 file through the `ffmpeg` program.
+
+mod program;
+
+use crate::{CHANNELS, FRAME_RATE, Film, PictureError, SAMPLE_RATE, Size, SoundError};
+use program::Program;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::thread;
+use std::time::Duration;
+
+const SIZE: Size = Size {
+    width: 1920,
+    height: 1080,
+};
+
+/// Why a film was not exported. The target is then as it was before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExportError {
+    /// There is nothing to export.
+    EmptyFilm,
+    /// Originals of the film are not where the project says.
+    Missing {
+        paths: Vec<PathBuf>,
+    },
+    /// The target is one of the files of the film, which are never changed.
+    TargetIsSource,
+    /// The `ffmpeg` program is not there or does not start.
+    NoProgram,
+    /// The program has no H.264 encoder that works.
+    NoEncoder,
+    /// The file or its folder cannot be written.
+    CannotWrite {
+        detail: String,
+    },
+    /// A picture of the film could not be made.
+    Picture(PictureError),
+    /// The sound of the film could not be read.
+    Sound(SoundError),
+    /// The program gave up, for example because the drive is full.
+    Encoding {
+        detail: String,
+    },
+    Cancelled,
+}
+
+impl std::fmt::Display for ExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ExportError::EmptyFilm => write!(f, "the film is empty"),
+            ExportError::Missing { paths } => write!(f, "{} files are missing", paths.len()),
+            ExportError::TargetIsSource => write!(f, "the target is a file of the film"),
+            ExportError::NoProgram => write!(f, "the ffmpeg program cannot be started"),
+            ExportError::NoEncoder => write!(f, "ffmpeg has no working H.264 encoder"),
+            ExportError::CannotWrite { detail } => write!(f, "cannot write the file: {detail}"),
+            ExportError::Picture(error) => error.fmt(f),
+            ExportError::Sound(error) => error.fmt(f),
+            ExportError::Encoding { detail } => write!(f, "encoding failed: {detail}"),
+            ExportError::Cancelled => write!(f, "cancelled"),
+        }
+    }
+}
+
+impl std::error::Error for ExportError {}
+
+/// One export: the film as it was when the job was made. It does not borrow the editor, so
+/// it can run on another thread while the film is being edited.
+pub struct ExportJob {
+    film: Film,
+    /// The originals that were missing when the job was made.
+    missing: Vec<PathBuf>,
+    target: PathBuf,
+    ffmpeg: Option<PathBuf>,
+}
+
+impl ExportJob {
+    pub(crate) fn new(film: Film, missing: Vec<PathBuf>, target: &Path) -> ExportJob {
+        ExportJob {
+            film,
+            missing,
+            target: target.to_owned(),
+            ffmpeg: None,
+        }
+    }
+
+    /// Uses this `ffmpeg` program instead of looking for one.
+    pub fn with_ffmpeg(mut self, program: impl Into<PathBuf>) -> ExportJob {
+        self.ffmpeg = Some(program.into());
+        self
+    }
+
+    /// Writes the film in 1080p at 30 pictures a second, H.264 with AAC sound, in full
+    /// quality. It goes into a file next to the target first, which replaces the target
+    /// only when it is complete.
+    ///
+    /// `progress` is told the finished share, from 0 to 1. Setting `cancel` stops the export.
+    pub fn run(
+        self,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(f32),
+    ) -> Result<(), ExportError> {
+        let layout = self.film.layout();
+        if layout.clips.is_empty() {
+            return Err(ExportError::EmptyFilm);
+        }
+        let mut missing = self.missing;
+        // Some may have disappeared since.
+        for clip in &layout.clips {
+            if !clip.source.is_file() && !missing.contains(&clip.source) {
+                missing.push(clip.source.clone());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(ExportError::Missing { paths: missing });
+        }
+        let target = std::path::absolute(&self.target).map_err(cannot_write)?;
+        if let Ok(existing) = target.canonicalize()
+            && layout
+                .clips
+                .iter()
+                .any(|clip| clip.source.canonicalize().is_ok_and(|s| s == existing))
+        {
+            return Err(ExportError::TargetIsSource);
+        }
+        let program = Program::find(self.ffmpeg.as_deref())?;
+        let frames = self.film.frames().max(1);
+
+        let work = WorkFolder::beside(&target).map_err(cannot_write)?;
+        let sound = work.0.join("sound.raw");
+        write_sound(&self.film, &sound, cancel)?;
+        let film = work.0.join("film.mp4");
+        let mut encoder = Encoder::start(&program, &sound, &film)?;
+
+        let mut pictures = self.film.pictures(SIZE);
+        for frame in 0..frames {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(ExportError::Cancelled);
+            }
+            let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
+            encoder.picture(&picture.bgra)?;
+            // The last hundredth is the program finishing the file.
+            progress(0.99 * (frame + 1) as f32 / frames as f32);
+        }
+        encoder.finish(cancel)?;
+        fs::rename(&film, &target).map_err(cannot_write)?;
+        progress(1.0);
+        Ok(())
+    }
+}
+
+fn cannot_write(error: io::Error) -> ExportError {
+    ExportError::CannotWrite {
+        detail: error.to_string(),
+    }
+}
+
+/// A new folder next to the target for everything unfinished, removed with its content.
+struct WorkFolder(PathBuf);
+
+impl WorkFolder {
+    fn beside(target: &Path) -> io::Result<WorkFolder> {
+        static NUMBER: AtomicU32 = AtomicU32::new(0);
+        let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        loop {
+            let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+            let folder = parent.join(format!(".clint-export-{}-{number}", std::process::id()));
+            match fs::create_dir(&folder) {
+                Ok(()) => return Ok(WorkFolder(folder)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+}
+
+impl Drop for WorkFolder {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("cannot remove {}: {error}", self.0.display());
+        }
+    }
+}
+
+/// Writes the film's sound as raw samples for the program.
+fn write_sound(film: &Film, file: &Path, cancel: &AtomicBool) -> Result<(), ExportError> {
+    let mut mix = film.sound();
+    let mut file = io::BufWriter::new(fs::File::create(file).map_err(cannot_write)?);
+    // A second at a time.
+    let mut samples = vec![0.0; SAMPLE_RATE as usize * CHANNELS];
+    let mut start = 0;
+    while start < film.samples() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        let length = u64::from(SAMPLE_RATE).min(film.samples() - start);
+        let part = &mut samples[..length as usize * CHANNELS];
+        mix.read(start, part).map_err(ExportError::Sound)?;
+        for sample in part {
+            file.write_all(&sample.to_le_bytes())
+                .map_err(cannot_write)?;
+        }
+        start += length;
+    }
+    file.flush().map_err(cannot_write)
+}
+
+/// The running program, fed one picture after the other. Stopped when dropped.
+struct Encoder {
+    child: Child,
+    /// Collects what the program complains about, so that it never waits for a reader.
+    complaints: Option<thread::JoinHandle<String>>,
+}
+
+impl Encoder {
+    fn start(program: &Program, sound: &Path, film: &Path) -> Result<Encoder, ExportError> {
+        let mut child = program::command(&program.path)
+            .args(["-hide_banner", "-loglevel", "error", "-nostats"])
+            .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
+            .args(["-s", &format!("{}x{}", SIZE.width, SIZE.height)])
+            .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
+            .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string()])
+            .args(["-ac", &CHANNELS.to_string(), "-i"])
+            .arg(sound)
+            .args(["-map", "0:v", "-map", "1:a"])
+            // Convert and label the colours as BT.709, what players expect of HD.
+            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv"])
+            .args(["-pix_fmt", "yuv420p", "-color_range", "tv"])
+            .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
+            .args(["-color_trc", "bt709"])
+            .args(&program.video)
+            .args(["-c:a", "aac", "-b:a", "192k"])
+            // The index at the start, so that the film plays while it is still loading.
+            .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
+            .arg(film)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| ExportError::NoProgram)?;
+        let complaints = child.stderr.take().map(collect);
+        Ok(Encoder { child, complaints })
+    }
+
+    fn picture(&mut self, bgra: &[u8]) -> Result<(), ExportError> {
+        let written = match &mut self.child.stdin {
+            Some(stdin) => stdin.write_all(bgra),
+            None => Ok(()),
+        };
+        written.map_err(|error| self.failure(error.to_string()))
+    }
+
+    /// Tells the program that the film is complete and waits until it is written.
+    fn finish(&mut self, cancel: &AtomicBool) -> Result<(), ExportError> {
+        drop(self.child.stdin.take());
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) if status.success() => return Ok(()),
+                Ok(Some(status)) => return Err(self.failure(status.to_string())),
+                Ok(None) if cancel.load(Ordering::Relaxed) => return Err(ExportError::Cancelled),
+                Ok(None) => thread::sleep(Duration::from_millis(20)),
+                Err(error) => return Err(self.failure(error.to_string())),
+            }
+        }
+    }
+
+    /// Why the program failed, in its own words if it said something.
+    fn failure(&mut self, otherwise: String) -> ExportError {
+        self.stop();
+        let said = self
+            .complaints
+            .take()
+            .and_then(|thread| thread.join().ok())
+            .filter(|said| !said.is_empty());
+        ExportError::Encoding {
+            detail: said.unwrap_or(otherwise),
+        }
+    }
+
+    fn stop(&mut self) {
+        drop(self.child.stdin.take());
+        // Fails if it has ended already, which is fine.
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Encoder {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Reads until the program closes the pipe and keeps the end.
+fn collect(mut pipe: ChildStderr) -> thread::JoinHandle<String> {
+    thread::spawn(move || {
+        const KEPT: usize = 4096;
+        let mut end = Vec::new();
+        let mut buffer = [0; 1024];
+        while let Ok(read @ 1..) = pipe.read(&mut buffer) {
+            end.extend_from_slice(&buffer[..read]);
+            end.drain(..end.len().saturating_sub(KEPT));
+        }
+        String::from_utf8_lossy(&end).trim().to_owned()
+    })
+}

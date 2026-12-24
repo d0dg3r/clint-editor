@@ -205,12 +205,13 @@ impl Editor {
         self.project = project;
         self.history = History::default();
         self.file = file;
-        self.found = self
-            .project
-            .sources()
-            .filter(|source| self.open_video(source).is_ok())
-            .map(Path::to_owned)
-            .collect();
+        self.found.clear();
+        let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
+        for source in sources {
+            if !self.found.contains(&source) && self.open_video(&source).is_ok() {
+                self.found.insert(source);
+            }
+        }
         // Drops the decoders of the project that is left.
         self.project_number += 1;
         self.pictures.set_film(self.film());
