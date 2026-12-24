@@ -106,7 +106,7 @@ impl MainView {
                 .left(from.min(width))
                 .bg(cx.theme().background.opacity(0.7))
         });
-        let caption = div()
+        let label = div()
             .absolute()
             .left(px(14.))
             .top(px(1.))
@@ -164,7 +164,7 @@ impl MainView {
             })
             .cursor_grab()
             .children(waveform)
-            .child(caption)
+            .child(label)
             .children(past)
             .children(handles)
             .on_mouse_down(

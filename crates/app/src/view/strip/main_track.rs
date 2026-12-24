@@ -143,7 +143,7 @@ impl MainView {
             window,
         );
         let selected = self.selection == Some(Item::Clip(id));
-        let caption = div()
+        let label = div()
             .absolute()
             // Clear of the handle at the start.
             .left(px(14.))
@@ -190,7 +190,7 @@ impl MainView {
             .bg(black())
             .cursor_grab()
             .children(tiles)
-            .child(caption)
+            .child(label)
             .children(selected.then_some(frame))
             .children(handles)
             .on_click(cx.listener(move |this, _, _, cx| {

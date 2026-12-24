@@ -41,7 +41,7 @@ struct Shot {
 }
 
 impl Shot {
-    fn clip_picture<'a>(&'a self, titles: &'a HashMap<ClipId, Drawn>) -> ClipPicture<'a> {
+    fn clip_picture<'a>(&'a self, card_words: &'a HashMap<ClipId, Drawn>) -> ClipPicture<'a> {
         ClipPicture {
             background: self
                 .card
@@ -55,8 +55,8 @@ impl Shot {
             }),
             words: self
                 .card
-                .and_then(|(id, _)| titles.get(&id))
-                .and_then(|title| title.layer.as_ref()),
+                .and_then(|(id, _)| card_words.get(&id))
+                .and_then(|drawn| drawn.layer.as_ref()),
         }
     }
 }
@@ -184,7 +184,7 @@ impl Film {
             film: self.clone(),
             size,
             videos: HashMap::new(),
-            titles: HashMap::new(),
+            card_words: HashMap::new(),
             overlays: HashMap::new(),
             texts: HashMap::new(),
             unopenable: HashSet::new(),
@@ -230,7 +230,7 @@ pub struct Pictures {
     /// The same for the overlays that are shown or soon will be.
     overlays: HashMap<OverlayId, (PathBuf, Video)>,
     /// The words of the title cards shown last, which their next picture shows again.
-    titles: HashMap<ClipId, Drawn>,
+    card_words: HashMap<ClipId, Drawn>,
     /// The same for the texts over the picture that are shown.
     texts: HashMap<TextId, Drawn>,
     /// Originals that `prepare` could not open, so that it does not try them on and on.
@@ -424,7 +424,7 @@ impl Pictures {
     }
 
     /// Draws the words of a title card, unless they are drawn already.
-    fn draw_title(&mut self, id: ClipId, card: &TitleCard) {
+    fn draw_card(&mut self, id: ClipId, card: &TitleCard) {
         let setting = Setting {
             words: &card.text,
             style: card.style,
@@ -433,12 +433,13 @@ impl Pictures {
         };
         let size = self.size;
         if !self
-            .titles
+            .card_words
             .get(&id)
             .is_some_and(|t| t.shows(&setting, size))
         {
             let renderer = &self.film.machine.renderer;
-            self.titles.insert(id, Drawn::new(renderer, &setting, size));
+            self.card_words
+                .insert(id, Drawn::new(renderer, &setting, size));
         }
     }
 
@@ -504,7 +505,7 @@ impl Pictures {
             Some(index) => self.shot(&layout.clips[index], time, key_frame)?,
             None => Shot::default(),
         };
-        self.titles.retain(|id, _| {
+        self.card_words.retain(|id, _| {
             [before.as_ref(), Some(&shot)]
                 .into_iter()
                 .flatten()
@@ -533,7 +534,7 @@ impl Pictures {
             Some((layer, *opacity))
         });
         let renderer = &self.film.machine.renderer;
-        let own = shot.clip_picture(&self.titles);
+        let own = shot.clip_picture(&self.card_words);
         let transition = leaving.and_then(|before| layout.clips[before].transition);
         let texts: Vec<_> = texts.collect();
         let picture = match (before.as_ref(), transition, index) {
@@ -541,7 +542,7 @@ impl Pictures {
                 let into = time.saturating_sub(layout.clips[index].start);
                 let progress = into.as_secs_f32() / transition.length.as_secs_f32();
                 renderer.transition(
-                    before.clip_picture(&self.titles),
+                    before.clip_picture(&self.card_words),
                     own,
                     transition.kind,
                     progress,
@@ -610,7 +611,7 @@ impl Pictures {
                 })
             }
             ClipKind::TitleCard(card) => {
-                self.draw_title(clip.id, card);
+                self.draw_card(clip.id, card);
                 Ok(Shot {
                     card: Some((clip.id, card.background)),
                     ..Shot::default()
