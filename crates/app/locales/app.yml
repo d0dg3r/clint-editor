@@ -5,11 +5,11 @@ window_title:
   en: Clint
   de: Clint
 add_media:
-  en: + Videos & photos
-  de: + Videos & Fotos
+  en: Videos & photos
+  de: Videos & Fotos
 add_sound:
-  en: + Sound
-  de: + Ton
+  en: Sound
+  de: Ton
 clip_binding:
   en: Clip
   de: Clip
@@ -562,3 +562,6 @@ paste:
 select_all:
   en: Select all
   de: Alles auswählen
+to_start_keys:
+  en: To the start (Home)
+  de: Zum Anfang (Pos1)

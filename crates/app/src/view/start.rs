@@ -2,6 +2,7 @@
 //! with. Files can be dropped here as anywhere in the window.
 
 use super::{Action, MainView};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
@@ -33,16 +34,19 @@ impl MainView {
         });
         let idle = !self.busy;
         let files = Button::new("start-files")
+            .icon(IconName::ImagePlus)
             .primary()
             .label(t!("start_files").into_owned())
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let card = Button::new("start-title-card")
+            .icon(IconName::Captions)
             .label(t!("start_title_card").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
         let open = Button::new("start-open")
+            .icon(IconName::Film)
             .label(t!("start_open").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx)));
@@ -67,6 +71,7 @@ impl MainView {
             .justify_center()
             .gap_3()
             .p_3()
+            .rounded_lg()
             .bg(cx.theme().muted)
             .children(logo)
             .child(div().text_xl().child(t!("start_question").into_owned()))

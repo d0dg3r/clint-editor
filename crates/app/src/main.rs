@@ -6,6 +6,7 @@
 mod command_line;
 mod export;
 mod export_dialog;
+mod icons;
 mod measure;
 mod messages;
 mod sound;
@@ -27,8 +28,7 @@ fn main() {
     let language = if german { "de" } else { "en" };
     rust_i18n::set_locale(language);
 
-    // The icons of the components: carets, check marks and the like.
-    let app = gpui_kit::application().with_assets(gpui_kit::assets::Assets);
+    let app = gpui_kit::application().with_assets(icons::Icons);
     app.run(move |cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale(language);

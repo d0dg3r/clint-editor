@@ -5,7 +5,8 @@ use super::MainView;
 use super::chooser;
 use super::panel::Section;
 use editor::{AspectRatio, Borders, Edit, PlacedClip};
-use gpui_kit::component::button::Button;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
@@ -23,6 +24,7 @@ impl MainView {
         let chosen = self.layout.aspect_ratio;
         let view = cx.entity();
         Button::new("aspect-ratio")
+            .ghost()
             .label(ratio_name(chosen))
             .dropdown_caret(true)
             .tooltip(t!("aspect_ratio").into_owned())
@@ -51,6 +53,7 @@ impl MainView {
         }
         let id = clip.id;
         let rotate = Button::new("rotate")
+            .icon(IconName::RotateCw)
             .label(t!("rotate").into_owned())
             .tooltip(t!("rotate_hint").into_owned())
             .on_click(cx.listener(move |this, _, window, cx| {
