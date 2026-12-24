@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+      include: scope
+
+  # One pull request a month with all patch and minor updates. Major ones are left to a person,
+  # and so are the crates pinned with "=" in crates/*/Cargo.toml: GPUI, what must match it, and FFmpeg.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      crates:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "gpui*"
+      - dependency-name: "wgpu"
+      - dependency-name: "cosmic-text"
+      - dependency-name: "ffmpeg-sys-next"
+    commit-message:
+      prefix: build
+      include: scope
