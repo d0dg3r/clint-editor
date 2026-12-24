@@ -251,11 +251,12 @@ fn the_graphics_card_decodes_where_it_can() {
 /// Phones also record HEVC and AV1. AV1 takes another decoder on the CPU than on the card.
 #[test]
 fn hevc_and_av1_videos_show_their_picture() {
-    let dir = common::folder("codecs");
-    for encoder in ["libkvazaar", "libsvtav1"] {
-        let file = dir.join(format!("{encoder}.mp4"));
-        let codec = ["-c:v", encoder, "-pix_fmt", "yuv420p"];
-        common::video(&file, (640, 360), 10, &codec, common::quarters(640, 360));
+    // Made with `common::video` and libkvazaar on Linux: that encoder fails on Windows.
+    let hevc = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/hevc.mp4");
+    let av1 = common::folder("codecs").join("av1.mp4");
+    let codec = ["-c:v", "libsvtav1", "-pix_fmt", "yuv420p"];
+    common::video(&av1, (640, 360), 10, &codec, common::quarters(640, 360));
+    for file in [hevc, av1] {
         for decoding in [Decoding::Auto, Decoding::CpuOnly] {
             let mut editor = Editor::with_decoding(decoding).unwrap();
             editor.apply(Edit::AddVideo(file.clone())).unwrap();
