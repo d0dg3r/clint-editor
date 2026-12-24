@@ -6,8 +6,9 @@ use crate::look::Look;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::project::{ClipId, ClipKind, Layout, PlacedClip};
+use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
 use crate::render::{Picture, Renderer, Size};
+use crate::text::{TextLayer, TextStyle};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -116,6 +117,7 @@ impl Film {
             film: self.clone(),
             size,
             videos: HashMap::new(),
+            title: None,
         }
     }
 
@@ -146,6 +148,15 @@ pub struct Pictures {
     film: Film,
     size: Size,
     videos: HashMap<ClipId, (PathBuf, Video)>,
+    /// The words of the title card drawn last, which its next picture shows again.
+    title: Option<Title>,
+}
+
+struct Title {
+    text: String,
+    style: TextStyle,
+    size: Size,
+    layer: Option<TextLayer>,
 }
 
 impl Pictures {
@@ -207,6 +218,22 @@ impl Pictures {
         }
     }
 
+    /// Draws the words of a title card, unless they are drawn already.
+    fn draw_title(&mut self, card: &TitleCard) {
+        let drawn = self.title.as_ref().is_some_and(|title| {
+            title.text == card.text && title.style == card.style && title.size == self.size
+        });
+        if !drawn {
+            let renderer = &self.film.machine.renderer;
+            self.title = Some(Title {
+                text: card.text.clone(),
+                style: card.style,
+                size: self.size,
+                layer: renderer.text(&card.text, card.style, self.size),
+            });
+        }
+    }
+
     fn open(&self, source: &Path) -> Result<Video, PictureError> {
         let machine = &self.film.machine;
         let mut devices = machine
@@ -236,6 +263,7 @@ impl Pictures {
         let mut look = Look::default();
         // The picture of the source, which picks its grain and scratches.
         let mut number = 0;
+        let mut card = None;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => match &clip.kind {
                 ClipKind::Video { source } | ClipKind::Photo { source } => {
@@ -269,9 +297,18 @@ impl Pictures {
                     hardware_decoder = video.hardware();
                     Some((frame, video.orientation()))
                 }
+                ClipKind::TitleCard(shown) => {
+                    self.draw_title(shown);
+                    card = Some(shown.background);
+                    None
+                }
             },
             None => None,
         };
+        let words = card
+            .and(self.title.as_ref())
+            .and_then(|title| title.layer.as_ref())
+            .map(|layer| (layer, 1.0));
         let source = source
             .as_ref()
             .map(|(frame, orientation)| (frame, *orientation));
@@ -279,7 +316,14 @@ impl Pictures {
             .film
             .machine
             .renderer
-            .compose(source, look, number, self.size)
+            .compose(
+                card.unwrap_or_default(),
+                source,
+                look,
+                number,
+                words.as_slice(),
+                self.size,
+            )
             .map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder,

@@ -90,7 +90,7 @@ impl LookPanel {
                     window,
                     move |this, _, event, window, cx| match event {
                         SliderEvent::Change(value) => {
-                            this.adjust(which, value.end() as i8, window, cx)
+                            this.adjust_look(which, value.end() as i8, window, cx)
                         }
                         SliderEvent::Release(_) => this.end_look_step(cx),
                     },
@@ -251,7 +251,7 @@ impl MainView {
     }
 
     /// One movement of a slider, of possibly many.
-    fn adjust(
+    fn adjust_look(
         &mut self,
         which: Adjustment,
         value: i8,

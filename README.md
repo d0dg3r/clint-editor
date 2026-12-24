@@ -52,3 +52,5 @@ Clint is an independent project. It is not affiliated with or endorsed by Micros
 ## License
 
 [MIT](LICENSE)
+
+The film's text is set in Noto Sans, under the [SIL Open Font License](crates/editor/fonts/OFL.txt). The fonts are built into the program, so packages must ship that licence too.

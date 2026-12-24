@@ -5,7 +5,7 @@ mod common;
 
 use editor::{
     Adjustments, CHANNELS, Edit, Editor, Effect, Film, Item, PictureError, Player, SAMPLE_RATE,
-    Shown, Size,
+    Shown, Size, TextStyle, TitleCard,
 };
 use std::time::{Duration, Instant};
 
@@ -415,4 +415,42 @@ fn a_new_look_while_paused_is_to_be_shown_again() {
     editor.apply(Edit::SetEffect { clip, effect }).unwrap();
 
     assert!(player.set_film(editor.film()));
+}
+
+#[test]
+fn a_changed_title_card_is_shown_anew() {
+    let mut editor = Editor::new().unwrap();
+    let card = |background| TitleCard {
+        text: "Title".into(),
+        style: TextStyle::Plain,
+        background,
+    };
+    let edit = Edit::InsertTitleCard {
+        playhead: Duration::ZERO,
+        card: card(common::RED),
+    };
+    let Some(Item::Clip(clip)) = editor.apply(edit).unwrap() else {
+        panic!("no clip was added");
+    };
+    let mut player = Player::new(editor.film(), SMALL);
+    player.seek(Duration::ZERO);
+    loop {
+        let shown = next_picture(&mut player);
+        if shown.exact {
+            common::assert_colour(&shown.picture.unwrap(), 2, 2, common::RED);
+            break;
+        }
+    }
+
+    editor
+        .apply(Edit::SetTitleCard {
+            clip,
+            card: card(common::BLUE),
+        })
+        .unwrap();
+
+    assert!(player.set_film(editor.film()));
+    player.show(Duration::ZERO);
+    let shown = next_picture(&mut player);
+    common::assert_colour(&shown.picture.unwrap(), 2, 2, common::BLUE);
 }

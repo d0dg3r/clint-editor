@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{ClipKind, Look, Size, Thumbnails};
+use editor::{ClipKind, Look, Size, Thumbnails, TitleCard};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -17,9 +17,16 @@ const KEPT: usize = 200;
 /// Source times are rounded to this, so that small changes of scale need no new pictures.
 const STEP: u64 = 250;
 
+/// What a picture is of.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Subject {
+    Source(PathBuf),
+    Card(TitleCard),
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Key {
-    source: PathBuf,
+    subject: Subject,
     millis: u64,
     size: (u32, u32),
     look: Look,
@@ -71,11 +78,15 @@ impl Cache {
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
-        let Some(source) = kind.source() else {
-            return Vec::new();
+        let subject = match kind {
+            ClipKind::TitleCard(card) => Subject::Card(card.clone()),
+            _ => match kind.source() {
+                Some(source) => Subject::Source(source.to_owned()),
+                None => return Vec::new(),
+            },
         };
-        // A photo is the same picture at every time.
-        let still = matches!(kind, ClipKind::Photo { .. });
+        // A photo or title card is the same picture at every time.
+        let still = !matches!(kind, ClipKind::Video { .. });
         let tile = height * (16. / 9.);
         let pixels = |length: Pixels| (f32::from(length) * window.scale_factor()).round() as u32;
         let count = (width / tile).ceil() as usize;
@@ -85,7 +96,7 @@ impl Cache {
                 let last = content.end.saturating_sub(Duration::from_millis(STEP));
                 let time = (content.start + scale.time(left)).min(last).as_millis() as u64;
                 let key = Key {
-                    source: source.to_owned(),
+                    subject: subject.clone(),
                     millis: if still { 0 } else { time / STEP * STEP },
                     size: (pixels(tile), pixels(height)),
                     look,
@@ -108,7 +119,7 @@ impl Cache {
         let nearest = self
             .pictures
             .iter()
-            .filter(|(other, picture)| other.source == key.source && picture.is_some())
+            .filter(|(other, picture)| other.subject == key.subject && picture.is_some())
             // Better the right look than the right moment, and better the right effect than
             // none, as when a slider has just been moved.
             .min_by_key(|(other, _)| {
@@ -153,7 +164,10 @@ impl Cache {
                 height: key.size.1,
             };
             let time = Duration::from_millis(key.millis);
-            let picture = lock(&maker).picture(&key.source, time, key.look, size);
+            let picture = match &key.subject {
+                Subject::Source(source) => lock(&maker).picture(source, time, key.look, size),
+                Subject::Card(card) => lock(&maker).title_card(card, size),
+            };
             let picture = picture
                 .map_err(|error| eprintln!("thumbnail: {error}"))
                 .ok()

@@ -9,6 +9,7 @@ mod panel;
 mod preview;
 mod project;
 mod strip;
+mod title_card;
 
 use crate::export::{self, ExportBar};
 use crate::measure::{Measure, Next};
@@ -47,6 +48,7 @@ pub struct MainView {
     sound_problem: Option<String>,
     strip: strip::Strip,
     look: look::LookPanel,
+    title_card: title_card::TitleCardControls,
     length_slider: media::LengthSlider,
     message: Option<String>,
     /// An action is being carried out.
@@ -133,6 +135,7 @@ impl MainView {
             sound_problem,
             strip,
             look,
+            title_card: title_card::TitleCardControls::new(window, cx),
             length_slider: media::LengthSlider::new(window, cx),
             message,
             busy: false,
@@ -181,6 +184,8 @@ impl MainView {
         if self.busy {
             return None;
         }
+        // Another change does not belong to the typing under way.
+        self.end_adjusting(window, cx);
         let editor = self.editor.clone()?;
         let result = change(&mut lock(&editor));
         self.message = None;
@@ -451,6 +456,7 @@ impl MainView {
         let Some(editor) = self.editor.clone() else {
             return;
         };
+        self.end_adjusting(window, cx);
         self.busy = true;
         self.message = None;
         cx.notify();
@@ -552,6 +558,10 @@ impl MainView {
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
+        let title_card = Button::new("add-title-card")
+            .label(t!("add_title_card").into_owned())
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -575,6 +585,7 @@ impl MainView {
             .flex_wrap()
             .gap_2()
             .child(add)
+            .child(title_card)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
@@ -669,6 +680,7 @@ impl Render for MainView {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.sync_title_card(window, cx);
         self.sync_length_slider(window, cx);
         let middle = div()
             .flex_1()
