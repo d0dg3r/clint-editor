@@ -312,7 +312,11 @@ impl Layout {
     /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
         let texts = self.texts.iter().filter(|text| text.clip == clip);
-        texts.map(|text| Item::Text(text.id)).collect()
+        let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
+        texts
+            .map(|text| Item::Text(text.id))
+            .chain(pinned.map(|sound| Item::Sound(sound.id)))
+            .collect()
     }
 
     /// Whether a clip's picture leaves part of the film's empty, so that its border setting
@@ -428,12 +432,21 @@ impl Project {
 
     /// The anchors of everything that has one.
     fn anchors_mut(&mut self) -> impl Iterator<Item = &mut Anchor> {
-        self.texts.iter_mut().map(|text| &mut text.anchor)
+        let pins = self
+            .sounds
+            .iter_mut()
+            .filter_map(|sound| sound.pin.as_mut());
+        self.texts
+            .iter_mut()
+            .map(|text| &mut text.anchor)
+            .chain(pins)
     }
 
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
         self.texts.retain(|text| text.anchor.clip() != clip);
+        self.sounds
+            .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
     }
 
     pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
@@ -633,7 +646,7 @@ impl Project {
             layout.length += length;
         }
         layout.texts = texts::place(&self.texts, &layout);
-        layout.sounds = sounds::place(&self.sounds);
+        layout.sounds = sounds::place(&self.sounds, &layout);
         layout
     }
 }

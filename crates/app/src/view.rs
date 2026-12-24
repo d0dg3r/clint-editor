@@ -8,6 +8,7 @@ mod levels;
 mod look;
 mod media;
 mod panel;
+mod pin;
 mod preview;
 mod project;
 mod speed;

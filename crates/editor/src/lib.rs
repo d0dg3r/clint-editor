@@ -72,7 +72,11 @@ pub enum Edit {
     InsertVideo { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
-    /// Gives a sound another film time to start at.
+    /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
+    /// lets it keep its film time again. Neither moves the sound.
+    PinSound { sound: SoundId, pinned: bool },
+    /// Gives a sound another film time to start at. A pinned one belongs to the clip there
+    /// afterwards.
     MoveSound { sound: SoundId, to: Duration },
     /// Shortens or lengthens a sound at one end: `to` is the time from the start of its
     /// source where that end lies afterwards. What stays keeps its film time.
@@ -154,7 +158,7 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
-    /// There is no clip that a text could belong to.
+    /// There is no clip that a text or a pinned sound could belong to.
     NoClip,
 }
 
@@ -382,6 +386,10 @@ impl Editor {
             }
             Edit::Delete(Item::Sound(sound)) => {
                 self.project.delete_sound(sound).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::PinSound { sound, pinned } => {
+                self.project.pin_sound(sound, pinned)?;
                 Ok(None)
             }
             Edit::MoveSound { sound, to } => {
