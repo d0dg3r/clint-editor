@@ -7,6 +7,21 @@ window_title:
 add_video:
   en: + Videos & photos
   de: + Videos & Fotos
+add_sound:
+  en: + Sound
+  de: + Ton
+volume:
+  en: Volume
+  de: Lautstärke
+percent:
+  en: "%{number} %"
+  de: "%{number} %"
+fade_in:
+  en: Fade in
+  de: Einblenden
+fade_out:
+  en: Fade out
+  de: Ausblenden
 play:
   en: Play
   de: Abspielen

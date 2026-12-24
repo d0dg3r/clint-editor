@@ -3,6 +3,7 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 pub mod keys;
+mod levels;
 mod media;
 mod panel;
 mod preview;
@@ -46,6 +47,7 @@ pub struct MainView {
     sound_problem: Option<String>,
     strip: strip::Strip,
     length_slider: media::LengthSlider,
+    level_sliders: levels::LevelSliders,
     message: Option<String>,
     /// An action is being carried out.
     busy: bool,
@@ -65,6 +67,11 @@ enum Action {
     AddFiles {
         paths: Vec<PathBuf>,
         playhead: Duration,
+    },
+    /// Lays the sound of files over the film, from the film time `at` on.
+    AddSounds {
+        paths: Vec<PathBuf>,
+        at: Duration,
     },
     /// Continues where the user left off, with the app's data folder.
     Resume(PathBuf),
@@ -97,7 +104,10 @@ impl MainView {
             Ok(editor) => (Some(editor), None),
             Err(error) => (None, Some(messages::render(&error))),
         };
-        let strip = strip::Strip::new(editor.as_ref().map(Editor::thumbnails));
+        let strip = strip::Strip::new(
+            editor.as_ref().map(Editor::thumbnails),
+            editor.as_ref().map(Editor::waveforms),
+        );
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
@@ -130,6 +140,7 @@ impl MainView {
             sound_problem,
             strip,
             length_slider: media::LengthSlider::new(window, cx),
+            level_sliders: levels::LevelSliders::new(window, cx),
             message,
             busy: false,
             export: None,
@@ -203,9 +214,12 @@ impl MainView {
         };
         self.show_project(project, window);
         self.watch_saving(cx);
-        if let Some(Item::Clip(id)) = self.selection
-            && !self.layout.clips.iter().any(|clip| clip.id == id)
-        {
+        let gone = match self.selection {
+            Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
+            Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
+            None => false,
+        };
+        if gone {
             self.selection = None;
         }
         let Some(transport) = &mut self.transport else {
@@ -434,6 +448,19 @@ impl MainView {
         );
     }
 
+    fn choose_sounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddSounds { paths, at }))
+            },
+            window,
+            cx,
+        );
+    }
+
     /// Waits for the user's choice, carries it out in the background and shows the result.
     fn perform(
         &mut self,
@@ -526,7 +553,8 @@ impl MainView {
         }
     }
 
-    /// Selects what was just added and puts the playhead at its start.
+    /// Selects what was just added and puts the playhead at its start. A sound starts where
+    /// the playhead is.
     fn show_added(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         self.selection = Some(item);
         if let Item::Clip(id) = item
@@ -545,6 +573,10 @@ impl MainView {
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
+        let add_sound = Button::new("add-sound")
+            .label(t!("add_sound").into_owned())
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -568,6 +600,7 @@ impl MainView {
             .flex_wrap()
             .gap_2()
             .child(add)
+            .child(add_sound)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
@@ -608,16 +641,9 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut outcome = Outcome::default();
     let result = match action {
         Action::AddFiles { paths, playhead } => {
-            let added = editor.add_files(&paths, playhead);
-            // The first is selected.
-            outcome.added = added.items.first().copied();
-            let problems: Vec<String> = added.refused.iter().map(messages::edit).collect();
-            if problems.is_empty() {
-                Ok(())
-            } else {
-                Err(problems.join("\n"))
-            }
+            report(editor.add_files(&paths, playhead), &mut outcome)
         }
+        Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
@@ -650,6 +676,18 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     outcome
 }
 
+/// What adding files leaves for the window: the first is selected, and each one that was
+/// left out is named.
+fn report(added: editor::Added, outcome: &mut Outcome) -> Result<(), String> {
+    outcome.added = added.items.first().copied();
+    let problems: Vec<String> = added.refused.iter().map(messages::edit).collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
 /// A panic in an earlier task must not lock the user out of the film.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -663,6 +701,7 @@ impl Render for MainView {
             self.focus.focus(window, cx);
         }
         self.sync_length_slider(window, cx);
+        self.sync_level_sliders(window, cx);
         let middle = div()
             .flex_1()
             .min_h_0()

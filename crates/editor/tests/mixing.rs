@@ -404,7 +404,7 @@ fn sounds_are_kept_with_the_project_and_a_missing_one_can_be_found_again() {
     let moved = dir.join("moved.wav");
     std::fs::rename(&beep, &moved).unwrap();
     editor.open(&project).unwrap();
-    assert_eq!(editor.missing(), [beep.clone()]);
+    assert_eq!(editor.missing(), std::slice::from_ref(&beep));
     assert_eq!(peak(&whole(&editor)), 0.0);
     editor
         .apply(Edit::Relocate {
@@ -510,7 +510,9 @@ fn the_exported_film_has_the_same_mix() {
         .unwrap();
     let exported: Vec<f32> = decoded
         .stdout
-        .chunks_exact(4 * CHANNELS)
+        .as_chunks::<{ 4 * CHANNELS }>()
+        .0
+        .iter()
         .map(|frame| f32::from_le_bytes(frame[..4].try_into().unwrap()))
         .collect();
     for at in [0.45, 1.45] {

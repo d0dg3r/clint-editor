@@ -3,6 +3,7 @@
 
 use super::MainView;
 use super::strip::{clip_name, seconds};
+use crate::messages::file_name;
 use editor::{ClipKind, Item};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,9 +12,9 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 /// One titled block of settings.
-struct Section {
-    title: String,
-    body: AnyElement,
+pub(super) struct Section {
+    pub title: String,
+    pub body: AnyElement,
 }
 
 impl MainView {
@@ -76,9 +77,22 @@ impl MainView {
                         })
                         .into_any_element(),
                 };
-                Some((clip_name(clip), vec![length]))
+                let mut sections = vec![length];
+                if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.extend(self.level_sections(clip.levels));
+                }
+                Some((clip_name(clip), sections))
             }
-            Item::Sound(_) => None,
+            Item::Sound(id) => {
+                let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
+                let length = Section {
+                    title: t!("length").into_owned(),
+                    body: div().child(seconds(sound.length)).into_any_element(),
+                };
+                let mut sections = vec![length];
+                sections.extend(self.level_sections(sound.levels));
+                Some((file_name(&sound.source), sections))
+            }
         }
     }
 }

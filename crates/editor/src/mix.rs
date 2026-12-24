@@ -182,10 +182,10 @@ impl SoundMix {
                 piece.resize((finish - begin) as usize * CHANNELS, 0.0);
                 audio.add((voice.offset + begin - voice.from) as i64, &mut piece);
                 let sum = &mut self.sum[(begin - from) as usize * CHANNELS..];
-                for (sample, (sum, piece)) in (begin..).zip(
-                    sum.chunks_exact_mut(CHANNELS)
-                        .zip(piece.chunks_exact(CHANNELS)),
-                ) {
+                let pairs = sum.as_chunks_mut::<CHANNELS>().0.iter_mut();
+                for (sample, (sum, piece)) in
+                    (begin..).zip(pairs.zip(piece.as_chunks::<CHANNELS>().0))
+                {
                     let gain = voice.gain(sample);
                     for (sum, piece) in sum.iter_mut().zip(piece) {
                         *sum += piece * gain;
@@ -241,7 +241,7 @@ impl SoundMix {
         }
         let width = (2 * AROUND + 1) as usize;
         let mut total: f64 = lowest[..width - 1].iter().map(|&g| f64::from(g)).sum();
-        for (i, pair) in out.chunks_exact_mut(CHANNELS).enumerate() {
+        for (i, pair) in out.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
             total += f64::from(lowest[i + width - 1]);
             let gain = (total / width as f64) as f32;
             total -= f64::from(lowest[i]);
