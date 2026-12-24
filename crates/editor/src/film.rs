@@ -9,7 +9,7 @@ use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
-use crate::render::{Laid, Picture, Renderer, Scene, Size, Source};
+use crate::render::{ClipPicture, Laid, Picture, Renderer, Size, Source};
 use crate::text::{Setting, TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -41,8 +41,8 @@ struct Shot {
 }
 
 impl Shot {
-    fn scene<'a>(&'a self, titles: &'a HashMap<ClipId, Drawn>) -> Scene<'a> {
-        Scene {
+    fn clip_picture<'a>(&'a self, titles: &'a HashMap<ClipId, Drawn>) -> ClipPicture<'a> {
+        ClipPicture {
             background: self
                 .card
                 .map_or_else(Default::default, |(_, colour)| colour),
@@ -533,7 +533,7 @@ impl Pictures {
             Some((layer, *opacity))
         });
         let renderer = &self.film.machine.renderer;
-        let scene = shot.scene(&self.titles);
+        let own = shot.clip_picture(&self.titles);
         let transition = leaving.and_then(|before| layout.clips[before].transition);
         let texts: Vec<_> = texts.collect();
         let picture = match (before.as_ref(), transition, index) {
@@ -541,8 +541,8 @@ impl Pictures {
                 let into = time.saturating_sub(layout.clips[index].start);
                 let progress = into.as_secs_f32() / transition.length.as_secs_f32();
                 renderer.transition(
-                    before.scene(&self.titles),
-                    scene,
+                    before.clip_picture(&self.titles),
+                    own,
                     transition.kind,
                     progress,
                     &laid,
@@ -550,7 +550,7 @@ impl Pictures {
                     self.size,
                 )
             }
-            _ => renderer.compose(scene, &laid, &texts, self.size),
+            _ => renderer.compose(own, &laid, &texts, self.size),
         }
         .map_err(PictureError::Render)?;
         Ok(Picture {

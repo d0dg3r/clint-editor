@@ -15,7 +15,7 @@ mod transition;
 pub use device::GraphicsFault;
 use device::{Device, Gpu};
 
-pub(crate) use transition::Scene;
+pub(crate) use transition::ClipPicture;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
@@ -168,17 +168,17 @@ impl Renderer {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The film picture in `size`: the clip's scene, the overlays on it and the text
+    /// The film picture in `size`: the clip's picture, the overlays on it and the text
     /// layers on top, both in their order, each with its opacity.
     pub(crate) fn compose(
         &self,
-        scene: Scene<'_>,
+        clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
         self.render(size, |gpu, encoder, target| {
-            gpu.draw_picture(encoder, target, scene, overlays, texts, size)
+            gpu.draw_picture(encoder, target, clip, overlays, texts, size)
         })
     }
 
@@ -315,17 +315,17 @@ impl Gpu {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
-        scene: Scene<'_>,
+        clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<(), RenderError> {
         let gpu = self;
-        let Scene {
+        let ClipPicture {
             background,
             source,
             words,
-        } = scene;
+        } = clip;
         let mut layer = None;
         // What the blurred copy behind the picture is made from.
         let mut behind = None;

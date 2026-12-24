@@ -4,7 +4,7 @@
 use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::render::{Renderer, Scene, Source};
+use crate::render::{ClipPicture, Renderer, Source};
 use crate::text::Setting;
 use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
 use std::path::{Path, PathBuf};
@@ -37,13 +37,13 @@ impl Thumbnails {
             scale: 1.0,
         };
         let words = self.renderer.text(&setting, size);
-        let scene = Scene {
+        let picture = ClipPicture {
             background: card.background,
             source: None,
             words: words.as_ref(),
         };
         self.renderer
-            .compose(scene, &[], &[], size)
+            .compose(picture, &[], &[], size)
             .map_err(PictureError::Render)
     }
 
@@ -105,13 +105,13 @@ impl Thumbnails {
                     look,
                     number,
                 };
-                let scene = Scene {
+                let picture = ClipPicture {
                     background: [0, 0, 0],
                     source: Some(source),
                     words: None,
                 };
                 self.renderer
-                    .compose(scene, &[], &[], size)
+                    .compose(picture, &[], &[], size)
                     .map_err(PictureError::Render)
             })
             .collect()
