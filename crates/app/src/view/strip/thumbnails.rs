@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{PlacedClip, Size, Thumbnails};
+use editor::{Look, PlacedClip, Size, Thumbnails};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -21,6 +21,7 @@ struct Key {
     source: PathBuf,
     millis: u64,
     size: (u32, u32),
+    look: Look,
 }
 
 pub struct Cache {
@@ -31,6 +32,8 @@ pub struct Cache {
     used: HashSet<Key>,
     missing: Vec<Key>,
     working: bool,
+    /// While a slider is dragged, pictures with the look of each step are not worth making.
+    pub paused: bool,
 }
 
 impl Cache {
@@ -41,6 +44,7 @@ impl Cache {
             used: HashSet::new(),
             missing: Vec::new(),
             working: false,
+            paused: false,
         }
     }
 
@@ -76,6 +80,7 @@ impl Cache {
                     source: clip.source.clone(),
                     millis: time / STEP * STEP,
                     size: (pixels(tile), pixels(height)),
+                    look: clip.look,
                 };
                 let place = div().absolute().top_0().left(left).w(tile).h(height);
                 match self.picture(key) {
@@ -96,7 +101,8 @@ impl Cache {
             .pictures
             .iter()
             .filter(|(other, picture)| other.source == key.source && picture.is_some())
-            .min_by_key(|(other, _)| other.millis.abs_diff(key.millis))
+            // Better the right look than the right moment.
+            .min_by_key(|(other, _)| (other.look != key.look, other.millis.abs_diff(key.millis)))
             .map(|(other, picture)| (other.clone(), picture.clone()));
         if !self.missing.contains(&key) {
             self.missing.push(key);
@@ -124,7 +130,7 @@ impl Cache {
         let Some(maker) = self.maker.clone() else {
             return;
         };
-        if self.working || self.missing.is_empty() {
+        if self.paused || self.working || self.missing.is_empty() {
             return;
         }
         let key = self.missing.remove(0);
@@ -135,7 +141,7 @@ impl Cache {
                 height: key.size.1,
             };
             let time = Duration::from_millis(key.millis);
-            let picture = lock(&maker).picture(&key.source, time, size);
+            let picture = lock(&maker).picture(&key.source, time, key.look, size);
             let picture = picture
                 .map_err(|error| eprintln!("thumbnail: {error}"))
                 .ok()

@@ -33,6 +33,11 @@ impl Strip {
         }
     }
 
+    /// Holds back new pictures on the clips for a moment.
+    pub fn hold_thumbnails(&mut self, held: bool) {
+        self.thumbnails.paused = held;
+    }
+
     /// Tries again to make the pictures that could not be made.
     pub fn retry_thumbnails(&mut self) {
         self.thumbnails.retry_failed();

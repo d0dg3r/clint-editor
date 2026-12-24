@@ -16,8 +16,12 @@ struct Section {
 }
 
 impl MainView {
-    pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?)?;
+    pub(super) fn panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
@@ -58,15 +62,23 @@ impl MainView {
     }
 
     /// The heading and the sections for a selection.
-    fn panel_contents(&self, selection: Item) -> Option<(String, Vec<Section>)> {
+    fn panel_contents(
+        &mut self,
+        selection: Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
-                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
+                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?.clone();
                 let length = Section {
                     title: t!("length").into_owned(),
                     body: div().child(seconds(clip.length)).into_any_element(),
                 };
-                Some((file_name(&clip.source), vec![length]))
+                let mut sections = vec![length];
+                let look = self.look_sections(&clip, window, cx);
+                sections.extend(look.map(|(title, body)| Section { title, body }));
+                Some((file_name(&clip.source), sections))
             }
         }
     }
