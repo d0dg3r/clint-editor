@@ -90,6 +90,7 @@ impl MainView {
         let number = match held.item {
             Item::Clip(id) => id.number(),
             Item::Sound(id) => id.number(),
+            Item::Text(id) => id.number(),
         };
         let name = match edge {
             Edge::Start => "trim-start",
@@ -191,6 +192,8 @@ impl MainView {
             }
             // Clips are moved by dropping them.
             (Item::Clip(_), None) => None,
+            // Texts are held in their lane, see `text_lane`.
+            (Item::Text(_), _) => None,
         }
     }
 

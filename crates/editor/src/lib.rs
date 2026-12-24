@@ -1,5 +1,6 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
+mod anchor;
 mod drivers;
 mod export;
 mod files;
@@ -17,6 +18,7 @@ mod render;
 mod saver;
 mod sounds;
 mod text;
+mod texts;
 mod thumbnails;
 mod waveforms;
 
@@ -33,12 +35,13 @@ pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{
-    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId, TitleCard,
+    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId, TextId, TitleCard,
 };
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use text::TextStyle;
+pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
@@ -83,6 +86,12 @@ pub enum Edit {
     InsertTitleCard { playhead: Duration, card: TitleCard },
     /// Gives a title card other words, another style or background.
     SetTitleCard { clip: ClipId, card: TitleCard },
+    /// Writes a text over the picture from a film time on. It belongs to the clip there.
+    AddText { at: Duration, text: Text },
+    /// Gives a text other words, another look, place or length.
+    SetText { text: TextId, to: Text },
+    /// Lets a text start at another film time. It belongs to the clip there afterwards.
+    MoveText { text: TextId, to: Duration },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -141,6 +150,8 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
+    /// There is no clip that a text could belong to.
+    NoClip,
 }
 
 impl std::fmt::Display for EditError {
@@ -155,6 +166,7 @@ impl std::fmt::Display for EditError {
                 write!(f, "{} is another kind of file", path.display())
             }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
+            EditError::NoClip => write!(f, "there is no clip"),
         }
     }
 }
@@ -337,6 +349,22 @@ impl Editor {
             }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::AddText { at, text } => {
+                let id = self.project.add_text(at, text).ok_or(EditError::NoClip)?;
+                Ok(Some(Item::Text(id)))
+            }
+            Edit::SetText { text, to } => {
+                self.project.set_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveText { text, to } => {
+                self.project.move_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Text(text)) => {
+                self.project.delete_text(text).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::AddSound { path, at } => {
@@ -528,6 +556,12 @@ impl Editor {
     /// A maker of small pictures of sources, to be used on another thread.
     pub fn thumbnails(&self) -> Thumbnails {
         Thumbnails::new(Arc::clone(&self.machine.renderer))
+    }
+
+    /// Where a text lies on a film picture of `size`: left, top, width and height as
+    /// fractions of it. `None` if there is nothing to see.
+    pub fn text_area(&self, text: &Text, size: Size) -> Option<[f32; 4]> {
+        self.machine.renderer.text_area(&text.setting(), size)
     }
 
     /// A maker of the loudness curves of sounds, to be used on another thread.

@@ -5,7 +5,7 @@ use crate::drivers;
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
 use crate::media::frame::{Frame, Orientation, Plane};
-use crate::text::{TextLayer, TextStyle, Typesetter};
+use crate::text::{Setting, TextLayer, Typesetter};
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
 use wgpu::util::DeviceExt as _;
@@ -152,12 +152,19 @@ impl Renderer {
     }
 
     /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
-    pub fn text(&self, words: &str, style: TextStyle, size: Size) -> Option<TextLayer> {
-        let mut typesetter = self
-            .typesetter
+    pub fn text(&self, setting: &Setting<'_>, size: Size) -> Option<TextLayer> {
+        self.typesetter().draw(setting, size)
+    }
+
+    /// See `Typesetter::area`.
+    pub fn text_area(&self, setting: &Setting<'_>, size: Size) -> Option<[f32; 4]> {
+        self.typesetter().area(setting, size)
+    }
+
+    fn typesetter(&self) -> std::sync::MutexGuard<'_, Typesetter> {
+        self.typesetter
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        typesetter.draw(words, style, size)
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The film picture in `size`: the source in its middle on the background, whole or

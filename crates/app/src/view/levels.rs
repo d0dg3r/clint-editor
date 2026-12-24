@@ -85,6 +85,8 @@ impl MainView {
                 let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
                 Some(sound.levels)
             }
+            // A text has nothing to be heard.
+            Item::Text(_) => None,
         }
     }
 
