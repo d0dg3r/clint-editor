@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>@APP_ID@</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>@APP_NAME@</name>
+  <summary>@SUMMARY@</summary>
+  <summary xml:lang="de">@SUMMARY_DE@</summary>
+  <developer id="io.github.d0dg3r">
+    <name>@PUBLISHER@</name>
+  </developer>
+  <description>
+    <p>Line up your clips, trim them and export the film. Made for people who have never edited a video.</p>
+    <p xml:lang="de">Clips aufreihen, zuschneiden und den Film exportieren. Für alle, die noch nie ein Video geschnitten haben.</p>
+  </description>
+  <launchable type="desktop-id">@PACKAGE@.desktop</launchable>
+  <url type="homepage">@HOMEPAGE@</url>
+  <url type="bugtracker">@HOMEPAGE@/issues</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <provides>
+    <binary>@PACKAGE@</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

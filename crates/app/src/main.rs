@@ -3,6 +3,7 @@
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod command_line;
 mod export;
 mod measure;
 mod messages;
@@ -16,6 +17,10 @@ use gpui_kit::*;
 rust_i18n::i18n!("locales", fallback = "en");
 
 fn main() {
+    if let Some(code) = command_line::export() {
+        std::process::exit(code);
+    }
+
     // German for German systems, English for all others.
     let german = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("de"));
     let language = if german { "de" } else { "en" };
