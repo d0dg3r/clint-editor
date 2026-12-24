@@ -145,6 +145,8 @@ impl Decoder {
             let mut decoder = Decoder::allocate(codec, parameters)?;
             (*decoder.context).hw_device_ctx = ff::av_buffer_ref(device);
             (*decoder.context).thread_count = 1;
+            // The video keeps two pictures beyond the ones the decoder needs itself.
+            (*decoder.context).extra_hw_frames = 4;
             (*decoder.context).opaque = format as c_int as usize as *mut _;
             (*decoder.context).get_format = Some(choose_format);
             decoder.hardware = Some(name);

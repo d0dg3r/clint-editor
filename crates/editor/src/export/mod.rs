@@ -2,9 +2,7 @@
 
 mod program;
 
-use crate::media::decoder::Decoding;
-use crate::project::Project;
-use crate::{Editor, PictureError, Size};
+use crate::{CHANNELS, FRAME_RATE, Film, PictureError, SAMPLE_RATE, Size, SoundError};
 use program::Program;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -18,9 +16,6 @@ const SIZE: Size = Size {
     width: 1920,
     height: 1080,
 };
-const FRAMES_PER_SECOND: u32 = 30;
-const SAMPLE_RATE: u32 = 48_000;
-const CHANNELS: u32 = 2;
 
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +34,8 @@ pub enum ExportError {
     },
     /// A picture of the film could not be made.
     Picture(PictureError),
+    /// The sound of the film could not be read.
+    Sound(SoundError),
     /// The program gave up, for example because the drive is full.
     Encoding {
         detail: String,
@@ -55,6 +52,7 @@ impl std::fmt::Display for ExportError {
             ExportError::NoEncoder => write!(f, "ffmpeg has no working H.264 encoder"),
             ExportError::CannotWrite { detail } => write!(f, "cannot write the file: {detail}"),
             ExportError::Picture(error) => error.fmt(f),
+            ExportError::Sound(error) => error.fmt(f),
             ExportError::Encoding { detail } => write!(f, "encoding failed: {detail}"),
             ExportError::Cancelled => write!(f, "cancelled"),
         }
@@ -66,17 +64,15 @@ impl std::error::Error for ExportError {}
 /// One export: the film as it was when the job was made. It does not borrow the editor, so
 /// it can run on another thread while the film is being edited.
 pub struct ExportJob {
-    film: Project,
-    decoding: Decoding,
+    film: Film,
     target: PathBuf,
     ffmpeg: Option<PathBuf>,
 }
 
 impl ExportJob {
-    pub(crate) fn new(film: Project, decoding: Decoding, target: &Path) -> ExportJob {
+    pub(crate) fn new(film: Film, target: &Path) -> ExportJob {
         ExportJob {
             film,
-            decoding,
             target: target.to_owned(),
             ffmpeg: None,
         }
@@ -112,26 +108,20 @@ impl ExportJob {
             return Err(ExportError::TargetIsSource);
         }
         let program = Program::find(self.ffmpeg.as_deref())?;
-        let frames = (layout.length.as_secs_f64() * f64::from(FRAMES_PER_SECOND))
-            .round()
-            .max(1.0) as u32;
+        let frames = self.film.frames().max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
         let sound = work.0.join("sound.raw");
-        write_silence(&sound, frames).map_err(cannot_write)?;
+        write_sound(&self.film, &sound, cancel)?;
         let film = work.0.join("film.mp4");
         let mut encoder = Encoder::start(&program, &sound, &film)?;
 
-        let mut editor = Editor::of(self.film, self.decoding)
-            .map_err(|error| ExportError::Picture(PictureError::Render(error)))?;
+        let mut pictures = self.film.pictures(SIZE);
         for frame in 0..frames {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ExportError::Cancelled);
             }
-            let time = Duration::from_secs_f64(f64::from(frame) / f64::from(FRAMES_PER_SECOND));
-            let picture = editor
-                .picture_at(time, SIZE)
-                .map_err(ExportError::Picture)?;
+            let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
             encoder.picture(&picture.bgra)?;
             // The last hundredth is the program finishing the file.
             progress(0.99 * (frame + 1) as f32 / frames as f32);
@@ -176,12 +166,27 @@ impl Drop for WorkFolder {
     }
 }
 
-/// The film's sound as raw samples for the program.
-fn write_silence(file: &Path, frames: u32) -> io::Result<()> {
-    let samples = u64::from(frames) * u64::from(SAMPLE_RATE / FRAMES_PER_SECOND);
-    let bytes = samples * u64::from(CHANNELS) * size_of::<f32>() as u64;
-    io::copy(&mut io::repeat(0).take(bytes), &mut fs::File::create(file)?)?;
-    Ok(())
+/// Writes the film's sound as raw samples for the program.
+fn write_sound(film: &Film, file: &Path, cancel: &AtomicBool) -> Result<(), ExportError> {
+    let mut mix = film.sound();
+    let mut file = io::BufWriter::new(fs::File::create(file).map_err(cannot_write)?);
+    // A second at a time.
+    let mut samples = vec![0.0; SAMPLE_RATE as usize * CHANNELS];
+    let mut start = 0;
+    while start < film.samples() {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        let length = u64::from(SAMPLE_RATE).min(film.samples() - start);
+        let part = &mut samples[..length as usize * CHANNELS];
+        mix.read(start, part).map_err(ExportError::Sound)?;
+        for sample in part {
+            file.write_all(&sample.to_le_bytes())
+                .map_err(cannot_write)?;
+        }
+        start += length;
+    }
+    file.flush().map_err(cannot_write)
 }
 
 /// The running program, fed one picture after the other. Stopped when dropped.
@@ -197,7 +202,7 @@ impl Encoder {
             .args(["-hide_banner", "-loglevel", "error", "-nostats"])
             .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
             .args(["-s", &format!("{}x{}", SIZE.width, SIZE.height)])
-            .args(["-r", &FRAMES_PER_SECOND.to_string(), "-i", "pipe:0"])
+            .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
             .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string()])
             .args(["-ac", &CHANNELS.to_string(), "-i"])
             .arg(sound)

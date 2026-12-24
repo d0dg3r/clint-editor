@@ -54,6 +54,7 @@ pub fn export(error: &ExportError, target: &Path) -> String {
         ExportError::NoEncoder => t!("error_no_encoder"),
         ExportError::CannotWrite { .. } => t!("error_cannot_write", file = file_name(target)),
         ExportError::Picture(error) => return picture(error),
+        ExportError::Sound(error) => t!("error_sound", file = file_name(&error.path)),
         ExportError::Encoding { .. } | ExportError::Cancelled => t!("error_export"),
     }
     .into_owned()

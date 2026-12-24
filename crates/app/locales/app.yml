@@ -73,3 +73,6 @@ error_cannot_write:
 error_export:
   en: The export failed. Check that there is enough free space and try again.
   de: Der Export ist fehlgeschlagen. Prüfe, ob genug Speicherplatz frei ist, und versuche es erneut.
+error_sound:
+  en: "The sound of \"%{file}\" cannot be read."
+  de: "Der Ton von „%{file}“ kann nicht gelesen werden."

@@ -1,7 +1,9 @@
 mod common;
 
+use common::sound::{peak, tone_video, zero_crossing_pitch};
+
 use common::{BLUE, RED};
-use editor::{Edit, Editor, ExportError, PictureError, Size};
+use editor::{CHANNELS, Edit, Editor, ExportError, SAMPLE_RATE, Size, SoundError};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -214,12 +216,7 @@ fn an_export_that_fails_on_the_way_leaves_nothing_behind() {
 
     let result = job.run(&AtomicBool::new(false), |_| {});
 
-    assert_eq!(
-        result,
-        Err(ExportError::Picture(PictureError::CannotDecode {
-            path: source
-        }))
-    );
+    assert_eq!(result, Err(ExportError::Sound(SoundError { path: source })));
     assert_untouched(&target);
 }
 
@@ -298,4 +295,40 @@ fn an_empty_film_and_a_folder_that_is_not_there_are_reported() {
     assert_eq!(empty, Err(ExportError::EmptyFilm));
     assert!(matches!(nowhere, Err(ExportError::CannotWrite { .. })));
     assert_untouched(&target);
+}
+
+#[test]
+fn the_exported_film_sounds_like_the_preview() {
+    let dir = common::folder("export_sound");
+    let (low, high) = (dir.join("low.mp4"), dir.join("high.mp4"));
+    tone_video(&low, 1, 400, 48_000, &["-c:a", "aac"]);
+    tone_video(&high, 1, 1000, 44_100, &["-c:a", "aac"]);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(low)).unwrap();
+    editor.apply(Edit::AddVideo(high)).unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let output = common::tool("ffmpeg")
+        .arg("-i")
+        .arg(&target)
+        .args(["-map", "0:a", "-f", "f32le", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let left: Vec<f32> = output
+        .stdout
+        .chunks_exact(4 * CHANNELS)
+        .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .collect();
+    // AAC works in blocks, so the end may be a little longer.
+    let second = SAMPLE_RATE as usize;
+    assert!(left.len().abs_diff(2 * second) < 2048, "{}", left.len());
+    for (from, pitch) in [(second / 4, 400), (second * 5 / 4, 1000)] {
+        let half = &left[from..from + second / 2];
+        assert!(peak(half) > 0.3, "only {}", peak(half));
+        let found = zero_crossing_pitch(half);
+        assert!(found.abs_diff(pitch) <= 4, "{found} Hz instead of {pitch}");
+    }
 }
