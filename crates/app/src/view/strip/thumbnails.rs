@@ -4,9 +4,10 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{PlacedClip, Size, Thumbnails};
+use editor::{ClipKind, Size, Thumbnails};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,29 +56,32 @@ impl Cache {
         self.missing.clear();
     }
 
-    /// The pictures that fill a clip of this width, each showing the source where it lies.
+    /// The pictures that fill this width with a part of a source, each showing the source
+    /// where it lies.
     pub fn tiles(
         &mut self,
-        clip: &PlacedClip,
-        width: Pixels,
-        height: Pixels,
+        kind: &ClipKind,
+        content: Range<Duration>,
+        (width, height): (Pixels, Pixels),
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
-        let Some(source) = clip.source() else {
+        let Some(source) = kind.source() else {
             return Vec::new();
         };
+        // A photo is the same picture at every time.
+        let still = matches!(kind, ClipKind::Photo { .. });
         let tile = height * (16. / 9.);
         let pixels = |length: Pixels| (f32::from(length) * window.scale_factor()).round() as u32;
         let count = (width / tile).ceil() as usize;
         (0..count)
             .map(|i| {
                 let left = tile * i as f32;
-                let last = clip.length.saturating_sub(Duration::from_millis(STEP));
-                let time = scale.time(left).min(last).as_millis() as u64;
+                let last = content.end.saturating_sub(Duration::from_millis(STEP));
+                let time = (content.start + scale.time(left)).min(last).as_millis() as u64;
                 let key = Key {
                     source: source.to_owned(),
-                    millis: time / STEP * STEP,
+                    millis: if still { 0 } else { time / STEP * STEP },
                     size: (pixels(tile), pixels(height)),
                 };
                 let place = div().absolute().top_0().left(left).w(tile).h(height);

@@ -17,7 +17,7 @@ use editor::{Edit, Editor, ExportJob, Item, Layout, SaveState, SaveStatus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
-use keys::{DeleteSelected, Deselect, Redo, TogglePlay, Undo};
+use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo};
 use project::ProjectInfo;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -369,6 +369,19 @@ impl MainView {
         }
     }
 
+    /// Cuts the clip at the playhead in two. With a clip selected, the second part is then.
+    fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.clips.is_empty() {
+            return;
+        }
+        let at = self.playhead;
+        match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
+            Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            _ => {}
+        }
+    }
+
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit(window, cx, Editor::undo);
     }
@@ -565,6 +578,11 @@ impl MainView {
             .tooltip(t!("delete_keys").into_owned())
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
+        let split = Button::new("split")
+            .label(t!("split").into_owned())
+            .tooltip(t!("split_keys").into_owned())
+            .disabled(self.busy || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
         let playback = self
             .transport
             .as_ref()
@@ -574,6 +592,7 @@ impl MainView {
             .items_center()
             .gap_3()
             .children(playback)
+            .child(split)
             .child(delete)
             .child(div().flex_1())
             .child(self.project_status(cx))
@@ -654,6 +673,7 @@ impl Render for MainView {
                     this.delete_selected(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
@@ -671,7 +691,7 @@ impl Render for MainView {
             .children(self.missing_files(cx))
             .child(middle)
             .child(self.controls(cx))
-            .child(self.film_strip(window, cx))
+            .child(self.film_area(window, cx))
             .children(
                 self.message
                     .clone()

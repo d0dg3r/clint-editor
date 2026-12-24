@@ -5,7 +5,7 @@ mod common;
 
 use common::{BLUE, GREEN, RED, YELLOW, assert_colour};
 use editor::{
-    ClipId, ClipKind, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH, Size,
+    ClipId, ClipKind, Edge, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH, Size,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -328,4 +328,35 @@ fn a_heic_or_avif_photo_is_refused() {
 
     let reason = OpenError::UnsupportedCodec;
     assert_eq!(result, Err(EditError::CannotOpen { path: file, reason }));
+}
+
+/// The handles of a clip trim a photo too, but nothing is cut away: it just stays for
+/// shorter or longer, and can be pulled as long again.
+#[test]
+fn trimming_and_splitting_a_photo_only_changes_how_long_it_is_shown() {
+    let file = common::folder("photo_trim").join("red.jpg");
+    plain(&file, RED);
+    let mut editor = Editor::new().unwrap();
+    let clip = added(&mut editor, &file);
+    let lengths = |editor: &Editor| -> Vec<(Duration, Duration)> {
+        let clips = editor.layout().clips;
+        clips.iter().map(|c| (c.content.start, c.length)).collect()
+    };
+    let mut trim = |edge, to| {
+        editor.apply(Edit::Trim { clip, edge, to }).unwrap();
+        lengths(&editor)
+    };
+    let shown = |length| vec![(Duration::ZERO, seconds(length))];
+
+    assert_eq!(trim(Edge::Start, seconds(1.0)), shown(3.0));
+    assert_eq!(trim(Edge::End, seconds(9.0)), shown(9.0));
+
+    editor.apply(Edit::Split { at: seconds(3.0) }).unwrap();
+    let parts = [
+        (Duration::ZERO, seconds(3.0)),
+        (Duration::ZERO, seconds(6.0)),
+    ];
+    assert_eq!(lengths(&editor), parts);
+    let picture = editor.picture_at(seconds(8.0), PREVIEW).unwrap();
+    assert_colour(&picture, 320, 180, RED);
 }

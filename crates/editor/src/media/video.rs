@@ -203,16 +203,19 @@ impl Video {
     }
 
     /// The key frame at or before `time`, which is shown without decoding what lies between.
-    pub fn key_frame_at(&mut self, time: Duration) -> Option<Frame> {
+    /// One from before `earliest` will not do: the exact picture is made then.
+    pub fn key_frame_at(&mut self, time: Duration, earliest: Duration) -> Option<Frame> {
         if self.photo {
             return self.still();
         }
         let wanted = self.timestamp(time);
+        let earliest = self.start + (earliest.as_secs_f64() / self.unit) as i64;
         self.seek(wanted);
         self.current = self.next_frame();
         match &self.current {
-            Some((_, at)) if *at <= wanted => {}
-            // The seek landed too late: the exact way also searches from the beginning.
+            Some((_, at)) if (earliest..=wanted).contains(at) => {}
+            // Too early, or the seek landed too late: the exact way also searches from the
+            // beginning.
             _ => return self.frame_at(time),
         }
         self.ahead = self.next_frame();

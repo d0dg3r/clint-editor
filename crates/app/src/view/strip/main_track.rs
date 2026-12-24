@@ -1,9 +1,11 @@
 //! The main track: the clips as wide as they are long, with thumbnails and names.
 
+use super::trim::Place;
 use super::{Scale, clip_name};
 use crate::view::MainView;
-use editor::{ClipId, Item, Layout, PlacedClip};
+use editor::{ClipId, Edge, Item, Layout, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -65,7 +67,6 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        self.strip.thumbnails.begin();
         let clips: Vec<AnyElement> = self
             .layout
             .clips
@@ -73,7 +74,6 @@ impl MainView {
             .iter()
             .map(|clip| self.clip(clip, scale, window, cx))
             .collect();
-        self.strip.thumbnails.finish(window, cx);
         let mark = self
             .strip
             .landing
@@ -109,16 +109,20 @@ impl MainView {
         let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
         let width = (scale.x(clip.length) - px(2.)).max(px(2.));
-        let tiles = self
-            .strip
-            .thumbnails
-            .tiles(clip, width, HEIGHT, scale, window);
+        let tiles = self.strip.thumbnails.tiles(
+            &clip.kind,
+            clip.content.clone(),
+            (width, HEIGHT),
+            scale,
+            window,
+        );
         let selected = self.selection == Some(Item::Clip(id));
         let caption = div()
             .absolute()
-            .left(px(4.))
+            // Clear of the handle at the start.
+            .left(px(14.))
             .bottom(px(4.))
-            .max_w(width - px(8.))
+            .max_w(width - px(28.))
             .px_1()
             .rounded_sm()
             .bg(hsla(0., 0., 0., 0.65))
@@ -132,8 +136,24 @@ impl MainView {
             .rounded_md()
             .border_color(cx.theme().primary)
             .border_3();
+        // The handles are there on the selected clip and on the one under the mouse.
+        let group = SharedString::from(format!("clip-{}", id.number()));
+        let place = Place {
+            reach: scale,
+            strip: scale,
+            width,
+        };
+        let handles = [Edge::Start, Edge::End].map(|edge| {
+            self.trim_handle(clip, edge, place, cx)
+                .when(!selected, |handle| {
+                    handle
+                        .opacity(0.)
+                        .group_hover(group.clone(), |style| style.opacity(1.))
+                })
+        });
         div()
             .id(("clip", id.number()))
+            .group(group)
             .absolute()
             .top_0()
             .left(scale.x(clip.start))
@@ -146,6 +166,7 @@ impl MainView {
             .children(tiles)
             .child(caption)
             .children(selected.then_some(frame))
+            .children(handles)
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.select(Some(Item::Clip(id)), cx);
