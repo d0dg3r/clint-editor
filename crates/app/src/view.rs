@@ -3,6 +3,7 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 mod about;
+mod close;
 mod edit_menu;
 mod framing;
 mod handles;
@@ -28,7 +29,9 @@ use crate::measure::{Measure, Next};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
-use editor::{Codec, Edit, Editor, ExportJob, Item, Layout, Preset, SaveState, SaveStatus};
+use editor::{
+    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
+};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -146,13 +149,6 @@ impl MainView {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
-        // The last change must be on disk before the app ends.
-        if let Some(save) = save.clone() {
-            window.on_window_should_close(cx, move |_, _| {
-                save.wait();
-                true
-            });
-        }
         let mut sound_problem = None;
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
@@ -162,8 +158,19 @@ impl MainView {
             }
             transport
         });
+        let editor = editor.map(|editor| Arc::new(Mutex::new(editor)));
+        if let Some(editor) = editor.clone() {
+            // The last change must be on disk before the app ends.
+            window.on_window_should_close(cx, move |window, cx| {
+                let saved = lock(&editor).finish_saving().is_ok();
+                if !saved {
+                    close::ask(window, cx);
+                }
+                saved
+            });
+        }
         let mut this = Self {
-            editor: editor.map(|editor| Arc::new(Mutex::new(editor))),
+            editor,
             layout: Layout::default(),
             can_undo: false,
             can_redo: false,
@@ -329,7 +336,7 @@ impl MainView {
         };
         transport.player.seek(self.playhead);
         if was_playing {
-            transport.player.play();
+            transport.player.resume();
         }
         cx.notify();
     }
@@ -386,6 +393,8 @@ impl MainView {
                 Err(error) => {
                     self.preview.error = Some(messages::picture(error));
                     self.preview.show(None, window);
+                    // The file may be gone.
+                    cx.defer_in(window, Self::look_for_files);
                 }
             }
             if self.measure.is_some() {
@@ -559,6 +568,8 @@ impl MainView {
             return;
         };
         self.end_adjusting(window, cx);
+        // A drag that is under way cannot end its step while the editor is busy.
+        lock(&editor).end_step();
         self.busy = true;
         self.message = None;
         cx.notify();
@@ -593,7 +604,25 @@ impl MainView {
         .detach();
     }
 
+    /// Notices originals that were moved away or came back since the project was opened,
+    /// so that they can be looked for.
+    fn look_for_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let changed = lock(&editor).look_for_files();
+        if changed {
+            self.strip.retry_thumbnails();
+            self.look.retry();
+            self.film_changed(window, cx);
+        }
+    }
+
     fn export_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_for_files(window, cx);
         // The editor refuses too, but the user need not choose a file name first.
         if !self.project.missing.is_empty() {
             self.message = Some(messages::missing_for_export(&self.project.missing));
@@ -601,7 +630,8 @@ impl MainView {
             cx.notify();
             return;
         }
-        let dialog = cx.new(|_| ExportDialog::new(self.layout.aspect_ratio, self.layout.length));
+        let (shape, length) = (self.layout.aspect_ratio, self.layout.length);
+        let dialog = cx.new(|cx| ExportDialog::new(shape, length, cx));
         cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
             window.close_dialog(cx);
             this.export_as(chosen, window, cx)
@@ -640,8 +670,10 @@ impl MainView {
     fn take(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((job, target)) = outcome.export {
             let bar = cx.new(|cx| ExportBar::start(job, target, cx));
-            cx.subscribe(&bar, |this, _, _: &export::Closed, cx| {
+            cx.subscribe_in(&bar, window, |this, _, _: &export::Closed, window, cx| {
                 this.export = None;
+                // A failed export may have been for a file that is gone.
+                this.look_for_files(window, cx);
                 cx.notify();
             })
             .detach();
@@ -815,18 +847,21 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::Resume(folder) => {
             // Even if the last project cannot be opened, the unnamed one is.
             outcome.switched = true;
-            editor
-                .resume(&folder)
-                .map_err(|error| messages::project(&error))
+            editor.resume(&folder).map_err(|error| match error {
+                ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
+                error => messages::project(&error),
+            })
         }
         Action::Open(path) => editor
             .open(&path)
             .map(|()| outcome.switched = true)
             .map_err(|error| messages::project(&error)),
-        Action::OpenUnnamed => editor
-            .open_unnamed()
-            .map(|()| outcome.switched = true)
-            .map_err(|error| messages::project(&error)),
+        Action::OpenUnnamed => {
+            let opened = editor.open_unnamed();
+            // A damaged one is set aside and an empty one is open instead.
+            outcome.switched = matches!(opened, Ok(()) | Err(ProjectError::Damaged { .. }));
+            opened.map_err(|error| messages::project(&error))
+        }
         // Only copies the film: it is written without holding the editor.
         Action::Export {
             target,

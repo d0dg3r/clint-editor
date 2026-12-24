@@ -121,3 +121,24 @@ fn a_file_that_is_no_video_or_photo_is_refused_and_changes_nothing() {
     }
     assert!(editor.layout().clips.is_empty());
 }
+
+/// What a header says about the length is not to be trusted: the curve is as long as
+/// the sound that is there.
+#[test]
+fn a_waveform_ends_with_the_sound_whatever_the_file_says() {
+    let file = common::folder("short_waveform").join("cut.mka");
+    let status = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=440:duration=100"])
+        .args(["-c:a", "pcm_s16le", "-y"])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let contents = std::fs::read(&file).unwrap();
+    std::fs::write(&file, &contents[..contents.len() / 10]).unwrap();
+
+    let waveform = editor::Waveforms::default().of(&file).unwrap();
+
+    let seconds = waveform.peaks.len() / editor::PEAKS_PER_SECOND as usize;
+    assert!((9..=12).contains(&seconds), "{seconds}");
+}

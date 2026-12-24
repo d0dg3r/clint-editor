@@ -160,8 +160,7 @@ impl Film {
 
     /// How many pictures the film has.
     pub fn frames(&self) -> u64 {
-        let nanos = self.length().saturating_sub(SLACK).as_nanos();
-        (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+        frames_in(self.length())
     }
 
     /// The film time of picture number `frame`, counted from zero.
@@ -188,6 +187,7 @@ impl Film {
             titles: HashMap::new(),
             overlays: HashMap::new(),
             texts: HashMap::new(),
+            unopenable: HashSet::new(),
         }
     }
 
@@ -206,6 +206,17 @@ impl Film {
     }
 }
 
+/// How many pictures a film of this length has.
+fn frames_in(length: Duration) -> u64 {
+    let nanos = length.saturating_sub(SLACK).as_nanos();
+    (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+}
+
+/// The film time of the last picture of a film of this length.
+pub(crate) fn last_picture(length: Duration) -> Duration {
+    Film::frame_time(frames_in(length).saturating_sub(1))
+}
+
 /// The number of the sample at a film time.
 pub(crate) fn sample_of(time: Duration) -> u64 {
     ((time.as_nanos() * u128::from(SAMPLE_RATE) + 500_000_000) / 1_000_000_000) as u64
@@ -222,6 +233,8 @@ pub struct Pictures {
     titles: HashMap<ClipId, Drawn>,
     /// The same for the texts over the picture that are shown.
     texts: HashMap<TextId, Drawn>,
+    /// Originals that `prepare` could not open, so that it does not try them on and on.
+    unopenable: HashSet<PathBuf>,
 }
 
 /// The picture of an overlay, and where it goes.
@@ -288,6 +301,7 @@ impl Pictures {
                     .any(|overlay| overlay.id == *id && overlay.source == *source)
         });
         self.film = film;
+        self.unopenable.clear();
     }
 
     pub fn set_size(&mut self, size: Size) {
@@ -321,10 +335,9 @@ impl Pictures {
             && let Some(source) = clip.source()
             && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Ok(video) = self.open(source)
+            && let Some(mut video) = self.open_ahead(source)
         {
             // Reading the first picture now also warms up the decoder.
-            let mut video = video;
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
         }
@@ -334,13 +347,25 @@ impl Pictures {
                 && overlay.start <= time + OPEN_AHEAD
                 && !self.film.missing.contains(&overlay.source)
                 && !self.overlays.contains_key(&overlay.id)
-                && let Ok(mut video) = self.open(&overlay.source)
+                && let Some(mut video) = self.open_ahead(&overlay.source)
             {
                 video.frame_at(Duration::ZERO);
                 self.overlays
                     .insert(overlay.id, (overlay.source.clone(), video));
             }
         }
+    }
+
+    /// Opens a video before it is needed, once: a failure shows where it is needed.
+    fn open_ahead(&mut self, source: &Path) -> Option<Video> {
+        if self.unopenable.contains(source) {
+            return None;
+        }
+        let video = self.open(source).ok();
+        if video.is_none() {
+            self.unopenable.insert(source.to_owned());
+        }
+        video
     }
 
     /// Decodes the pictures of the overlays shown at a film time, from back to front, and
@@ -375,6 +400,14 @@ impl Pictures {
             } else {
                 video.frame_at(point)
             };
+            let orientation = video.orientation();
+            if video.failed() {
+                // Opened again next time.
+                self.overlays.remove(&overlay.id);
+                return Err(PictureError::CannotRead {
+                    path: overlay.source.clone(),
+                });
+            }
             let frame = frame
                 .and_then(|frame| frame.into_renderable())
                 .ok_or_else(|| PictureError::CannotDecode {
@@ -382,7 +415,7 @@ impl Pictures {
                 })?;
             shown.push(Decoded {
                 frame,
-                orientation: video.orientation(),
+                orientation,
                 rect: overlay.area_in(self.size),
                 opacity,
             });
@@ -553,14 +586,22 @@ impl Pictures {
                 } else {
                     video.frame_at(point)
                 };
+                let hardware_decoder = video.hardware();
+                let orientation = video.orientation().turned(clip.rotation);
+                if video.failed() {
+                    self.videos.remove(&clip.id);
+                    return Err(PictureError::CannotRead {
+                        path: source.clone(),
+                    });
+                }
                 let frame = frame
                     .and_then(|frame| frame.into_renderable())
                     .ok_or_else(|| PictureError::CannotDecode {
                         path: source.clone(),
                     })?;
                 Ok(Shot {
-                    hardware_decoder: video.hardware(),
-                    frame: Some((frame, video.orientation().turned(clip.rotation))),
+                    hardware_decoder,
+                    frame: Some((frame, orientation)),
                     borders: clip.borders,
                     look: clip.look,
                     // Grain belongs to the content, so that trimming leaves it as it was.

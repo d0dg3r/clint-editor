@@ -14,6 +14,21 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
+/// The codecs the `ffmpeg` program can write on this machine, tried with one picture each.
+/// This starts the program several times: call it off the interface thread. `ffmpeg` is
+/// the program to try, `None` for the one an export would take.
+pub fn writable_codecs(ffmpeg: Option<&Path>) -> Vec<Codec> {
+    let preset = Preset::default();
+    let size = preset.size(crate::AspectRatio::Wide);
+    Codec::ALL
+        .into_iter()
+        .filter(|&codec| {
+            let bit_rate = preset.video_bit_rate(codec, size);
+            Program::find(ffmpeg, codec, size, bit_rate, true).is_ok()
+        })
+        .collect()
+}
+
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportError {
@@ -151,9 +166,9 @@ impl ExportJob {
         let frames = self.film.frames().max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
-        let sound = work.0.join("sound.raw");
+        let sound = work.path.join("sound.raw");
         write_sound(&self.film, &sound, cancel)?;
-        let film = work.0.join("film.mp4");
+        let film = work.path.join("film.mp4");
         let sound_rate = self.preset.sound_bit_rate();
         let mut pictures = self.film.pictures(size);
         // Never goes back, not even when the export starts over.
@@ -196,18 +211,36 @@ fn cannot_write(error: io::Error) -> ExportError {
     }
 }
 
+/// What the name of a work folder begins with.
+const WORK_FOLDER: &str = ".clint-export-";
+/// The file in a work folder that is locked as long as its export runs.
+const IN_USE: &str = "lock";
+
 /// A new folder next to the target for everything unfinished, removed with its content.
-struct WorkFolder(PathBuf);
+struct WorkFolder {
+    path: PathBuf,
+    _in_use: fs::File,
+}
 
 impl WorkFolder {
     fn beside(target: &Path) -> io::Result<WorkFolder> {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        remove_abandoned(parent);
         loop {
             let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-            let folder = parent.join(format!(".clint-export-{}-{number}", std::process::id()));
-            match fs::create_dir(&folder) {
-                Ok(()) => return Ok(WorkFolder(folder)),
+            let name = format!("{WORK_FOLDER}{}-{number}", std::process::id());
+            let path = parent.join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    let in_use = fs::File::create(path.join(IN_USE))?;
+                    // Where files cannot be locked, the folder is never taken for abandoned.
+                    let _ = in_use.try_lock();
+                    return Ok(WorkFolder {
+                        path,
+                        _in_use: in_use,
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -217,9 +250,32 @@ impl WorkFolder {
 
 impl Drop for WorkFolder {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("cannot remove {}: {error}", self.0.display());
+        remove(&self.path);
+    }
+}
+
+/// Removes what exports left behind that ended with a crash or a power cut: their lock is
+/// free again. A folder that cannot be locked or has no lock file stays.
+fn remove_abandoned(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(WORK_FOLDER) {
+            continue;
         }
+        let lock = fs::File::options()
+            .write(true)
+            .open(entry.path().join(IN_USE));
+        if lock.is_ok_and(|lock| lock.try_lock().is_ok()) {
+            remove(&entry.path());
+        }
+    }
+}
+
+fn remove(folder: &Path) {
+    if let Err(error) = fs::remove_dir_all(folder) {
+        eprintln!("cannot remove {}: {error}", folder.display());
     }
 }
 

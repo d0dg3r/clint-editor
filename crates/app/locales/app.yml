@@ -79,9 +79,15 @@ error_unsupported:
 error_cannot_decode:
   en: "No picture of \"%{file}\" can be shown."
   de: "Von „%{file}“ kann kein Bild gezeigt werden."
+error_cannot_read:
+  en: "\"%{file}\" could not be read to the end. Check that its drive is still connected, then try again."
+  de: "„%{file}“ konnte nicht zu Ende gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
 error_graphics:
-  en: The picture cannot be drawn. The graphics driver reports a problem.
-  de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem.
+  en: The picture cannot be drawn. The graphics driver reports a problem. Try again, or restart Clint.
+  de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem. Versuch es erneut oder starte Clint neu.
+error_graphics_memory:
+  en: The graphics card has no memory left. Close other programs that use it, then try again.
+  de: Der Speicher der Grafikkarte ist voll. Schließe andere Programme, die sie nutzen, und versuch es erneut.
 error_picture_size:
   en: This picture is too large for your graphics device.
   de: Dieses Bild ist zu groß für deine Grafikhardware.
@@ -89,8 +95,8 @@ error_dialog:
   en: The file dialog cannot be opened.
   de: Der Dateidialog kann nicht geöffnet werden.
 error_sound:
-  en: "The sound of \"%{file}\" cannot be read."
-  de: "Der Ton von „%{file}“ kann nicht gelesen werden."
+  en: "The sound of \"%{file}\" cannot be read. Check that its drive is still connected, then try again."
+  de: "Der Ton von „%{file}“ kann nicht gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
 error_no_sound:
   en: There is no sound output. The film plays without sound.
   de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.
@@ -187,6 +193,33 @@ error_project_newer:
 error_cannot_save:
   en: "\"%{file}\" cannot be saved."
   de: "„%{file}“ kann nicht gespeichert werden."
+error_file_of_the_film:
+  en: "\"%{file}\" is used in the film and stays as it is. Choose another name."
+  de: "„%{file}“ wird im Film verwendet und bleibt unverändert. Wähle einen anderen Namen."
+close_unsaved_title:
+  en: Your work is not saved
+  de: Deine Arbeit ist nicht gespeichert
+close_unsaved_text:
+  en: The latest changes could not be saved. Stay and use "Save as" to keep them, or close and lose them.
+  de: Die letzten Änderungen konnten nicht gespeichert werden. Bleib hier und wähle „Speichern unter“, sonst gehen sie verloren.
+close_stay:
+  en: Stay
+  de: Hier bleiben
+close_without_saving:
+  en: Close without saving
+  de: Ohne Speichern schließen
+error_project_damaged:
+  en: "The last project without a name was damaged, so this one starts empty. The damaged file is kept as %{file}"
+  de: "Das letzte Projekt ohne Namen war beschädigt, deshalb ist dieses leer. Die beschädigte Datei liegt unter %{file}"
+error_already_open:
+  en: Clint is already open. This window starts with an empty film. Use "Save as" to keep it.
+  de: Clint ist bereits geöffnet. Dieses Fenster beginnt mit einem leeren Film. Sichere ihn mit „Speichern unter“.
+error_in_use:
+  en: "\"%{file}\" is open in another Clint window. Close it there first."
+  de: "„%{file}“ ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort."
+error_unnamed_in_use:
+  en: The project without a name is open in another Clint window. Close it there first.
+  de: Das Projekt ohne Namen ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort.
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.
@@ -316,6 +349,9 @@ rotate_hint:
 empty_borders:
   en: Empty borders
   de: Leere Ränder
+borders_vertical_only:
+  en: Only the vertical export has borders here.
+  de: Hier hat nur der Export „Hochkant“ Ränder.
 borders_blur:
   en: Blurred
   de: Unscharf

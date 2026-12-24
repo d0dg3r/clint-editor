@@ -162,6 +162,11 @@ impl Video {
         })
     }
 
+    /// Whether the file could not be read, so that pictures given since may be old ones.
+    pub fn failed(&self) -> bool {
+        self.input.failed()
+    }
+
     /// Whether this is a photo rather than a video.
     pub fn is_photo(&self) -> bool {
         self.photo

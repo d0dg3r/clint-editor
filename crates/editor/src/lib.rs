@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod anchor;
+mod claim;
 mod drivers;
 mod export;
 mod files;
@@ -26,7 +27,7 @@ mod thumbnails;
 mod transition;
 mod waveforms;
 
-pub use export::{Codec, ExportError, ExportJob, Preset};
+pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures};
 pub use framing::{AspectRatio, Borders};
@@ -44,7 +45,7 @@ pub use project::{
     TitleCard,
 };
 pub use quality::PreviewQuality;
-pub use render::{Picture, RenderError, Size};
+pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
@@ -54,6 +55,7 @@ pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
+use claim::Claim;
 use film::Machine;
 use history::History;
 use media::audio::Audio;
@@ -161,6 +163,10 @@ pub enum Edit {
         clip: ClipId,
         transition: Option<Transition>,
     },
+    /// Changes what the transition behind a clip looks like and leaves its length, also
+    /// where the clips are too short for it at the moment. Without one, adds one of the
+    /// usual length.
+    SetTransitionKind { clip: ClipId, kind: TransitionKind },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -215,6 +221,10 @@ pub enum PictureError {
     CannotDecode {
         path: PathBuf,
     },
+    /// Reading the file failed, for example because its drive was taken away.
+    CannotRead {
+        path: PathBuf,
+    },
     /// The original is not where the project says, see `Editor::missing`.
     Missing {
         path: PathBuf,
@@ -228,6 +238,7 @@ impl std::fmt::Display for PictureError {
             PictureError::CannotDecode { path } => {
                 write!(f, "cannot decode {}", path.display())
             }
+            PictureError::CannotRead { path } => write!(f, "cannot read {}", path.display()),
             PictureError::Missing { path } => write!(f, "{} is missing", path.display()),
             PictureError::Render(error) => write!(f, "cannot compose the picture: {error:?}"),
         }
@@ -245,6 +256,8 @@ pub struct Editor {
     /// The app's data folder, once `resume` has named it.
     data_folder: Option<PathBuf>,
     saver: Saver,
+    /// Keeps other apps from the open project. Dropped after `saver` has written it.
+    claim: Option<Claim>,
     /// The originals that could be opened; the others are missing.
     found: HashSet<PathBuf>,
     /// Counts the projects that were opened, so that readers of a film drop their files.
@@ -282,6 +295,7 @@ impl Editor {
             file: None,
             data_folder: None,
             saver: Saver::new(),
+            claim: None,
             found: HashSet::new(),
             project_number: 0,
             pictures: nothing.pictures(size),
@@ -464,6 +478,10 @@ impl Editor {
                 self.project.set_transition(clip, transition)?;
                 Ok(None)
             }
+            Edit::SetTransitionKind { clip, kind } => {
+                self.project.set_transition_kind(clip, kind)?;
+                Ok(None)
+            }
             Edit::Delete(Item::Transition(clip)) => {
                 self.project.set_transition(clip, None)?;
                 Ok(None)
@@ -584,6 +602,13 @@ impl Editor {
                 path: by.to_owned(),
             })
         }
+    }
+
+    /// Lets the next picture, of whatever reader, fail as the graphics card would. For
+    /// tests: nothing on a machine has to be filled or broken for them.
+    #[doc(hidden)]
+    pub fn inject_graphics_fault(&self, fault: GraphicsFault) {
+        self.machine.renderer.inject(fault);
     }
 
     /// How saving goes. The handle stays valid and needs no access to the editor.

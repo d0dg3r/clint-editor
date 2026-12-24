@@ -4,14 +4,18 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
 use editor::{
-    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Item,
-    PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard, Transition,
-    TransitionKind,
+    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Film,
+    Item, PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard,
+    Transition, TransitionKind,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+const SMALL: Size = Size {
+    width: 320,
+    height: 180,
+};
 const FULL_HD: Size = Size {
     width: 1920,
     height: 1080,
@@ -851,4 +855,102 @@ fn the_processor_takes_over_when_the_graphics_card_gives_up() {
         shares.windows(2).all(|pair| pair[0] < pair[1]),
         "{shares:?}"
     );
+}
+
+/// What is put at the very end of the film is seen in the last picture, as in the preview.
+#[test]
+fn what_is_added_or_dragged_to_the_end_is_in_the_last_picture_of_the_export() {
+    let dir = common::folder("export_at_the_end");
+    let photo = dir.join("red.png");
+    common::photo(&photo, (320, 180), |_, _| common::RED);
+    let white = dir.join("white.png");
+    common::photo(&white, (320, 180), |_, _| [255; 3]);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(photo)).unwrap();
+    let end = editor.layout().length;
+    let without = editor
+        .picture_at(end - Duration::from_millis(34), SMALL)
+        .unwrap();
+    let added = editor.apply(Edit::AddOverlay {
+        path: white,
+        at: Duration::ZERO,
+    });
+    let Some(editor::Item::Overlay(overlay)) = added.unwrap() else {
+        panic!("no overlay")
+    };
+    editor
+        .apply(Edit::MoveOverlay {
+            overlay,
+            to: end + Duration::from_secs(9),
+        })
+        .unwrap();
+    editor
+        .apply(Edit::AddText {
+            at: end,
+            text: Text {
+                words: "The end".to_owned(),
+                ..Text::default()
+            },
+        })
+        .unwrap();
+
+    // The picture that the export writes last.
+    let film = editor.film();
+    let layout = film.layout();
+    let last = Film::frame_time(film.frames() - 1);
+    assert!(
+        layout.overlays[0].start <= last,
+        "{:?}",
+        layout.overlays[0].start
+    );
+    assert!(layout.texts[0].start <= last, "{:?}", layout.texts[0].start);
+    let picture = film.pictures(SMALL).frame(film.frames() - 1).unwrap();
+    assert_ne!(picture.bgra, without.bgra);
+}
+
+/// A program that lists these encoders, of which only the H.264 one works.
+#[cfg(unix)]
+#[test]
+fn only_codecs_that_an_encoder_can_write_are_offered() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = common::folder("writable_codecs").join("ffmpeg");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncase \"$*\" in\n*-encoders*) echo ' V..... libopenh264 V..... libsvtav1';;\n\
+         *libsvtav1*) exit 1;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(editor::writable_codecs(Some(&program)), [Codec::H264]);
+    assert_eq!(
+        editor::writable_codecs(Some(&program.with_file_name("none"))),
+        []
+    );
+    assert!(editor::writable_codecs(Some(&ffmpeg())).contains(&Codec::H264));
+}
+
+#[test]
+fn what_a_crashed_export_left_beside_the_target_is_removed_by_the_next() {
+    let dir = common::folder("export_leftovers");
+    let abandoned = dir.join(".clint-export-999999-0");
+    let running = dir.join(".clint-export-999999-1");
+    for folder in [&abandoned, &running] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("sound.raw"), [0; 8]).unwrap();
+        std::fs::write(folder.join("lock"), []).unwrap();
+    }
+    let held = std::fs::File::open(running.join("lock")).unwrap();
+    held.try_lock().unwrap();
+    let mut editor = Editor::new().unwrap();
+    let card = TitleCard::default();
+    let playhead = Duration::ZERO;
+    editor
+        .apply(Edit::InsertTitleCard { playhead, card })
+        .unwrap();
+
+    export(&editor, &dir.join("film.mp4"));
+
+    assert!(!abandoned.exists());
+    assert!(running.join("sound.raw").exists());
 }

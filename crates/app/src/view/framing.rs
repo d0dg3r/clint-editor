@@ -6,7 +6,7 @@ use super::panel::Section;
 use editor::{AspectRatio, Borders, Edit, PlacedClip};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Selectable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Selectable as _};
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -59,7 +59,9 @@ impl MainView {
             title: t!("picture").into_owned(),
             body: div().flex().child(rotate).into_any_element(),
         }];
-        if self.layout.has_borders(id) {
+        let in_film = self.layout.has_borders(id);
+        // The vertical export has borders of its own, and applies the same setting.
+        if in_film || self.layout.has_borders_in(id, AspectRatio::Tall) {
             let choices = Borders::ALL.map(|borders| {
                 let (name, label) = match borders {
                     Borders::Blur => ("borders-blur", t!("borders_blur")),
@@ -82,9 +84,15 @@ impl MainView {
                 title: t!("empty_borders").into_owned(),
                 body: div()
                     .flex()
-                    .flex_wrap()
+                    .flex_col()
                     .gap_2()
-                    .children(choices)
+                    .child(div().flex().flex_wrap().gap_2().children(choices))
+                    .children((!in_film).then(|| {
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t!("borders_vertical_only").into_owned())
+                    }))
                     .into_any_element(),
             });
         }

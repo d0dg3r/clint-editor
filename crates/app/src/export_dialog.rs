@@ -1,7 +1,7 @@
 //! The dialog before an export: the preset, with what it is for and about how large the file
 //! gets, and under "Advanced" the codec.
 
-use editor::{AspectRatio, Codec, Preset, Size};
+use editor::{AspectRatio, Codec, Preset, Size, writable_codecs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, WindowExt as _};
 use gpui_kit::*;
@@ -18,6 +18,8 @@ pub struct Chosen {
 pub struct ExportDialog {
     preset: Preset,
     codec: Codec,
+    /// The codecs to choose from: H.264, and what turns out to work here besides it.
+    codecs: Vec<Codec>,
     advanced: bool,
     aspect_ratio: AspectRatio,
     length: Duration,
@@ -27,10 +29,27 @@ impl EventEmitter<Chosen> for ExportDialog {}
 
 impl ExportDialog {
     /// Offers to export a film of this shape and length.
-    pub fn new(aspect_ratio: AspectRatio, length: Duration) -> Self {
+    pub fn new(aspect_ratio: AspectRatio, length: Duration, cx: &mut Context<Self>) -> Self {
+        // Trying the encoders takes a moment; the dialog does not wait for it.
+        let probe = cx
+            .background_executor()
+            .spawn(async { writable_codecs(None) });
+        cx.spawn(async move |this, cx| {
+            let writable = probe.await;
+            this.update(cx, |this, cx| {
+                this.codecs = Codec::ALL
+                    .into_iter()
+                    .filter(|codec| *codec == Codec::H264 || writable.contains(codec))
+                    .collect();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
         Self {
             preset: Preset::default(),
             codec: Codec::default(),
+            codecs: vec![Codec::H264],
             advanced: false,
             aspect_ratio,
             length,
@@ -99,7 +118,7 @@ impl ExportDialog {
     }
 
     fn advanced(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let choices = Codec::ALL.map(|codec| {
+        let choices = self.codecs.iter().map(|&codec| {
             let (id, name) = match codec {
                 Codec::H264 => ("codec-h264", "H.264"),
                 Codec::Hevc => ("codec-hevc", "HEVC"),
@@ -112,6 +131,7 @@ impl ExportDialog {
                     cx.notify();
                 }))
         });
+        let choices: Vec<_> = choices.collect();
         let hint = match self.codec {
             Codec::H264 => t!("codec_h264_hint"),
             Codec::Hevc => t!("codec_hevc_hint"),

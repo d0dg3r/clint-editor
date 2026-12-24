@@ -54,11 +54,12 @@ fn sources(editor: &Editor) -> Vec<PathBuf> {
         .collect()
 }
 
-/// All files below a folder.
+/// The files in a folder.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
         .unwrap_or_default();
+    files.retain(|path: &PathBuf| path.is_file());
     files.sort();
     files
 }
@@ -447,4 +448,224 @@ fn a_clip_without_a_kind_in_the_file_is_a_video() {
     let kind = editor.layout().clips[0].kind.clone();
     assert_eq!(kind, editor::ClipKind::Video { source: red });
     assert!(colour_at_time(&mut editor, 0.0)[0] > 200);
+}
+
+#[test]
+fn a_project_is_never_saved_over_a_file_it_uses() {
+    let dir = common::folder("save_over_source");
+    let (red, blue) = (dir.join("red.mp4"), dir.join("blue.mp4"));
+    clip_video(&red, common::RED);
+    clip_video(&blue, common::BLUE);
+    let mut editor = started(&dir.join("data"));
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    let second = editor.apply(Edit::AddVideo(blue.clone())).unwrap().unwrap();
+    // Undo would bring a deleted clip back, so its file counts too.
+    editor.apply(Edit::Delete(second)).unwrap();
+
+    for original in [&red, &blue] {
+        let before = std::fs::read(original).unwrap();
+
+        let refused = editor.save_as(original);
+
+        assert_eq!(
+            refused,
+            Err(ProjectError::FileOfTheFilm {
+                path: original.clone()
+            })
+        );
+        assert_eq!(std::fs::read(original).unwrap(), before);
+    }
+    assert_eq!(editor.project_name(), None);
+}
+
+/// Saving fails while a folder stands where the file is written first.
+fn block_saving(data: &Path) -> PathBuf {
+    let blocker = data.join("unnamed.clint.tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+    blocker
+}
+
+fn title_card() -> Edit {
+    Edit::InsertTitleCard {
+        playhead: Duration::ZERO,
+        card: editor::TitleCard::default(),
+    }
+}
+
+#[test]
+fn work_without_files_is_not_left_behind_after_a_failed_save() {
+    let dir = common::folder("unsaved_titles");
+    let data = dir.join("data");
+    let other = dir.join("other.clint");
+    Editor::new().unwrap().save_as(&other).unwrap();
+    let mut editor = started(&data);
+    let blocker = block_saving(&data);
+    editor.apply(title_card()).unwrap();
+
+    assert_eq!(editor.open(&other), Err(ProjectError::Unsaved));
+    assert_eq!(editor.open_unnamed(), Err(ProjectError::Unsaved));
+    assert_eq!(editor.finish_saving(), Err(ProjectError::Unsaved));
+    assert_eq!(editor.layout().clips.len(), 1);
+
+    // Once it works again, leaving saves what is there.
+    std::fs::remove_dir(blocker).unwrap();
+    assert_eq!(editor.finish_saving(), Ok(()));
+    assert_eq!(editor.save_status().state(), SaveState::Saved);
+    drop(editor);
+    assert_eq!(started(&data).layout().clips.len(), 1);
+}
+
+#[test]
+fn an_empty_film_can_be_left_although_it_was_not_saved() {
+    let dir = common::folder("unsaved_empty");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    block_saving(&data);
+    let card = editor.apply(title_card()).unwrap().unwrap();
+    editor.apply(Edit::Delete(card)).unwrap();
+
+    assert_eq!(editor.finish_saving(), Ok(()));
+}
+
+#[test]
+fn a_second_app_does_not_take_over_the_open_project() {
+    let dir = common::folder("two_apps");
+    let data = dir.join("data");
+    let mut first = started(&data);
+    first.apply(title_card()).unwrap();
+
+    let mut second = Editor::new().unwrap();
+    assert_eq!(
+        second.resume(&data),
+        Err(ProjectError::InUse { path: None })
+    );
+
+    // It has an empty film of its own, which has no file yet.
+    assert!(second.layout().clips.is_empty());
+    assert_eq!(second.save_status().state(), SaveState::Failed);
+    second.apply(title_card()).unwrap();
+    second.apply(title_card()).unwrap();
+    assert_eq!(second.finish_saving(), Err(ProjectError::Unsaved));
+    assert_eq!(first.save_status().wait(), SaveState::Saved);
+    let saved = std::fs::read_to_string(data.join("unnamed.clint")).unwrap();
+    assert_eq!(saved.matches("title_card").count(), 1, "{saved}");
+
+    // Under a name it is kept.
+    let own = dir.join("own.clint");
+    second.save_as(&own).unwrap();
+    assert_eq!(
+        first.open(&own),
+        Err(ProjectError::InUse {
+            path: Some(own.clone())
+        })
+    );
+    assert_eq!(
+        first.save_as(&own),
+        Err(ProjectError::InUse {
+            path: Some(own.clone())
+        })
+    );
+    // Gone with its app.
+    drop(second);
+    first.open(&own).unwrap();
+    assert_eq!(first.layout().clips.len(), 2);
+    // Opening what is open already is no conflict.
+    first.open(&own).unwrap();
+}
+
+#[test]
+fn a_second_app_leaves_the_named_project_of_the_first_alone() {
+    let dir = common::folder("two_apps_named");
+    let data = dir.join("data");
+    let named = dir.join("Summer.clint");
+    let mut first = started(&data);
+    first.save_as(&named).unwrap();
+
+    let mut second = Editor::new().unwrap();
+
+    assert_eq!(
+        second.resume(&data),
+        Err(ProjectError::InUse {
+            path: Some(named.clone())
+        })
+    );
+    assert_eq!(second.project_name(), None);
+    assert!(matches!(
+        second.open(&named),
+        Err(ProjectError::InUse { .. })
+    ));
+    // The first one is closed: the next start continues there.
+    drop(first);
+    drop(second);
+    assert_eq!(started(&data).project_name().as_deref(), Some("Summer"));
+}
+
+#[test]
+fn a_damaged_unnamed_project_is_set_aside_and_a_new_one_works() {
+    let dir = common::folder("damaged_unnamed");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("unnamed.clint"), "{ half a fi").unwrap();
+    let kept = data.join("unnamed-damaged-1.clint");
+
+    let mut editor = Editor::new().unwrap();
+    let resumed = editor.resume(&data);
+
+    assert_eq!(resumed, Err(ProjectError::Damaged { kept: kept.clone() }));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ half a fi");
+    editor.apply(title_card()).unwrap();
+    assert_eq!(editor.save_status().wait(), SaveState::Saved);
+    drop(editor);
+    assert_eq!(started(&data).layout().clips.len(), 1);
+
+    // A second one does not replace the first.
+    std::fs::write(data.join("unnamed.clint"), "again").unwrap();
+    let second = data.join("unnamed-damaged-2.clint");
+    assert_eq!(
+        Editor::new().unwrap().resume(&data),
+        Err(ProjectError::Damaged { kept: second })
+    );
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ half a fi");
+}
+
+/// Some network drives cannot make a folder durable, although the file is saved.
+#[cfg(unix)]
+#[test]
+fn a_save_stands_although_its_folder_cannot_be_synced() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = common::folder("unsyncable");
+    let folder = dir.join("drive");
+    std::fs::create_dir(&folder).unwrap();
+    // Files can be written there, but the folder cannot be opened to sync it.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let mut editor = Editor::new().unwrap();
+
+    let saved = editor.save_as(&folder.join("film.clint"));
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(saved, Ok(()));
+}
+
+#[test]
+fn a_file_that_goes_missing_while_the_project_is_open_can_be_looked_for() {
+    let dir = common::folder("missing_while_open");
+    let (project, red, _) = red_and_blue(&dir);
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+    assert!(!editor.look_for_files());
+    let moved = dir.join("moved.mp4");
+    std::fs::rename(&red, &moved).unwrap();
+
+    assert!(editor.look_for_files());
+
+    assert_eq!(editor.missing(), std::slice::from_ref(&red));
+    assert_eq!(
+        editor.picture_at(Duration::ZERO, PREVIEW).unwrap_err(),
+        PictureError::Missing { path: red.clone() }
+    );
+    // And one that comes back is used again.
+    std::fs::rename(&moved, &red).unwrap();
+    assert!(editor.look_for_files());
+    assert!(editor.missing().is_empty());
+    editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 }

@@ -8,7 +8,7 @@ use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
-use crate::transition::{TRANSITION_LENGTH, Transition};
+use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -364,6 +364,11 @@ impl Layout {
     /// Whether a clip's picture leaves part of the film's empty, so that its border setting
     /// makes a difference. Also true where the shape of the picture is not known.
     pub fn has_borders(&self, id: ClipId) -> bool {
+        self.has_borders_in(id, self.aspect_ratio)
+    }
+
+    /// Like `has_borders`, in a film of another shape, as an export may have.
+    pub fn has_borders_in(&self, id: ClipId, ratio: AspectRatio) -> bool {
         let Some(clip) = self.clip(id) else {
             return false;
         };
@@ -376,7 +381,7 @@ impl Layout {
         if clip.rotation % 2 == 1 {
             shape = shape.turned();
         }
-        let (width, height) = self.aspect_ratio.parts();
+        let (width, height) = ratio.parts();
         !fills(
             shape.width as f32 / shape.height as f32,
             width as f32 / height as f32,
@@ -570,6 +575,14 @@ impl Project {
         Some(id)
     }
 
+    /// Whether there is nothing in the film that could be lost.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.main_track.is_empty()
+            && self.texts.is_empty()
+            && self.sounds.is_empty()
+            && self.overlays.is_empty()
+    }
+
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());
@@ -665,6 +678,17 @@ impl Project {
             transition
         });
         Ok(())
+    }
+
+    pub(crate) fn set_transition_kind(
+        &mut self,
+        id: ClipId,
+        kind: TransitionKind,
+    ) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        let mut transition = self.main_track[index].transition.unwrap_or_default();
+        transition.kind = kind;
+        self.set_transition(id, Some(transition))
     }
 
     /// The same film with a cut wherever it has a transition.

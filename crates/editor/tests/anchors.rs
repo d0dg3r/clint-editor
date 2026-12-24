@@ -90,7 +90,8 @@ fn a_text_at_the_very_end_of_the_film_starts_in_the_last_clip() {
     let (mut editor, _, second) = two_cards();
     text(&mut editor, ms(6000), "The end");
 
-    assert_eq!(placed(&editor), [(second, 5999)]);
+    // On its last picture, so that the export shows it too.
+    assert_eq!(placed(&editor), [(second, 5966)]);
 }
 
 #[test]

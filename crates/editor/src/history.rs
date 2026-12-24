@@ -44,6 +44,11 @@ impl History {
         }
     }
 
+    /// Every state that is kept for undo and redo.
+    pub(crate) fn kept(&self) -> impl Iterator<Item = &Project> {
+        self.past.iter().chain(&self.future).chain(&self.open)
+    }
+
     pub(crate) fn can_undo(&self, now: &Project) -> bool {
         !self.past.is_empty() || self.open.as_ref().is_some_and(|before| before != now)
     }

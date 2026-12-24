@@ -43,6 +43,9 @@ pub fn picture(error: &PictureError) -> String {
         PictureError::CannotDecode { path } => {
             t!("error_cannot_decode", file = file_name(path)).into_owned()
         }
+        PictureError::CannotRead { path } => {
+            t!("error_cannot_read", file = file_name(path)).into_owned()
+        }
         PictureError::Missing { path } => t!("error_missing", file = file_name(path)).into_owned(),
         PictureError::Render(error) => render(error),
     }
@@ -54,6 +57,7 @@ pub fn render(error: &RenderError) -> String {
             eprintln!("graphics: {detail}");
             t!("error_graphics").into_owned()
         }
+        RenderError::OutOfMemory => t!("error_graphics_memory").into_owned(),
         RenderError::UnsupportedSize => t!("error_picture_size").into_owned(),
     }
 }
@@ -71,6 +75,16 @@ pub fn project(error: &ProjectError) -> String {
             t!("error_project_newer", file = file_name(path))
         }
         ProjectError::CannotSave { path } => t!("error_cannot_save", file = file_name(path)),
+        ProjectError::FileOfTheFilm { path } => {
+            t!("error_file_of_the_film", file = file_name(path))
+        }
+        ProjectError::Damaged { kept } => {
+            t!("error_project_damaged", file = kept.display())
+        }
+        ProjectError::InUse { path: Some(path) } => {
+            t!("error_in_use", file = file_name(path))
+        }
+        ProjectError::InUse { path: None } => t!("error_unnamed_in_use"),
         ProjectError::Unsaved => t!("error_unsaved"),
     }
     .into_owned()

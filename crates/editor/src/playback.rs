@@ -371,6 +371,18 @@ impl Player {
         });
     }
 
+    /// Plays on from the playhead, as after dragging it. Unlike `play` it stays paused at
+    /// the end instead of starting over.
+    pub fn resume(&mut self) {
+        let at_end = {
+            let state = self.shared.lock();
+            Film::frame_of(state.position) >= state.film.frames()
+        };
+        if !at_end {
+            self.play();
+        }
+    }
+
     pub fn pause(&mut self) {
         self.change(|state| {
             state.stop_at_end();
@@ -518,7 +530,10 @@ impl SoundFeed {
             *out = sample;
         }
         state.pulled += count;
-        if count > 0 || state.pulled >= state.film.samples() {
+        // Once all is pulled, the clock runs on from the last samples; asking for more
+        // must not set it back.
+        let all = state.pulled >= state.film.samples();
+        if count > 0 || (all && state.last_pull.is_none()) {
             state.last_pull = Some((Instant::now(), count, latency));
         }
         drop(state);

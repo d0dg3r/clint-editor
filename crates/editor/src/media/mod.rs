@@ -44,6 +44,15 @@ impl Input {
         }
     }
 
+    /// Whether reading the file failed, as when its drive is gone. A file that is merely cut
+    /// off just ends, which is no failure.
+    fn failed(&self) -> bool {
+        unsafe {
+            let io = (*self.0).pb;
+            !io.is_null() && (*io).error < 0 && (*io).error != ffmpeg_sys_next::AVERROR_EOF
+        }
+    }
+
     /// Lets the demuxer leave out every stream but `keep`.
     unsafe fn only(&self, keep: std::ffi::c_int) {
         unsafe {

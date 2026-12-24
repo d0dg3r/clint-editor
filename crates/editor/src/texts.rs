@@ -157,7 +157,7 @@ pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
 impl Project {
     /// `None` if there is no clip it could belong to.
     pub(crate) fn add_text(&mut self, at: Duration, text: Text) -> Option<TextId> {
-        let anchor = Anchor::at(&self.layout(), at)?;
+        let anchor = Anchor::seen_at(&self.layout(), at)?;
         let id = TextId(self.new_number());
         self.texts.push(StoredText {
             id,
@@ -180,7 +180,7 @@ impl Project {
     /// Lets a text start at another film time, which gives it another anchor.
     /// `None` if there is no such text.
     pub(crate) fn move_text(&mut self, id: TextId, to: Duration) -> Option<()> {
-        let anchor = Anchor::at(&self.layout(), to)?;
+        let anchor = Anchor::seen_at(&self.layout(), to)?;
         self.text_mut(id)?.anchor = anchor;
         Some(())
     }

@@ -636,3 +636,50 @@ fn the_picture_at_the_end_of_the_film_is_shown_in_full_quality() {
     assert_eq!(shown.picture.as_ref().unwrap().size, SMALL);
     assert_eq!(Film::frame_of(shown.time), film.frames() - 1);
 }
+
+#[test]
+fn playback_ends_although_the_device_is_late_by_more_than_it_asks_for() {
+    let mut editor = Editor::new().unwrap();
+    let card = editor
+        .apply(Edit::InsertTitleCard {
+            playhead: Duration::ZERO,
+            card: TitleCard::default(),
+        })
+        .unwrap();
+    let Some(Item::Clip(clip)) = card else {
+        unreachable!()
+    };
+    let length = Duration::from_millis(500);
+    editor.apply(Edit::SetLength { clip, length }).unwrap();
+    let mut player = Player::new(editor.film(), SMALL);
+    let feed = player.sound_feed();
+
+    player.play();
+    let started = Instant::now();
+    // It asks for 10 ms every 10 ms, and what it gets is heard 100 ms later.
+    let mut chunk = vec![0.0; 480 * CHANNELS];
+    while player.is_playing() {
+        assert!(started.elapsed() < Duration::from_secs(5), "never ends");
+        feed.fill(&mut chunk, Duration::from_millis(100));
+        std::thread::sleep(Duration::from_millis(10));
+        player.take_picture();
+    }
+
+    assert_eq!(player.position(), length);
+}
+
+#[test]
+fn playing_on_after_a_drag_to_the_end_stays_at_the_end() {
+    let (_editor, film) = two_clips("resume");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.seek(film.length());
+
+    player.resume();
+
+    assert!(!player.is_playing());
+    assert_eq!(player.position(), film.length());
+
+    player.seek(film.length() / 2);
+    player.resume();
+    assert!(player.is_playing());
+}
