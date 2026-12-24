@@ -36,6 +36,15 @@ const fn encoder(
 /// Hands the pictures to the graphics chip through VA-API.
 const UPLOAD: &str = "nv12,hwupload";
 
+/// The build for Windows crashes now and then with the special instructions of the processor.
+/// A trial can go well and the export still fail, so there it always does without them,
+/// although that is several times slower.
+const KVAZAAR: &[&str] = if cfg!(windows) {
+    &["-kvazaar-params", "preset=veryfast,cpuid=0"]
+} else {
+    &["-kvazaar-params", "preset=veryfast"]
+};
+
 // The encoders of each codec, the best first: those of graphics cards (NVIDIA, Intel, AMD,
 // then VA-API of Linux), then those of the processor. GPL encoders such as libx265 are left
 // out (ADR 0003), except the libx264 that was used before the LGPL one.
@@ -64,20 +73,7 @@ const HEVC: &[Encoder] = &[
     encoder("hevc_qsv", "nv12", &[], true),
     encoder("hevc_amf", "yuv420p", &["-rc", "vbr_peak"], true),
     encoder("hevc_vaapi", UPLOAD, &["-rc_mode", "VBR"], true),
-    encoder(
-        "libkvazaar",
-        "yuv420p",
-        &["-kvazaar-params", "preset=veryfast"],
-        false,
-    ),
-    // The build for Windows crashes with the above. Without the special instructions of the
-    // processor it is several times slower, but may run.
-    encoder(
-        "libkvazaar",
-        "yuv420p",
-        &["-kvazaar-params", "preset=veryfast,cpuid=0"],
-        false,
-    ),
+    encoder("libkvazaar", "yuv420p", KVAZAAR, false),
 ];
 const AV1: &[Encoder] = &[
     encoder(
