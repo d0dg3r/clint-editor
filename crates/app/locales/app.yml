@@ -187,6 +187,9 @@ error_project_newer:
 error_cannot_save:
   en: "\"%{file}\" cannot be saved."
   de: "„%{file}“ kann nicht gespeichert werden."
+error_file_of_the_film:
+  en: "\"%{file}\" is used in the film and stays as it is. Choose another name."
+  de: "„%{file}“ wird im Film verwendet und bleibt unverändert. Wähle einen anderen Namen."
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.

@@ -448,3 +448,31 @@ fn a_clip_without_a_kind_in_the_file_is_a_video() {
     assert_eq!(kind, editor::ClipKind::Video { source: red });
     assert!(colour_at_time(&mut editor, 0.0)[0] > 200);
 }
+
+#[test]
+fn a_project_is_never_saved_over_a_file_it_uses() {
+    let dir = common::folder("save_over_source");
+    let (red, blue) = (dir.join("red.mp4"), dir.join("blue.mp4"));
+    clip_video(&red, common::RED);
+    clip_video(&blue, common::BLUE);
+    let mut editor = started(&dir.join("data"));
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    let second = editor.apply(Edit::AddVideo(blue.clone())).unwrap().unwrap();
+    // Undo would bring a deleted clip back, so its file counts too.
+    editor.apply(Edit::Delete(second)).unwrap();
+
+    for original in [&red, &blue] {
+        let before = std::fs::read(original).unwrap();
+
+        let refused = editor.save_as(original);
+
+        assert_eq!(
+            refused,
+            Err(ProjectError::FileOfTheFilm {
+                path: original.clone()
+            })
+        );
+        assert_eq!(std::fs::read(original).unwrap(), before);
+    }
+    assert_eq!(editor.project_name(), None);
+}

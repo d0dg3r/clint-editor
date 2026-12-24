@@ -26,6 +26,10 @@ pub enum ProjectError {
     CannotSave {
         path: PathBuf,
     },
+    /// The project was not saved over one of the files it uses, which are never changed.
+    FileOfTheFilm {
+        path: PathBuf,
+    },
     /// The open project has changes that could not be saved and would be lost.
     Unsaved,
 }
@@ -38,6 +42,9 @@ impl std::fmt::Display for ProjectError {
                 write!(f, "{} is from a newer version", path.display())
             }
             ProjectError::CannotSave { path } => write!(f, "cannot save {}", path.display()),
+            ProjectError::FileOfTheFilm { path } => {
+                write!(f, "{} is a file of the film", path.display())
+            }
             ProjectError::Unsaved => write!(f, "the open project is not saved"),
         }
     }
@@ -87,6 +94,9 @@ impl Editor {
             path: path.to_owned(),
         };
         let path = absolute(path).map_err(|_| cannot_save())?;
+        if self.uses(&path) {
+            return Err(ProjectError::FileOfTheFilm { path });
+        }
         // Nothing older may arrive after this.
         self.saver.status().wait();
         project_file::encode(&self.project)
@@ -105,6 +115,16 @@ impl Editor {
         self.saver.set_failed(false);
         self.remember();
         Ok(())
+    }
+
+    /// Whether `path` is an original of the film, or of a state that undo or redo brings
+    /// back.
+    fn uses(&self, path: &Path) -> bool {
+        let file = path.canonicalize().ok();
+        let kept = self.history.kept().chain([&self.project]);
+        kept.flat_map(Project::sources).any(|source| {
+            source == path || (file.is_some() && source.canonicalize().ok() == file)
+        })
     }
 
     /// The name the user gave the project. `None` for the unnamed one.

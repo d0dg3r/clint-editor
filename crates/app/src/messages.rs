@@ -71,6 +71,9 @@ pub fn project(error: &ProjectError) -> String {
             t!("error_project_newer", file = file_name(path))
         }
         ProjectError::CannotSave { path } => t!("error_cannot_save", file = file_name(path)),
+        ProjectError::FileOfTheFilm { path } => {
+            t!("error_file_of_the_film", file = file_name(path))
+        }
         ProjectError::Unsaved => t!("error_unsaved"),
     }
     .into_owned()
