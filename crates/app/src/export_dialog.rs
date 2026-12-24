@@ -1,0 +1,202 @@
+//! The dialog before an export: the preset, with what it is for and about how large the file
+//! gets, and under "Advanced" the codec.
+
+use editor::{AspectRatio, Codec, Preset, Size};
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, WindowExt as _};
+use gpui_kit::*;
+use rust_i18n::t;
+use std::time::Duration;
+
+/// The user wants the film exported like this. The one who listens closes the dialog; closing
+/// it here would drop the dialog before it is heard.
+pub struct Chosen {
+    pub preset: Preset,
+    pub codec: Codec,
+}
+
+pub struct ExportDialog {
+    preset: Preset,
+    codec: Codec,
+    advanced: bool,
+    aspect_ratio: AspectRatio,
+    length: Duration,
+}
+
+impl EventEmitter<Chosen> for ExportDialog {}
+
+impl ExportDialog {
+    /// Offers to export a film of this shape and length.
+    pub fn new(aspect_ratio: AspectRatio, length: Duration) -> Self {
+        Self {
+            preset: Preset::default(),
+            codec: Codec::default(),
+            advanced: false,
+            aspect_ratio,
+            length,
+        }
+    }
+
+    /// Shows `dialog` over the window.
+    pub fn open(dialog: Entity<Self>, window: &mut Window, cx: &mut App) {
+        window.open_dialog(cx, move |frame, _, _| {
+            frame
+                .title(t!("export_film").into_owned())
+                .width(px(520.))
+                .child(dialog.clone())
+        });
+    }
+
+    fn preset_button(&self, preset: Preset, cx: &mut Context<Self>) -> Button {
+        let (id, name, description) = match preset {
+            Preset::FullHd => (
+                "preset-full-hd",
+                t!("preset_full_hd"),
+                t!("preset_full_hd_hint"),
+            ),
+            Preset::UltraHd => (
+                "preset-ultra-hd",
+                t!("preset_ultra_hd"),
+                t!("preset_ultra_hd_hint"),
+            ),
+            Preset::Vertical => (
+                "preset-vertical",
+                t!("preset_vertical"),
+                t!("preset_vertical_hint"),
+            ),
+            Preset::Small => ("preset-small", t!("preset_small"), t!("preset_small_hint")),
+        };
+        let Size { width, height } = preset.size(self.aspect_ratio);
+        let bytes = preset.estimated_bytes(self.codec, self.aspect_ratio, self.length);
+        let content = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .w_full()
+            .child(div().font_weight(FontWeight::BOLD).child(name.into_owned()))
+            .child(
+                div()
+                    .w_full()
+                    .text_sm()
+                    .whitespace_normal()
+                    .child(description.into_owned()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .child(format!("{width} × {height} · {}", file_size(bytes))),
+            );
+        chooser(id, self.preset == preset)
+            .h_auto()
+            .py_2()
+            .w(relative(0.49))
+            .child(content)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.preset = preset;
+                cx.notify();
+            }))
+    }
+
+    fn advanced(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let choices = Codec::ALL.map(|codec| {
+            let (id, name) = match codec {
+                Codec::H264 => ("codec-h264", "H.264"),
+                Codec::Hevc => ("codec-hevc", "HEVC"),
+                Codec::Av1 => ("codec-av1", "AV1"),
+            };
+            chooser(id, self.codec == codec)
+                .label(name)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.codec = codec;
+                    cx.notify();
+                }))
+        });
+        let hint = match self.codec {
+            Codec::H264 => t!("codec_h264_hint"),
+            Codec::Hevc => t!("codec_hevc_hint"),
+            Codec::Av1 => t!("codec_av1_hint"),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(div().flex().gap_2().children(choices))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint.into_owned()),
+            )
+    }
+}
+
+/// A button that stands out while it is the chosen one.
+fn chooser(id: &'static str, chosen: bool) -> Button {
+    let button = Button::new(id).selected(chosen);
+    if chosen { button.primary() } else { button }
+}
+
+/// About how large a file is, as people write it.
+fn file_size(bytes: u64) -> String {
+    let megabytes = bytes as f64 / 1e6;
+    if megabytes < 1.0 {
+        t!("size_below_one_mb").into_owned()
+    } else if megabytes < 1000.0 {
+        t!("size_mb", number = format!("{megabytes:.0}")).into_owned()
+    } else {
+        let number = format!("{:.1}", megabytes / 1000.0);
+        let number = number.replace('.', &t!("decimal_mark"));
+        t!("size_gb", number = number).into_owned()
+    }
+}
+
+impl Render for ExportDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presets = Preset::ALL.map(|preset| self.preset_button(preset, cx));
+        let toggle = Button::new("advanced")
+            .ghost()
+            .label(format!(
+                "{} {}",
+                if self.advanced { "▾" } else { "▸" },
+                t!("advanced")
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }));
+        let cancel = Button::new("cancel-export-dialog")
+            .label(t!("cancel").into_owned())
+            .on_click(|_, window, cx| window.close_dialog(cx));
+        let start = Button::new("start-export")
+            .primary()
+            .label(t!("start_export").into_owned())
+            .on_click(cx.listener(|this, _, _, cx| {
+                cx.emit(Chosen {
+                    preset: this.preset,
+                    codec: this.codec,
+                });
+            }));
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_between()
+                    .gap_y_2()
+                    .children(presets),
+            )
+            .child(div().flex().child(toggle))
+            .children(self.advanced.then(|| self.advanced(cx)))
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(cancel)
+                    .child(start),
+            )
+    }
+}

@@ -23,7 +23,7 @@ mod texts;
 mod thumbnails;
 mod waveforms;
 
-pub use export::{ExportError, ExportJob};
+pub use export::{Codec, ExportError, ExportJob, Preset};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures};
 pub use framing::{AspectRatio, Borders};
