@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ffi::c_int;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 
 /// Samples per second and channel of everything the editor mixes.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -55,7 +56,14 @@ impl Audio {
             if index < 0 {
                 return None;
             }
-            let video = find(ff::AVMediaType::AVMEDIA_TYPE_VIDEO);
+            let mut video = find(ff::AVMediaType::AVMEDIA_TYPE_VIDEO);
+            // The cover of a piece of music is no video to keep step with.
+            if video >= 0 {
+                let stream = &**(*input.0).streams.add(video as usize);
+                if stream.disposition & ff::AV_DISPOSITION_ATTACHED_PIC as c_int != 0 {
+                    video = -1;
+                }
+            }
             let stream = &**(*input.0).streams.add(index as usize);
             let unit = ff::av_q2d(stream.time_base);
             // Sound and picture are placed by the same clock, the one of the file.
@@ -94,6 +102,25 @@ impl Audio {
             (*audio.decoder).pkt_timebase = stream.time_base;
             (ff::avcodec_open2(audio.decoder, codec, null_mut()) >= 0).then_some(audio)
         }
+    }
+
+    /// How long the sound lasts, counted from position zero. `None` if the file does not
+    /// say.
+    pub fn length(&self) -> Option<Duration> {
+        let seconds = unsafe {
+            let format = &*self.input.0;
+            let stream = &**format.streams.add(self.stream as usize);
+            if stream.duration > 0 {
+                let late = match stream.start_time {
+                    ff::AV_NOPTS_VALUE => 0.0,
+                    start => start as f64 * self.unit - self.origin,
+                };
+                stream.duration as f64 * self.unit + late
+            } else {
+                format.duration.max(0) as f64 / f64::from(ff::AV_TIME_BASE)
+            }
+        };
+        (seconds > 0.0).then(|| Duration::from_micros((seconds * 1e6).round() as u64))
     }
 
     /// Adds the sound from `position` on, counted in samples from where the video begins,

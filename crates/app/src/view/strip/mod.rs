@@ -4,12 +4,14 @@
 
 mod main_track;
 mod ruler;
+mod sound_lanes;
 mod thumbnails;
 mod trim;
 mod trim_bar;
+mod waveforms;
 
 use super::{MARGIN, MainView};
-use editor::{ClipKind, Item, PlacedClip, Thumbnails};
+use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use main_track::{DragClip, Landing};
@@ -27,14 +29,16 @@ pub struct Strip {
     thumbnails: thumbnails::Cache,
     /// Where the clip being dragged would land.
     landing: Option<Landing>,
-    /// The handle held to trim a clip.
+    waveforms: waveforms::Cache,
+    /// The handle or sound held by the mouse.
     trimming: Option<Trimming>,
 }
 
 impl Strip {
-    pub fn new(maker: Option<Thumbnails>) -> Strip {
+    pub fn new(maker: Option<Thumbnails>, waveforms: Option<Waveforms>) -> Strip {
         Strip {
             thumbnails: thumbnails::Cache::new(maker),
+            waveforms: waveforms::Cache::new(waveforms),
             landing: None,
             trimming: None,
         }
@@ -48,6 +52,7 @@ impl Strip {
     /// Tries again to make the pictures that could not be made.
     pub fn retry_thumbnails(&mut self) {
         self.thumbnails.retry_failed();
+        self.waveforms.retry_failed();
     }
 }
 
@@ -107,11 +112,11 @@ impl MainView {
         let scale = self
             .strip
             .trimming
-            .map_or_else(|| Scale::fit(self.layout.length, width), |held| held.strip);
+            .map_or_else(|| Scale::fit(self.extent(), width), |held| held.strip);
         // Both show thumbnails, which are kept for as long as one of them does.
         self.strip.thumbnails.begin();
         let trim_bar = self.trim_bar(scale, window, cx);
-        let film_strip = self.film_strip(scale, window, cx);
+        let film_strip = self.film_strip(scale, width, window, cx);
         self.strip.thumbnails.finish(window, cx);
         div()
             .flex()
@@ -137,14 +142,25 @@ impl MainView {
             .child(film_strip)
     }
 
+    /// The film time the strip has to show: the film, and the start of every sound, also
+    /// of one that lies past the film's end.
+    fn extent(&self) -> Duration {
+        let length = self.layout.length;
+        let starts = self.layout.sounds.iter().map(|sound| sound.start);
+        let past = starts.filter(|&start| start >= length).max();
+        past.map_or(length, |start| start + Duration::from_secs(1))
+    }
+
     fn film_strip(
         &mut self,
         scale: Scale,
+        width: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ruler = self.ruler(scale, cx);
         let main_track = self.main_track(scale, window, cx);
+        let sound_lanes = self.sound_lanes(scale, width, cx);
         let playhead = div()
             .absolute()
             .top_0()
@@ -197,6 +213,7 @@ impl MainView {
             }))
             .child(ruler)
             .child(main_track)
+            .children(sound_lanes)
             .child(playhead)
     }
 }

@@ -35,7 +35,7 @@ impl History {
     }
 
     /// Makes every kept state use the original at its new place, see `Project::relocate`.
-    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Size) {
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Option<Size>) {
         for kept in self.past.iter_mut().chain(&mut self.future) {
             kept.relocate(from, to, shape);
         }

@@ -3,6 +3,7 @@
 
 use super::MainView;
 use super::strip::{clip_name, seconds};
+use crate::messages::file_name;
 use editor::{ClipKind, Item};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -87,17 +88,30 @@ impl MainView {
                         })
                         .into_any_element(),
                 };
-                let ClipKind::TitleCard(card) = &clip.kind else {
-                    let title = clip_name(&clip);
-                    let mut sections = vec![length];
-                    sections.extend(self.framing_sections(&clip, cx));
-                    let look = self.look_sections(&clip, window, cx);
-                    sections.extend(look.map(|(title, body)| Section { title, body }));
-                    return Some((title, sections));
+                if let ClipKind::TitleCard(card) = &clip.kind {
+                    let mut sections = self.title_card_sections(card, cx);
+                    sections.push(length);
+                    return Some((t!("title_card").into_owned(), sections));
+                }
+                let title = clip_name(&clip);
+                let mut sections = vec![length];
+                sections.extend(self.framing_sections(&clip, cx));
+                if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.extend(self.level_sections(clip.levels));
+                }
+                let look = self.look_sections(&clip, window, cx);
+                sections.extend(look.map(|(title, body)| Section { title, body }));
+                Some((title, sections))
+            }
+            Item::Sound(id) => {
+                let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
+                let length = Section {
+                    title: t!("length").into_owned(),
+                    body: div().child(seconds(sound.length)).into_any_element(),
                 };
-                let mut sections = self.title_card_sections(card, cx);
-                sections.push(length);
-                Some((t!("title_card").into_owned(), sections))
+                let mut sections = vec![length];
+                sections.extend(self.level_sections(sound.levels));
+                Some((file_name(&sound.source), sections))
             }
         }
     }

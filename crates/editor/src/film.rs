@@ -1,16 +1,15 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
-use crate::PictureError;
 use crate::framing::Borders;
 use crate::look::Look;
-use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
 use crate::render::{Picture, Renderer, Size, Source};
 use crate::text::{TextLayer, TextStyle};
-use std::collections::hash_map::Entry;
+use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,21 +42,6 @@ pub struct Film {
     pub(crate) machine: Arc<Machine>,
 }
 
-/// Why there is no sound for a part of the film.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SoundError {
-    /// The file that can no longer be opened.
-    pub path: PathBuf,
-}
-
-impl std::fmt::Display for SoundError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cannot read the sound of {}", self.path.display())
-    }
-}
-
-impl std::error::Error for SoundError {}
-
 impl Film {
     /// Whether both sound the same and differ at most in the looks of clips.
     pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
@@ -71,12 +55,36 @@ impl Film {
             && self.layout.aspect_ratio == other.layout.aspect_ratio
             && mine.len() == theirs.len()
             && mine.iter().zip(theirs).all(same_but_look)
+            && self.layout.sounds == other.layout.sounds
             && self.missing == other.missing
     }
 
     /// Whether both look and sound the same.
     pub(crate) fn same_as(&self, other: &Film) -> bool {
         self.same_but_looks(other) && self.layout.clips == other.layout.clips
+    }
+
+    /// Whether both look the same, however they sound.
+    pub(crate) fn same_pictures(&self, other: &Film) -> bool {
+        // Everything of a clip but how loud it is, so that new fields count by themselves.
+        let seen = |film: &Film| -> Vec<(PlacedClip, bool)> {
+            let clips = film.layout.clips.iter();
+            clips
+                .map(|clip| {
+                    let silent = PlacedClip {
+                        levels: Levels::default(),
+                        ..clip.clone()
+                    };
+                    (
+                        silent,
+                        clip.source().is_some_and(|s| film.missing.contains(s)),
+                    )
+                })
+                .collect()
+        };
+        self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
+            && seen(self) == seen(other)
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -125,10 +133,7 @@ impl Film {
 
     /// The mixed sound of the film, independent of any output device.
     pub fn sound(&self) -> SoundMix {
-        SoundMix {
-            film: self.clone(),
-            audios: HashMap::new(),
-        }
+        SoundMix::new(self.clone())
     }
 
     fn clip_at(&self, time: Duration) -> Option<usize> {
@@ -335,58 +340,5 @@ impl Pictures {
             hardware_decoder,
             ..picture
         })
-    }
-}
-
-/// Mixes the sound of a film. Stretches that follow each other are the fast case.
-pub struct SoundMix {
-    film: Film,
-    /// `None` for a file without sound.
-    audios: HashMap<ClipId, Option<Audio>>,
-}
-
-impl SoundMix {
-    /// Fills `out` with the sound from sample number `start` on: 48 kHz, left and right
-    /// taking turns. Silent where there is no sound, also past the end of the film.
-    pub fn read(&mut self, start: u64, out: &mut [f32]) -> Result<(), SoundError> {
-        out.fill(0.0);
-        let end = start + (out.len() / CHANNELS) as u64;
-        let layout = self.film.layout.clone();
-        let mut heard = Vec::new();
-        let mut missing = None;
-        for clip in &layout.clips {
-            // Only videos bring sound along.
-            let ClipKind::Video { source } = &clip.kind else {
-                continue;
-            };
-            let from = sample_of(clip.start);
-            let to = sample_of(clip.end());
-            if to <= start || from >= end || self.film.missing.contains(source) {
-                continue;
-            }
-            heard.push(clip.id);
-            if let Entry::Vacant(entry) = self.audios.entry(clip.id) {
-                let audio = Audio::open(source);
-                // A missing file is an error, a file without sound is not.
-                if audio.is_none() && !source.is_file() {
-                    missing.get_or_insert_with(|| source.clone());
-                    continue;
-                }
-                entry.insert(audio);
-            }
-            if let Some(Some(audio)) = self.audios.get_mut(&clip.id) {
-                let begin = from.max(start);
-                let part =
-                    (begin - start) as usize * CHANNELS..(to.min(end) - start) as usize * CHANNELS;
-                // Where in the source the first of these samples lies.
-                let trimmed = sample_of(clip.content_at(clip.start));
-                audio.add((trimmed + begin - from) as i64, &mut out[part]);
-            }
-        }
-        self.audios.retain(|id, _| heard.contains(id));
-        match missing {
-            Some(path) => Err(SoundError { path }),
-            None => Ok(()),
-        }
     }
 }
