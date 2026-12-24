@@ -77,6 +77,10 @@ pub fn project(error: &ProjectError) -> String {
         ProjectError::FileOfTheFilm { path } => {
             t!("error_file_of_the_film", file = file_name(path))
         }
+        ProjectError::InUse { path: Some(path) } => {
+            t!("error_in_use", file = file_name(path))
+        }
+        ProjectError::InUse { path: None } => t!("error_unnamed_in_use"),
         ProjectError::Unsaved => t!("error_unsaved"),
     }
     .into_owned()

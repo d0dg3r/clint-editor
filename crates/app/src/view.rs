@@ -29,7 +29,9 @@ use crate::measure::{Measure, Next};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
-use editor::{Codec, Edit, Editor, ExportJob, Item, Layout, Preset, SaveState, SaveStatus};
+use editor::{
+    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
+};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -820,9 +822,10 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::Resume(folder) => {
             // Even if the last project cannot be opened, the unnamed one is.
             outcome.switched = true;
-            editor
-                .resume(&folder)
-                .map_err(|error| messages::project(&error))
+            editor.resume(&folder).map_err(|error| match error {
+                ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
+                error => messages::project(&error),
+            })
         }
         Action::Open(path) => editor
             .open(&path)

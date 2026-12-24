@@ -205,6 +205,15 @@ close_stay:
 close_without_saving:
   en: Close without saving
   de: Ohne Speichern schließen
+error_already_open:
+  en: Clint is already open. This window starts with an empty film. Use "Save as" to keep it.
+  de: Clint ist bereits geöffnet. Dieses Fenster beginnt mit einem leeren Film. Sichere ihn mit „Speichern unter“.
+error_in_use:
+  en: "\"%{file}\" is open in another Clint window. Close it there first."
+  de: "„%{file}“ ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort."
+error_unnamed_in_use:
+  en: The project without a name is open in another Clint window. Close it there first.
+  de: Das Projekt ohne Namen ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort.
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.

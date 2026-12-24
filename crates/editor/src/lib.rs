@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod anchor;
+mod claim;
 mod drivers;
 mod export;
 mod files;
@@ -55,6 +56,7 @@ pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
 use film::Machine;
+use claim::Claim;
 use history::History;
 use media::audio::Audio;
 use media::decoder::Devices;
@@ -250,6 +252,8 @@ pub struct Editor {
     /// The app's data folder, once `resume` has named it.
     data_folder: Option<PathBuf>,
     saver: Saver,
+    /// Keeps other apps from the open project. Dropped after `saver` has written it.
+    claim: Option<Claim>,
     /// The originals that could be opened; the others are missing.
     found: HashSet<PathBuf>,
     /// Counts the projects that were opened, so that readers of a film drop their files.
@@ -287,6 +291,7 @@ impl Editor {
             file: None,
             data_folder: None,
             saver: Saver::new(),
+            claim: None,
             found: HashSet::new(),
             project_number: 0,
             pictures: nothing.pictures(size),

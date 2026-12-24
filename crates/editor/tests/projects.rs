@@ -54,11 +54,12 @@ fn sources(editor: &Editor) -> Vec<PathBuf> {
         .collect()
 }
 
-/// All files below a folder.
+/// The files in a folder.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
         .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
         .unwrap_or_default();
+    files.retain(|path: &PathBuf| path.is_file());
     files.sort();
     files
 }
@@ -524,4 +525,77 @@ fn an_empty_film_can_be_left_although_it_was_not_saved() {
     editor.apply(Edit::Delete(card)).unwrap();
 
     assert_eq!(editor.finish_saving(), Ok(()));
+}
+
+#[test]
+fn a_second_app_does_not_take_over_the_open_project() {
+    let dir = common::folder("two_apps");
+    let data = dir.join("data");
+    let mut first = started(&data);
+    first.apply(title_card()).unwrap();
+
+    let mut second = Editor::new().unwrap();
+    assert_eq!(
+        second.resume(&data),
+        Err(ProjectError::InUse { path: None })
+    );
+
+    // It has an empty film of its own, which has no file yet.
+    assert!(second.layout().clips.is_empty());
+    assert_eq!(second.save_status().state(), SaveState::Failed);
+    second.apply(title_card()).unwrap();
+    second.apply(title_card()).unwrap();
+    assert_eq!(second.finish_saving(), Err(ProjectError::Unsaved));
+    assert_eq!(first.save_status().wait(), SaveState::Saved);
+    let saved = std::fs::read_to_string(data.join("unnamed.clint")).unwrap();
+    assert_eq!(saved.matches("title_card").count(), 1, "{saved}");
+
+    // Under a name it is kept.
+    let own = dir.join("own.clint");
+    second.save_as(&own).unwrap();
+    assert_eq!(
+        first.open(&own),
+        Err(ProjectError::InUse {
+            path: Some(own.clone())
+        })
+    );
+    assert_eq!(
+        first.save_as(&own),
+        Err(ProjectError::InUse {
+            path: Some(own.clone())
+        })
+    );
+    // Gone with its app.
+    drop(second);
+    first.open(&own).unwrap();
+    assert_eq!(first.layout().clips.len(), 2);
+    // Opening what is open already is no conflict.
+    first.open(&own).unwrap();
+}
+
+#[test]
+fn a_second_app_leaves_the_named_project_of_the_first_alone() {
+    let dir = common::folder("two_apps_named");
+    let data = dir.join("data");
+    let named = dir.join("Summer.clint");
+    let mut first = started(&data);
+    first.save_as(&named).unwrap();
+
+    let mut second = Editor::new().unwrap();
+
+    assert_eq!(
+        second.resume(&data),
+        Err(ProjectError::InUse {
+            path: Some(named.clone())
+        })
+    );
+    assert_eq!(second.project_name(), None);
+    assert!(matches!(
+        second.open(&named),
+        Err(ProjectError::InUse { .. })
+    ));
+    // The first one is closed: the next start continues there.
+    drop(first);
+    drop(second);
+    assert_eq!(started(&data).project_name().as_deref(), Some("Summer"));
 }

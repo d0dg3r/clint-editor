@@ -3,6 +3,7 @@
 //! A project without a name lives in the app's data folder, next to a note of the project
 //! that was open last.
 
+use crate::claim::{Claim, Taken};
 use crate::history::History;
 use crate::project::Project;
 use crate::project_file::{self, ReadError};
@@ -30,6 +31,10 @@ pub enum ProjectError {
     FileOfTheFilm {
         path: PathBuf,
     },
+    /// Another app has the project open. `path` is `None` for the project without a name.
+    InUse {
+        path: Option<PathBuf>,
+    },
     /// The open project has changes that could not be saved and would be lost.
     Unsaved,
 }
@@ -45,6 +50,12 @@ impl std::fmt::Display for ProjectError {
             ProjectError::FileOfTheFilm { path } => {
                 write!(f, "{} is a file of the film", path.display())
             }
+            ProjectError::InUse { path: Some(path) } => {
+                write!(f, "{} is open elsewhere", path.display())
+            }
+            ProjectError::InUse { path: None } => {
+                write!(f, "the unnamed project is open elsewhere")
+            }
             ProjectError::Unsaved => write!(f, "the open project is not saved"),
         }
     }
@@ -57,7 +68,8 @@ impl Editor {
     /// without a name in `data_folder`. From then on every change is saved.
     ///
     /// If the last project cannot be opened, the unnamed one is opened and the error is
-    /// returned. The next start tries the last project again.
+    /// returned. The next start tries the last project again. If another app has the
+    /// project open, this one starts with an empty film that has no file.
     pub fn resume(&mut self, data_folder: &Path) -> Result<(), ProjectError> {
         self.data_folder = Some(absolute(data_folder).unwrap_or(data_folder.to_owned()));
         let last = std::fs::read_to_string(data_folder.join(LAST)).ok();
@@ -65,7 +77,7 @@ impl Editor {
             return self.load_unnamed();
         };
         let opened = self.load(Path::new(&last));
-        if opened.is_err() {
+        if !matches!(opened, Ok(()) | Err(ProjectError::InUse { .. })) {
             self.load_unnamed()?;
         }
         opened
@@ -110,6 +122,7 @@ impl Editor {
         if self.uses(&path) {
             return Err(ProjectError::FileOfTheFilm { path });
         }
+        let claim = self.claim(&path)?;
         // Nothing older may arrive after this.
         self.saver.status().wait();
         project_file::encode(&self.project)
@@ -117,7 +130,8 @@ impl Editor {
             .map_err(|error| {
                 eprintln!("cannot save {}: {error}", path.display());
                 cannot_save()
-            })?;
+            })
+            ?;
         let unnamed = self.unnamed();
         if self.file == unnamed
             && let Some(unnamed) = unnamed.filter(|unnamed| *unnamed != path)
@@ -125,6 +139,7 @@ impl Editor {
             let _ = std::fs::remove_file(unnamed);
         }
         self.file = Some(path);
+        self.claim = claim;
         self.saver.set_failed(false);
         self.remember();
         Ok(())
@@ -198,7 +213,11 @@ impl Editor {
         match &unnamed {
             Some(path) if path.exists() => self.load(path),
             _ => {
-                self.switch_to(Project::default(), unnamed);
+                let claim = match &unnamed {
+                    Some(path) => self.claim(path)?,
+                    None => None,
+                };
+                self.switch_to(Project::default(), unnamed, claim);
                 Ok(())
             }
         }
@@ -209,30 +228,53 @@ impl Editor {
             path: path.to_owned(),
         };
         let path = absolute(path).map_err(|_| unreadable())?;
+        // Read only once no one else writes it.
+        let claim = self.claim(&path)?;
         let project = project_file::read(&path).map_err(|error| match error {
             ReadError::Unreadable => unreadable(),
             ReadError::NewerVersion => ProjectError::NewerVersion { path: path.clone() },
         });
         match project {
             Ok(project) => {
-                self.switch_to(project, Some(path));
+                self.switch_to(project, Some(path), claim);
                 Ok(())
             }
             Err(error) => {
-                // Nothing is open: what is done now has no file to go to.
-                if self.file.is_none() {
-                    self.saver.set_failed(true);
-                }
+                self.nothing_opened();
                 Err(error)
             }
         }
     }
 
+    /// After a project could not be opened: without one open, what is done now has no file
+    /// to go to.
+    fn nothing_opened(&self) {
+        if self.file.is_none() {
+            self.saver.set_failed(true);
+        }
+    }
+
+    /// The claim on a project that is about to be opened or written. `InUse` if another
+    /// app has it.
+    fn claim(&self, path: &Path) -> Result<Option<Claim>, ProjectError> {
+        let Some(data_folder) = &self.data_folder else {
+            return Ok(None);
+        };
+        Claim::take(data_folder, path, self.claim.as_ref()).map_err(|Taken| {
+            self.nothing_opened();
+            let unnamed = self.unnamed().is_some_and(|unnamed| unnamed == path);
+            ProjectError::InUse {
+                path: (!unnamed).then(|| path.to_owned()),
+            }
+        })
+    }
+
     /// Everything that belongs to one project is replaced here.
-    fn switch_to(&mut self, project: Project, file: Option<PathBuf>) {
+    fn switch_to(&mut self, project: Project, file: Option<PathBuf>, claim: Option<Claim>) {
         self.project = project;
         self.history = History::default();
         self.file = file;
+        self.claim = claim;
         self.found.clear();
         let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
         for source in sources {
