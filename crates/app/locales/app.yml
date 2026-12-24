@@ -349,6 +349,9 @@ rotate_hint:
 empty_borders:
   en: Empty borders
   de: Leere Ränder
+borders_vertical_only:
+  en: Only the vertical export has borders here.
+  de: Hier hat nur der Export „Hochkant“ Ränder.
 borders_blur:
   en: Blurred
   de: Unscharf

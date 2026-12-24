@@ -492,3 +492,18 @@ fn a_title_card_selects_no_ratio_and_has_neither_borders_nor_rotation() {
     let result = editor.apply(Edit::Rotate { clip: card });
     assert_eq!(result, Err(EditError::Gone));
 }
+
+#[test]
+fn a_clip_that_fills_the_film_still_has_borders_in_a_vertical_export() {
+    let dir = common::folder("vertical_borders");
+    let file = dir.join("wide.mp4");
+    common::video(&file, (320, 180), 5, common::H264, |_, _, _| common::RED);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(file)).unwrap();
+
+    let layout = editor.layout();
+    let id = layout.clips[0].id;
+
+    assert!(!layout.has_borders(id));
+    assert!(layout.has_borders_in(id, AspectRatio::Tall));
+}

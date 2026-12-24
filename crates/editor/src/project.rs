@@ -364,6 +364,11 @@ impl Layout {
     /// Whether a clip's picture leaves part of the film's empty, so that its border setting
     /// makes a difference. Also true where the shape of the picture is not known.
     pub fn has_borders(&self, id: ClipId) -> bool {
+        self.has_borders_in(id, self.aspect_ratio)
+    }
+
+    /// Like `has_borders`, in a film of another shape, as an export may have.
+    pub fn has_borders_in(&self, id: ClipId, ratio: AspectRatio) -> bool {
         let Some(clip) = self.clip(id) else {
             return false;
         };
@@ -376,7 +381,7 @@ impl Layout {
         if clip.rotation % 2 == 1 {
             shape = shape.turned();
         }
-        let (width, height) = self.aspect_ratio.parts();
+        let (width, height) = ratio.parts();
         !fills(
             shape.width as f32 / shape.height as f32,
             width as f32 / height as f32,
