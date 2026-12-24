@@ -380,7 +380,7 @@ mod tests {
 
     /// A second of tone, then a second more whose timestamps say it comes `jump` later.
     fn tone_with_a_jump(name: &str, jump: u32) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("clint-jump-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("clint-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join(format!("{name}.mka"));
         let ffmpeg = Path::new(env!("FFMPEG_DIR")).join("bin");
@@ -414,6 +414,8 @@ mod tests {
                 loud.push(at);
             }
         }
+        // Windows deletes no file that is open.
+        drop(audio);
         std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
 
         // The sound behind the jump is still where its timestamps say.
@@ -443,6 +445,7 @@ mod tests {
         out.fill(0.0);
         audio.add(rate / 2, &mut out);
         assert!(out.iter().any(|sample| sample.abs() > 0.05));
-        std::fs::remove_file(&file).unwrap();
+        drop(audio);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 }

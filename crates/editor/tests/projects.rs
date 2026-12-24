@@ -512,6 +512,24 @@ fn an_empty_film_can_be_left_although_it_was_not_saved() {
     assert_eq!(editor.finish_saving(), Ok(()));
 }
 
+/// The first start of all makes the data folder, here behind a link: both apps have to
+/// take its two paths for the same project.
+#[cfg(unix)]
+#[test]
+fn a_second_app_is_kept_out_at_the_first_start_too() {
+    let dir = common::folder("two_apps_link");
+    std::fs::create_dir(dir.join("real")).unwrap();
+    std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).unwrap();
+    let data = dir.join("link/data");
+    let _first = started(&data);
+
+    let mut second = Editor::new().unwrap();
+    assert_eq!(
+        second.resume(&data),
+        Err(ProjectError::InUse { path: None })
+    );
+}
+
 #[test]
 fn a_second_app_does_not_take_over_the_open_project() {
     let dir = common::folder("two_apps");

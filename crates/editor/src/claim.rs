@@ -27,12 +27,14 @@ impl Claim {
         held: Option<&Claim>,
     ) -> Result<Option<Claim>, Taken> {
         let folder = data_folder.join(FOLDER);
+        // Before the path is resolved: that works only for a folder that exists.
+        let made = fs::create_dir_all(&folder);
         let lock = folder.join(format!("{:016x}.lock", number(project)));
         // This app holds the lock already, and could not take it a second time.
         if let Some(held) = held.filter(|held| held.lock == lock) {
             return Ok(Some(held.clone()));
         }
-        let file = fs::create_dir_all(&folder).and_then(|()| File::create(&lock));
+        let file = made.and_then(|()| File::create(&lock));
         let locked = file.map_err(TryLockError::Error).and_then(|file| {
             file.try_lock()?;
             Ok(file)
