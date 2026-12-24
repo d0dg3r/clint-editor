@@ -114,10 +114,14 @@ impl MainView {
             .child(self.trim_handle(&clip, Edge::End, place, cx));
 
         // While an end is moved the playhead stands on it.
-        let point = match self.strip.trimming.filter(|held| held.clip == clip.id) {
+        let point = match self
+            .strip
+            .trimming
+            .filter(|held| held.item == Item::Clip(clip.id))
+        {
             Some(held) => Some(match held.edge {
-                Edge::Start => clip.content.start,
-                Edge::End => clip.content.end,
+                Some(Edge::End) => clip.content.end,
+                _ => clip.content.start,
             }),
             None => self
                 .layout

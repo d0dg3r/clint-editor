@@ -1,0 +1,170 @@
+//! Volume and fades of the selected clip or sound, set with sliders in the panel. They are
+//! heard while the film plays.
+
+use super::MainView;
+use super::panel::Section;
+use super::strip::seconds;
+use editor::{Edit, Editor, Item, LOUDEST, Levels};
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_kit::*;
+use rust_i18n::t;
+use std::time::Duration;
+
+/// The longest fade the sliders offer, in seconds.
+const LONGEST_FADE: f32 = 10.;
+
+#[derive(Clone, Copy)]
+enum Level {
+    Volume,
+    FadeIn,
+    FadeOut,
+}
+
+impl Level {
+    /// The level as its slider shows it: percent or seconds.
+    fn of(self, levels: Levels) -> f32 {
+        match self {
+            Level::Volume => levels.volume as f32,
+            Level::FadeIn => levels.fade_in.as_secs_f32(),
+            Level::FadeOut => levels.fade_out.as_secs_f32(),
+        }
+    }
+
+    fn set(self, levels: &mut Levels, value: f32) {
+        let time = Duration::from_millis((f64::from(value) * 1000.).round() as u64);
+        match self {
+            Level::Volume => levels.volume = value.round() as u32,
+            Level::FadeIn => levels.fade_in = time,
+            Level::FadeOut => levels.fade_out = time,
+        }
+    }
+}
+
+const ALL: [Level; 3] = [Level::Volume, Level::FadeIn, Level::FadeOut];
+
+pub struct LevelSliders {
+    states: [Entity<SliderState>; 3],
+    /// What is being changed with a slider, so that there is a step to end.
+    dragged: Option<Item>,
+    _events: [Subscription; 3],
+}
+
+impl LevelSliders {
+    pub fn new(window: &mut Window, cx: &mut Context<MainView>) -> LevelSliders {
+        let states = ALL.map(|level| {
+            let (max, step) = match level {
+                Level::Volume => (LOUDEST as f32, 1.),
+                Level::FadeIn | Level::FadeOut => (LONGEST_FADE, 0.1),
+            };
+            cx.new(|_| SliderState::new().min(0.).max(max).step(step))
+        });
+        let events = ALL.map(|level| {
+            let state = &states[level as usize];
+            cx.subscribe_in(
+                state,
+                window,
+                move |this, _, event, window, cx| match event {
+                    SliderEvent::Change(value) => this.drag_level(level, value.end(), window, cx),
+                    SliderEvent::Release(_) => this.end_level_drag(window, cx),
+                },
+            )
+        });
+        LevelSliders {
+            states,
+            dragged: None,
+            _events: events,
+        }
+    }
+}
+
+impl MainView {
+    fn levels_of(&self, item: Item) -> Option<Levels> {
+        match item {
+            Item::Clip(id) => Some(self.layout.clip(id)?.levels),
+            Item::Sound(id) => {
+                let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;
+                Some(sound.levels)
+            }
+            // A text has nothing to be heard.
+            Item::Text(_) => None,
+        }
+    }
+
+    fn drag_level(
+        &mut self,
+        level: Level,
+        value: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = self.selection else {
+            return;
+        };
+        let Some(mut levels) = self.levels_of(item) else {
+            return;
+        };
+        level.set(&mut levels, value);
+        self.level_sliders.dragged = Some(item);
+        self.edit(window, cx, |editor| {
+            editor.begin_step();
+            // It may have been deleted with a key in the meantime.
+            let _ = editor.apply(Edit::SetLevels { item, levels });
+        });
+    }
+
+    fn end_level_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.level_sliders.dragged.take().is_some() {
+            self.edit(window, cx, Editor::end_step);
+        }
+    }
+
+    /// Lets the sliders show the levels of the selection, however they were changed.
+    pub(super) fn sync_level_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The sliders went away while one was held.
+        let held = self.level_sliders.dragged;
+        if held.is_some() && held != self.selection {
+            self.end_level_drag(window, cx);
+        }
+        if self.level_sliders.dragged.is_some() {
+            return;
+        }
+        let Some(levels) = self.selection.and_then(|item| self.levels_of(item)) else {
+            return;
+        };
+        for level in ALL {
+            let value = SliderValue::Single(level.of(levels));
+            self.level_sliders.states[level as usize].update(cx, |slider, cx| {
+                if slider.value() != value {
+                    slider.set_value(value, window, cx);
+                }
+            });
+        }
+    }
+
+    /// The sections of the panel that set how loud the selection is.
+    pub(super) fn level_sections(&self, levels: Levels) -> Vec<Section> {
+        ALL.into_iter()
+            .map(|level| {
+                let (title, value) = match level {
+                    Level::Volume => (
+                        t!("volume"),
+                        t!("percent", number = levels.volume).into_owned(),
+                    ),
+                    Level::FadeIn => (t!("fade_in"), seconds(levels.fade_in)),
+                    Level::FadeOut => (t!("fade_out"), seconds(levels.fade_out)),
+                };
+                let slider = Slider::new(&self.level_sliders.states[level as usize]);
+                Section {
+                    title: title.into_owned(),
+                    body: div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(value)
+                        .child(slider)
+                        .into_any_element(),
+                }
+            })
+            .collect()
+    }
+}

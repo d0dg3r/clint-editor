@@ -211,7 +211,11 @@ fn several_files_are_added_in_order_and_the_bad_ones_are_named() {
         .iter()
         .map(|clip| Item::Clip(clip.id))
         .collect();
-    assert_eq!(added.items, clips);
+    // The sound recording is a sound, at the film time asked for.
+    let sounds = editor.layout().sounds;
+    assert_eq!((sounds.len(), sounds[0].start), (1, Duration::ZERO));
+    let sound = Item::Sound(sounds[0].id);
+    assert_eq!(added.items, [clips[0], clips[1], sound, clips[2]]);
     let refused = |name: &str, reason| EditError::CannotOpen {
         path: dir.join(name),
         reason,
@@ -221,7 +225,6 @@ fn several_files_are_added_in_order_and_the_bad_ones_are_named() {
         [
             refused("notes.txt", OpenError::NoVideo),
             refused("broken.jpg", OpenError::Unreadable),
-            refused("sound.wav", OpenError::Sound),
             refused("missing.jpg", OpenError::Unreadable),
         ]
     );

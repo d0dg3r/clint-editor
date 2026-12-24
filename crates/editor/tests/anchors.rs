@@ -422,3 +422,16 @@ fn a_text_lies_where_the_editor_says() {
     shown.words = " ".into();
     assert_eq!(editor.text_area(&shown, SIZE), None);
 }
+
+#[test]
+fn the_player_asks_for_a_new_picture_when_only_a_text_changed() {
+    let (mut editor, _, _) = two_cards();
+    let mut player = editor::Player::new(editor.film(), SIZE);
+    let id = text(&mut editor, ms(500), "Old");
+    assert!(player.set_film(editor.film()), "a text was added");
+
+    let to = words("New");
+    editor.apply(Edit::SetText { text: id, to }).unwrap();
+    assert!(player.set_film(editor.film()), "its words changed");
+    assert!(!player.set_film(editor.film()), "nothing changed");
+}

@@ -3,6 +3,7 @@
 use crate::EditError;
 use crate::anchor::{Anchor, Split};
 use crate::look::Look;
+use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
 use serde::{Deserialize, Serialize};
@@ -28,6 +29,8 @@ pub(crate) struct Project {
     main_track: Vec<Clip>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) texts: Vec<StoredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sounds: Vec<Sound>,
     next_id: u64,
 }
 
@@ -43,6 +46,8 @@ struct Clip {
     /// The part of the source that is shown. `None` for the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trim: Option<Trim>,
+    #[serde(default, skip_serializing_if = "Levels::is_default")]
+    levels: Levels,
     #[serde(default)]
     look: Look,
 }
@@ -89,7 +94,7 @@ impl Clip {
     }
 }
 
-/// One of the two ends of a clip.
+/// One of the two ends of a clip or a sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     Start,
@@ -168,11 +173,23 @@ impl TextId {
     }
 }
 
+/// Names a sound for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SoundId(pub(crate) u64);
+
+impl SoundId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// One thing in the film that can be selected, changed and deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Clip(ClipId),
     Text(TextId),
+    Sound(SoundId),
 }
 
 /// Where everything lies in film time.
@@ -182,6 +199,8 @@ pub struct Layout {
     pub clips: Vec<PlacedClip>,
     /// In the order they were added: a later one is in front.
     pub texts: Vec<PlacedText>,
+    /// In the order they were added.
+    pub sounds: Vec<PlacedSound>,
     /// The length of the film.
     pub length: Duration,
 }
@@ -194,6 +213,8 @@ pub struct PlacedClip {
     pub start: Duration,
     /// How long it is shown.
     pub length: Duration,
+    /// How loud its sound is.
+    pub levels: Levels,
     /// The part of the source that is shown, as points in the clip's content: times from the
     /// start of the source. Trimming changes this.
     pub content: Range<Duration>,
@@ -287,6 +308,7 @@ impl Project {
             kind,
             length,
             trim: None,
+            levels: Levels::default(),
             look: Look::default(),
         };
         self.main_track.insert(at, clip);
@@ -311,6 +333,11 @@ impl Project {
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
         self.texts.retain(|text| text.anchor.clip() != clip);
+    }
+
+    pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].levels)
     }
 
     /// Moves one end of the part that is shown to the point `to` of the content, as far as
@@ -373,6 +400,9 @@ impl Project {
             first.show(shown.content.start..point);
             second.show(point..shown.content.end);
         }
+        // Both are as loud as before; the fades stay at the outer ends.
+        first.levels.fade_out = Duration::ZERO;
+        second.levels.fade_in = Duration::ZERO;
         self.main_track.insert(index + 1, second);
         for anchor in self.anchors_mut() {
             anchor.follow(&split);
@@ -382,7 +412,14 @@ impl Project {
 
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.main_track.iter().filter_map(|clip| clip.kind.source())
+        let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());
+        clips.chain(self.sound_sources())
+    }
+
+    /// Whether the original is used for a clip, and so must have a picture.
+    pub(crate) fn has_clip_of(&self, source: &Path) -> bool {
+        let mut clips = self.main_track.iter();
+        clips.any(|clip| clip.kind.source() == Some(source))
     }
 
     /// Every use of the original `from` now uses `to`. The lengths stay as they are.
@@ -394,6 +431,7 @@ impl Project {
                 *source = to.to_owned();
             }
         }
+        self.relocate_sounds(from, to);
     }
 
     /// `None` if there is no such clip.
@@ -468,11 +506,13 @@ impl Project {
                 length,
                 content,
                 source_length: clip.length,
+                levels: clip.levels.within(length),
                 look: clip.look,
             });
             layout.length += length;
         }
         layout.texts = texts::place(&self.texts, &layout);
+        layout.sounds = sounds::place(&self.sounds);
         layout
     }
 }
