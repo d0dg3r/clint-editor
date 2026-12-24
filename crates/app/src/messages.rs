@@ -21,8 +21,10 @@ pub fn edit(error: &EditError) -> String {
             match reason {
                 OpenError::Unreadable => t!("error_unreadable", file = file),
                 OpenError::NoVideo => t!("error_no_video", file = file),
+                OpenError::NoSound => t!("error_no_audio", file = file),
                 OpenError::UnsupportedCodec => t!("error_unsupported", file = file),
-                OpenError::Sound => t!("error_sound_file", file = file),
+                // Only where a picture is needed; adding files makes sounds of these.
+                OpenError::Sound => t!("error_no_video", file = file),
             }
             .into_owned()
         }

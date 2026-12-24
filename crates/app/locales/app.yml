@@ -7,6 +7,21 @@ window_title:
 add_video:
   en: + Videos & photos
   de: + Videos & Fotos
+add_sound:
+  en: + Sound
+  de: + Ton
+volume:
+  en: Volume
+  de: Lautstärke
+percent:
+  en: "%{number} %"
+  de: "%{number} %"
+fade_in:
+  en: Fade in
+  de: Einblenden
+fade_out:
+  en: Fade out
+  de: Ausblenden
 play:
   en: Play
   de: Abspielen
@@ -25,9 +40,9 @@ error_unreadable:
 error_no_video:
   en: "\"%{file}\" is not a video or photo."
   de: "„%{file}“ ist kein Video und kein Foto."
-error_sound_file:
-  en: "\"%{file}\" is a sound recording. Sounds cannot be added yet."
-  de: "„%{file}“ ist eine Tonaufnahme. Töne können noch nicht hinzugefügt werden."
+error_no_audio:
+  en: "\"%{file}\" has no sound."
+  de: "„%{file}“ hat keinen Ton."
 error_fixed_length:
   en: The length of a video cannot be set.
   de: Die Dauer eines Videos lässt sich nicht einstellen.

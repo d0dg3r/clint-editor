@@ -108,7 +108,10 @@ impl ExportJob {
         }
         let mut missing = self.missing;
         // Some may have disappeared since.
-        for source in layout.clips.iter().filter_map(|clip| clip.source()) {
+        let clips = layout.clips.iter().filter_map(|clip| clip.source());
+        let sounds = layout.sounds.iter().map(|sound| sound.source.as_path());
+        let sources: Vec<&Path> = clips.chain(sounds).collect();
+        for &source in &sources {
             if !source.is_file() && !missing.iter().any(|m| m == source) {
                 missing.push(source.to_owned());
             }
@@ -118,10 +121,8 @@ impl ExportJob {
         }
         let target = std::path::absolute(&self.target).map_err(cannot_write)?;
         if let Ok(existing) = target.canonicalize()
-            && layout
-                .clips
+            && sources
                 .iter()
-                .filter_map(|clip| clip.source())
                 .any(|source| source.canonicalize().is_ok_and(|s| s == existing))
         {
             return Err(ExportError::TargetIsSource);

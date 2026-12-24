@@ -1,0 +1,254 @@
+//! The mixed sound of a film: clips and sounds with their volume and fades. Preview and
+//! export both read it here, so that they sound the same.
+
+use crate::film::{Film, sample_of};
+use crate::media::audio::{Audio, CHANNELS};
+use crate::{ClipKind, Item, Levels};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::path::{Path, PathBuf};
+
+/// The mix never gets louder than this, a little below full scale.
+const CEILING: f32 = 0.98;
+/// Where the mix would be louder, it is turned down this many samples around the place,
+/// and as gently: 20 ms, more than half a wave of the lowest tones.
+const AROUND: i64 = 960;
+
+/// Why there is no sound for a part of the film.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundError {
+    /// The file that can no longer be opened.
+    pub path: PathBuf,
+}
+
+impl std::fmt::Display for SoundError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot read the sound of {}", self.path.display())
+    }
+}
+
+impl std::error::Error for SoundError {}
+
+/// One thing that is heard: which part of which file, when and how loud. Whatever makes
+/// sound in a film is one of these.
+struct Voice<'a> {
+    item: Item,
+    source: &'a Path,
+    /// The film samples from and up to which it is heard.
+    from: u64,
+    to: u64,
+    /// The sample of the file that is heard at `from`.
+    offset: u64,
+    levels: Levels,
+}
+
+impl Voice<'_> {
+    /// How loud it is at a film sample between `from` and `to`.
+    fn gain(&self, sample: u64) -> f32 {
+        let ramp = |done: u64, length: u64| {
+            if done < length {
+                done as f32 / length as f32
+            } else {
+                1.0
+            }
+        };
+        self.levels.volume as f32 / 100.0
+            * ramp(sample - self.from, sample_of(self.levels.fade_in))
+            * ramp(self.to - sample, sample_of(self.levels.fade_out))
+    }
+}
+
+fn voices(film: &Film) -> Vec<Voice<'_>> {
+    let end = film.samples();
+    // Of the clips only videos bring sound along.
+    let clips = film
+        .layout
+        .clips
+        .iter()
+        .filter_map(|clip| match &clip.kind {
+            ClipKind::Video { source } => Some(Voice {
+                item: Item::Clip(clip.id),
+                source,
+                from: sample_of(clip.start),
+                to: sample_of(clip.end()),
+                offset: sample_of(clip.content_at(clip.start)),
+                levels: clip.levels,
+            }),
+            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
+        });
+    let sounds = film.layout.sounds.iter().map(|sound| Voice {
+        item: Item::Sound(sound.id),
+        source: &sound.source,
+        from: sample_of(sound.start),
+        to: sample_of(sound.end()),
+        offset: sample_of(sound.content.start),
+        levels: sound.levels,
+    });
+    clips
+        .chain(sounds)
+        // What lies past the film's end is not heard, and fades end where it does.
+        .map(|voice| Voice {
+            to: voice.to.min(end),
+            ..voice
+        })
+        .filter(|voice| voice.from < voice.to && !film.missing.contains(voice.source))
+        .collect()
+}
+
+/// Mixes the sound of a film. Stretches that follow each other are the fast case.
+pub struct SoundMix {
+    film: Film,
+    /// The decoder of each thing that was heard last; `None` for a file without sound.
+    audios: HashMap<Item, (PathBuf, Option<Audio>)>,
+    /// The voices added up, before anything is turned down, from sample `start` on.
+    sum: Vec<f32>,
+    start: u64,
+}
+
+impl SoundMix {
+    pub(crate) fn new(film: Film) -> SoundMix {
+        SoundMix {
+            film,
+            audios: HashMap::new(),
+            sum: Vec::new(),
+            start: 0,
+        }
+    }
+
+    /// Replaces the film, keeping the decoders of what is still in it.
+    pub(crate) fn set_film(&mut self, film: Film) {
+        let same_project = film.same_project(&self.film);
+        let voices = voices(&film);
+        self.audios.retain(|item, (source, _)| {
+            same_project
+                && voices
+                    .iter()
+                    .any(|voice| voice.item == *item && voice.source == *source)
+        });
+        self.film = film;
+        self.sum.clear();
+        self.start = 0;
+    }
+
+    /// Fills `out` with the sound from sample number `start` on: 48 kHz, left and right
+    /// taking turns. Silent where there is no sound, also past the end of the film.
+    pub fn read(&mut self, start: u64, out: &mut [f32]) -> Result<(), SoundError> {
+        let end = start + (out.len() / CHANNELS) as u64;
+        // How loud it gets nearby decides how far a place is turned down.
+        let around = 2 * AROUND as u64;
+        let result = self.add_up(start.saturating_sub(around), end + around);
+        let first = (start - self.start) as usize * CHANNELS;
+        out.copy_from_slice(&self.sum[first..first + out.len()]);
+        self.limit(start, out);
+        result
+    }
+
+    /// Has `sum` hold the samples from `from` up to `to`, reusing what it holds already.
+    fn add_up(&mut self, from: u64, to: u64) -> Result<(), SoundError> {
+        let held = self.start + (self.sum.len() / CHANNELS) as u64;
+        if from < self.start || from > held {
+            self.sum.clear();
+        } else {
+            self.sum.drain(..(from - self.start) as usize * CHANNELS);
+        }
+        self.start = from;
+        let new = self.start + (self.sum.len() / CHANNELS) as u64;
+        if new >= to {
+            return Ok(());
+        }
+        self.sum.resize((to - from) as usize * CHANNELS, 0.0);
+
+        let mut heard = Vec::new();
+        let mut missing = None;
+        let mut piece = Vec::new();
+        for voice in voices(&self.film) {
+            if voice.to <= new || voice.from >= to {
+                continue;
+            }
+            heard.push(voice.item);
+            if let Entry::Vacant(entry) = self.audios.entry(voice.item) {
+                let audio = Audio::open(voice.source);
+                // A missing file is an error, a file without sound is not.
+                if audio.is_none() && !voice.source.is_file() {
+                    missing.get_or_insert_with(|| voice.source.to_owned());
+                    continue;
+                }
+                entry.insert((voice.source.to_owned(), audio));
+            }
+            if let Some((_, Some(audio))) = self.audios.get_mut(&voice.item) {
+                let begin = voice.from.max(new);
+                let finish = voice.to.min(to);
+                piece.clear();
+                piece.resize((finish - begin) as usize * CHANNELS, 0.0);
+                audio.add((voice.offset + begin - voice.from) as i64, &mut piece);
+                let sum = &mut self.sum[(begin - from) as usize * CHANNELS..];
+                let pairs = sum.as_chunks_mut::<CHANNELS>().0.iter_mut();
+                for (sample, (sum, piece)) in
+                    (begin..).zip(pairs.zip(piece.as_chunks::<CHANNELS>().0))
+                {
+                    let gain = voice.gain(sample);
+                    for (sum, piece) in sum.iter_mut().zip(piece) {
+                        *sum += piece * gain;
+                    }
+                }
+            }
+        }
+        self.audios.retain(|item, _| heard.contains(item));
+        match missing {
+            Some(path) => Err(SoundError { path }),
+            None => Ok(()),
+        }
+    }
+
+    /// Turns `out`, the samples from `start` on, down where the sum is too loud. The gain
+    /// at a sample is the mean of the lowest gains needed around it, so it changes gently,
+    /// is never too high, and stays steady over a steady loud tone, which therefore is not
+    /// distorted. It depends only on the sum, so reading in pieces gives the same.
+    fn limit(&self, start: u64, out: &mut [f32]) {
+        let start = start as i64;
+        let end = start + (out.len() / CHANNELS) as i64;
+        let held = self.start as i64;
+        let needed = |sample: i64| {
+            let index = usize::try_from(sample - held).ok();
+            let pair = index.and_then(|i| self.sum.get(i * CHANNELS..(i + 1) * CHANNELS));
+            let loudest = pair.map_or(0.0, |pair| pair.iter().fold(0.0, |a, s| s.abs().max(a)));
+            if loudest > CEILING {
+                CEILING / loudest
+            } else {
+                1.0
+            }
+        };
+        if (start - 2 * AROUND..end + 2 * AROUND).all(|sample| needed(sample) == 1.0) {
+            return;
+        }
+        // The lowest gain needed around each sample that the means below take in.
+        let mut lowest = Vec::with_capacity((end - start + 2 * AROUND) as usize);
+        let mut window: std::collections::VecDeque<(i64, f32)> = Default::default();
+        let mut next = start - 2 * AROUND;
+        for centre in start - AROUND..end + AROUND {
+            while next <= centre + AROUND {
+                let gain = needed(next);
+                while window.back().is_some_and(|&(_, other)| other >= gain) {
+                    window.pop_back();
+                }
+                window.push_back((next, gain));
+                next += 1;
+            }
+            while window.front().is_some_and(|&(at, _)| at < centre - AROUND) {
+                window.pop_front();
+            }
+            lowest.push(window.front().map_or(1.0, |&(_, gain)| gain));
+        }
+        let width = (2 * AROUND + 1) as usize;
+        let mut total: f64 = lowest[..width - 1].iter().map(|&g| f64::from(g)).sum();
+        for (i, pair) in out.as_chunks_mut::<CHANNELS>().0.iter_mut().enumerate() {
+            total += f64::from(lowest[i + width - 1]);
+            let gain = (total / width as f64) as f32;
+            total -= f64::from(lowest[i]);
+            for sample in pair {
+                // Rounding must not let it over the top.
+                *sample = (*sample * gain).clamp(-CEILING, CEILING);
+            }
+        }
+    }
+}

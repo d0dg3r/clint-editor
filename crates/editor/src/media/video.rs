@@ -32,7 +32,9 @@ pub enum OpenError {
     NoVideo,
     /// There is no decoder for the video or photo.
     UnsupportedCodec,
-    /// The file is a sound recording, which cannot be added yet.
+    /// The file was to be a sound, and there is none to be heard in it.
+    NoSound,
+    /// The file is a sound recording and has no picture for a clip.
     Sound,
 }
 

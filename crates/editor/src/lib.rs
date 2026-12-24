@@ -8,32 +8,41 @@ mod history;
 mod import;
 mod look;
 mod media;
+mod mix;
 mod playback;
 mod project;
 mod project_file;
 mod render;
 mod saver;
+mod sounds;
 mod text;
 mod thumbnails;
+mod waveforms;
 
 pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
-pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
+pub use film::{FRAME_RATE, Film, Pictures};
 pub use import::Added;
 pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
+pub use mix::{SoundError, SoundMix};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, TitleCard};
+pub use project::{
+    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId, TitleCard,
+};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
+pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use text::TextStyle;
 pub use thumbnails::Thumbnails;
+pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
 use film::Machine;
 use history::History;
+use media::audio::Audio;
 use media::decoder::Devices;
 use media::video::Video;
 use project::{PHOTO_LENGTH, Project};
@@ -54,6 +63,19 @@ pub enum Edit {
     AddVideo(PathBuf),
     /// Puts a video or photo behind the clip shown at the playhead.
     InsertVideo { path: PathBuf, playhead: Duration },
+    /// Lays the sound of a file over the film, from a film time on.
+    AddSound { path: PathBuf, at: Duration },
+    /// Gives a sound another film time to start at.
+    MoveSound { sound: SoundId, to: Duration },
+    /// Shortens or lengthens a sound at one end: `to` is the time from the start of its
+    /// source where that end lies afterwards. What stays keeps its film time.
+    TrimSound {
+        sound: SoundId,
+        edge: Edge,
+        to: Duration,
+    },
+    /// Sets how loud a clip or a sound is.
+    SetLevels { item: Item, levels: Levels },
     /// Puts a title card behind the clip shown at the playhead, at the end if there is
     /// none. It is shown for three seconds.
     InsertTitleCard { playhead: Duration, card: TitleCard },
@@ -292,6 +314,31 @@ impl Editor {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::AddSound { path, at } => {
+                let (path, length) = self.import_sound(&path)?;
+                let id = self.project.add_sound(path, length, at);
+                Ok(Some(Item::Sound(id)))
+            }
+            Edit::Delete(Item::Sound(sound)) => {
+                self.project.delete_sound(sound).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveSound { sound, to } => {
+                self.project.move_sound(sound, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::TrimSound { sound, edge, to } => {
+                self.project
+                    .trim_sound(sound, edge, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetLevels { item, levels } => {
+                self.project
+                    .set_levels(item, levels)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
             Edit::Trim { clip, edge, to } => {
                 self.project
                     .trim_clip(clip, edge, to)
@@ -350,6 +397,41 @@ impl Editor {
         Ok(added)
     }
 
+    /// Opens a file for its sound: its path as it is kept, and how long it sounds.
+    fn import_sound(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
+        let path = absolute(path).unwrap_or_else(|_| path.to_owned());
+        let length = self.open_sound(&path)?;
+        self.found.insert(path.clone());
+        Ok((path, length))
+    }
+
+    fn open_sound(&self, path: &Path) -> Result<Duration, EditError> {
+        let length = Audio::open(path).and_then(|audio| audio.length());
+        length.ok_or_else(|| EditError::CannotOpen {
+            path: path.to_owned(),
+            reason: if media::opens(path) {
+                OpenError::NoSound
+            } else {
+                OpenError::Unreadable
+            },
+        })
+    }
+
+    /// Whether `by` can be used for the original `original`: opened as what that is used
+    /// as in the film.
+    fn can_replace(&self, original: &Path, by: &Path) -> Result<(), EditError> {
+        if !self.project.has_clip_of(original) {
+            return self.open_sound(by).map(drop);
+        }
+        if self.same_kind(original, &self.open_video(by)?) {
+            Ok(())
+        } else {
+            Err(EditError::OtherKind {
+                path: by.to_owned(),
+            })
+        }
+    }
+
     /// How saving goes. The handle stays valid and needs no access to the editor.
     pub fn save_status(&self) -> SaveStatus {
         self.saver.status()
@@ -377,9 +459,7 @@ impl Editor {
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
-        if !self.same_kind(from, &self.open_video(&to)?) {
-            return Err(EditError::OtherKind { path: to });
-        }
+        self.can_replace(from, &to)?;
         let others = self.missing();
         self.moved(from, &to);
         self.found.insert(to.clone());
@@ -393,9 +473,7 @@ impl Editor {
                 && let Some(name) = other.file_name()
             {
                 let found = new.join(name);
-                if let Ok(video) = self.open_video(&found)
-                    && self.same_kind(&other, &video)
-                {
+                if self.can_replace(&other, &found).is_ok() {
                     self.moved(&other, &found);
                     self.found.insert(found);
                 }
@@ -413,6 +491,11 @@ impl Editor {
     /// A maker of small pictures of sources, to be used on another thread.
     pub fn thumbnails(&self) -> Thumbnails {
         Thumbnails::new(Arc::clone(&self.machine.renderer))
+    }
+
+    /// A maker of the loudness curves of sounds, to be used on another thread.
+    pub fn waveforms(&self) -> Waveforms {
+        Waveforms::default()
     }
 
     pub fn layout(&self) -> Layout {
