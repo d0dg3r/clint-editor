@@ -19,6 +19,13 @@ body:
       label: What should have happened
     validations:
       required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Part of Clint
+      options: [Film strip, Texts and overlays, Picture, Sound, Playback, Media files, Export, Project, Packages, Not sure]
+    validations:
+      required: true
   - type: input
     id: version
     attributes:

@@ -1,0 +1,38 @@
+# Labels a new issue or pull request; the rules are in .github/scripts/labels.py.
+# pull_request_target, because a pull request from a fork may not set labels otherwise. That gives
+# the job write access, so it only runs the script of main and never checks out the pull request.
+# To label an older one: gh workflow run labels.yml -f number=<number>
+name: Labels
+
+on:
+  issues:
+    types: [opened]
+  pull_request_target:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Issue or pull request
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  label:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Label
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number || github.event.pull_request.number || inputs.number }}
+        run: python3 -I .github/scripts/labels.py "$NUMBER"
