@@ -1,0 +1,30 @@
+# cargo-deny: licences, known vulnerabilities and sources of every dependency.
+# Run by .github/workflows/dependencies.yml; locally: cargo deny check
+
+[licenses]
+# Permissive licences, and MPL-2.0, which only covers its own files. No GPL (CONTRIBUTING.md).
+confidence-threshold = 0.9
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "WTFPL",
+    "Zlib",
+    "bzip2-1.0.6",
+]
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+# crates.io only. A git dependency must be added here on purpose.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

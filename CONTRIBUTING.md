@@ -41,6 +41,6 @@ The rules are in [labels.py](.github/scripts/labels.py).
 
 ## Code and licences
 
-- Clint is MIT-licensed, and so is what you contribute. Do not add code or libraries whose licence would change that, such as GPL. FFmpeg is linked only as an LGPL build.
+- Clint is MIT-licensed, and so is what you contribute. Do not add code or libraries whose licence would change that, such as GPL. CI checks the licence of every crate against [deny.toml](deny.toml). FFmpeg is linked only as an LGPL build.
 - Code reused from other projects keeps its copyright notice.
 - Do not copy code or assets from Windows Movie Maker, decompiled or not.
