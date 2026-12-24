@@ -4,8 +4,8 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
 use editor::{
-    Adjustments, AspectRatio, Borders, CHANNELS, Edit, Editor, Effect, ExportError, Item,
-    PictureError, SAMPLE_RATE, Size, TextStyle, TitleCard,
+    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Item,
+    PictureError, Preset, SAMPLE_RATE, Size, TextStyle, TitleCard,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,6 +74,11 @@ fn assert_has(report: &str, line: &str) {
 
 /// One picture of a full HD file, upright or not, as `ffmpeg` decodes it: red, green, blue.
 fn decoded(file: &Path, frame: u32) -> Vec<u8> {
+    decoded_in(file, frame, FULL_HD)
+}
+
+/// Like `decoded`, of a file with pictures of `size`.
+fn decoded_in(file: &Path, frame: u32, size: Size) -> Vec<u8> {
     let output = common::tool("ffmpeg")
         .arg("-i")
         .arg(file)
@@ -85,7 +90,8 @@ fn decoded(file: &Path, frame: u32) -> Vec<u8> {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout.len(), 1920 * 1080 * 3, "no frame {frame}");
+    let length = (size.width * size.height * 3) as usize;
+    assert_eq!(output.stdout.len(), length, "no frame {frame}");
     output.stdout
 }
 
@@ -141,7 +147,7 @@ fn assert_pictures_match_the_preview(
         // The middle of the frame's time, safe from rounding.
         let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
         let preview = editor.picture_at(time, size).unwrap();
-        let exported = decoded(target, frame);
+        let exported = decoded_in(target, frame, size);
         let total: u64 = (preview.bgra.as_chunks::<4>().0.iter())
             .zip(exported.as_chunks::<3>().0)
             .flat_map(|(p, e)| {
@@ -561,4 +567,160 @@ fn photos_are_exported_like_videos() {
         .run(&AtomicBool::new(false), |_| {});
     let paths = vec![photo];
     assert_eq!(without, Err(ExportError::Missing { paths }));
+}
+
+fn export_as(editor: &Editor, target: &Path, preset: Preset) {
+    editor
+        .export(target)
+        .with_preset(preset)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {})
+        .unwrap();
+}
+
+#[test]
+fn the_presets_keep_the_films_aspect_ratio_at_their_resolution() {
+    let dir = common::folder("export_presets");
+    let mut editor = film(&dir);
+    let presets = [(Preset::UltraHd, 3840, 2160), (Preset::Small, 1280, 720)];
+    for (preset, width, height) in presets {
+        let target = dir.join(format!("{width}.mp4"));
+
+        export_as(&editor, &target, preset);
+
+        let video = probe(
+            &target,
+            "v",
+            "stream=codec_name,width,height,nb_read_frames",
+        );
+        assert_has(&video, "codec_name=h264");
+        assert_has(&video, &format!("width={width}"));
+        assert_has(&video, &format!("height={height}"));
+        assert_has(&video, "nb_read_frames=90");
+        let size = Size { width, height };
+        assert_pictures_match_the_preview(&mut editor, &target, size, &[0, 75]);
+    }
+}
+
+#[test]
+fn vertical_exports_a_wide_film_in_nine_to_sixteen_with_each_clips_borders() {
+    let dir = common::folder("export_vertical");
+    let mut editor = film(&dir);
+    let clips: Vec<_> = editor.layout().clips.iter().map(|clip| clip.id).collect();
+    editor
+        .apply(Edit::SetBorders {
+            clip: clips[1],
+            borders: Borders::Black,
+        })
+        .unwrap();
+    let target = dir.join("film.mp4");
+
+    export_as(&editor, &target, Preset::Vertical);
+
+    assert_eq!(editor.layout().aspect_ratio, AspectRatio::Wide);
+    let video = probe(&target, "v", "stream=width,height");
+    assert_has(&video, "width=1080");
+    assert_has(&video, "height=1920");
+    // As previewed once the whole film is upright.
+    editor
+        .apply(Edit::SetAspectRatio(AspectRatio::Tall))
+        .unwrap();
+    let upright = Size {
+        width: 1080,
+        height: 1920,
+    };
+    assert_pictures_match_the_preview(&mut editor, &target, upright, &[0, 75]);
+}
+
+/// Every codec can be written on a machine whose graphics card cannot encode.
+#[cfg(unix)]
+#[test]
+fn without_a_graphics_card_the_processor_writes_every_codec() {
+    let dir = common::folder("export_processor");
+    let mut editor = film(&dir);
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/no-graphics-ffmpeg.sh");
+    let codecs = [
+        (Codec::H264, "h264", "libopenh264"),
+        (Codec::Hevc, "hevc", "libkvazaar"),
+        (Codec::Av1, "av1", "libsvtav1"),
+    ];
+    for (codec, name, encoder) in codecs {
+        let target = dir.join(format!("{name}.mp4"));
+
+        editor
+            .export(&target)
+            .with_codec(codec)
+            .with_preset(Preset::Small)
+            .with_ffmpeg(&program)
+            .run(&AtomicBool::new(false), |_| {})
+            .unwrap();
+
+        let video = probe(
+            &target,
+            "v",
+            "stream=codec_name,nb_read_frames:stream_tags=encoder",
+        );
+        assert_has(&video, &format!("codec_name={name}"));
+        assert_has(&video, "nb_read_frames=90");
+        assert!(video.contains(encoder), "not by {encoder}:\n{video}");
+        let size = Size {
+            width: 1280,
+            height: 720,
+        };
+        assert_pictures_match_the_preview(&mut editor, &target, size, &[75]);
+    }
+}
+
+/// With whatever encodes best on this machine.
+#[test]
+fn hevc_and_av1_are_written_as_chosen() {
+    let dir = common::folder("export_codecs");
+    let editor = film(&dir);
+    for (codec, name) in [(Codec::Hevc, "hevc"), (Codec::Av1, "av1")] {
+        let target = dir.join(format!("{name}.mp4"));
+
+        editor
+            .export(&target)
+            .with_codec(codec)
+            .with_ffmpeg(ffmpeg())
+            .run(&AtomicBool::new(false), |_| {})
+            .unwrap();
+
+        let video = probe(&target, "v", "stream=codec_name,width,nb_read_frames");
+        assert_has(&video, &format!("codec_name={name}"));
+        assert_has(&video, "width=1920");
+        assert_has(&video, "nb_read_frames=90");
+    }
+}
+
+/// A detailed, moving, grainy picture, which takes all the bits an encoder is given.
+#[test]
+fn the_size_of_the_file_is_estimated_beforehand() {
+    let dir = common::folder("export_estimate");
+    let source = dir.join("busy.mp4");
+    let made = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i"])
+        .arg("testsrc2=size=1280x720:rate=30:duration=4,noise=alls=8:allf=t")
+        .args(["-c:v", "libopenh264", "-b:v", "40M", "-pix_fmt", "yuv420p"])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(source)).unwrap();
+    let layout = editor.layout();
+
+    for preset in [Preset::FullHd, Preset::Small] {
+        let target = dir.join("film.mp4");
+
+        export_as(&editor, &target, preset);
+
+        let estimate = preset.estimated_bytes(Codec::H264, layout.aspect_ratio, layout.length);
+        let size = std::fs::metadata(&target).unwrap().len();
+        let share = size as f64 / estimate as f64;
+        assert!(
+            (0.6..1.5).contains(&share),
+            "{preset:?}: {size} bytes, estimated {estimate}"
+        );
+    }
 }

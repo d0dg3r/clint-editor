@@ -1,8 +1,10 @@
 //! Writes the film into an MP4 file through the `ffmpeg` program.
 
+mod preset;
 mod program;
 
 use crate::{CHANNELS, FRAME_RATE, Film, PictureError, SAMPLE_RATE, Size, SoundError};
+pub use preset::{Codec, Preset};
 use program::Program;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -11,9 +13,6 @@ use std::process::{Child, ChildStderr, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
-
-/// The resolution of the export, as the shorter side of the picture.
-const RESOLUTION: u32 = 1080;
 
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +27,7 @@ pub enum ExportError {
     TargetIsSource,
     /// The `ffmpeg` program is not there or does not start.
     NoProgram,
-    /// The program has no H.264 encoder that works.
+    /// The program has no encoder for the chosen codec that works.
     NoEncoder,
     /// The file or its folder cannot be written.
     CannotWrite {
@@ -52,7 +51,7 @@ impl std::fmt::Display for ExportError {
             ExportError::Missing { paths } => write!(f, "{} files are missing", paths.len()),
             ExportError::TargetIsSource => write!(f, "the target is a file of the film"),
             ExportError::NoProgram => write!(f, "the ffmpeg program cannot be started"),
-            ExportError::NoEncoder => write!(f, "ffmpeg has no working H.264 encoder"),
+            ExportError::NoEncoder => write!(f, "ffmpeg has no working encoder for the codec"),
             ExportError::CannotWrite { detail } => write!(f, "cannot write the file: {detail}"),
             ExportError::Picture(error) => error.fmt(f),
             ExportError::Sound(error) => error.fmt(f),
@@ -72,6 +71,8 @@ pub struct ExportJob {
     missing: Vec<PathBuf>,
     target: PathBuf,
     ffmpeg: Option<PathBuf>,
+    preset: Preset,
+    codec: Codec,
 }
 
 impl ExportJob {
@@ -81,6 +82,8 @@ impl ExportJob {
             missing,
             target: target.to_owned(),
             ffmpeg: None,
+            preset: Preset::default(),
+            codec: Codec::default(),
         }
     }
 
@@ -90,8 +93,20 @@ impl ExportJob {
         self
     }
 
-    /// Writes the film in 1080p and its own aspect ratio at 30 pictures a second, H.264 with AAC sound, in full
-    /// quality. It goes into a file next to the target first, which replaces the target
+    /// Exports in the size of this preset instead of 1080p.
+    pub fn with_preset(mut self, preset: Preset) -> ExportJob {
+        self.preset = preset;
+        self
+    }
+
+    /// Encodes the picture in this codec instead of H.264.
+    pub fn with_codec(mut self, codec: Codec) -> ExportJob {
+        self.codec = codec;
+        self
+    }
+
+    /// Writes the film as the preset and codec say, at 30 pictures a second with AAC sound,
+    /// in full quality. The graphics card encodes where it can, else the processor. It goes into a file next to the target first, which replaces the target
     /// only when it is complete.
     ///
     /// `progress` is told the finished share, from 0 to 1. Setting `cancel` stops the export.
@@ -125,15 +140,17 @@ impl ExportJob {
         {
             return Err(ExportError::TargetIsSource);
         }
-        let program = Program::find(self.ffmpeg.as_deref())?;
+        let size = self.preset.size(layout.aspect_ratio);
+        let bit_rate = self.preset.video_bit_rate(self.codec, size);
+        let program = Program::find(self.ffmpeg.as_deref(), self.codec, size, bit_rate)?;
         let frames = self.film.frames().max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
         let sound = work.0.join("sound.raw");
         write_sound(&self.film, &sound, cancel)?;
         let film = work.0.join("film.mp4");
-        let size = layout.aspect_ratio.size(RESOLUTION);
-        let mut encoder = Encoder::start(&program, size, &sound, &film)?;
+        let sound_rate = self.preset.sound_bit_rate();
+        let mut encoder = Encoder::start(&program, size, &sound, sound_rate, &film)?;
 
         let mut pictures = self.film.pictures(size);
         for frame in 0..frames {
@@ -220,10 +237,12 @@ impl Encoder {
         program: &Program,
         size: Size,
         sound: &Path,
+        sound_rate: u64,
         film: &Path,
     ) -> Result<Encoder, ExportError> {
         let mut child = program::command(&program.path)
             .args(["-hide_banner", "-loglevel", "error", "-nostats"])
+            .args(&program.device)
             .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
             .args(["-s", &format!("{}x{}", size.width, size.height)])
             .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
@@ -232,12 +251,12 @@ impl Encoder {
             .arg(sound)
             .args(["-map", "0:v", "-map", "1:a"])
             // Convert and label the colours as BT.709, what players expect of HD.
-            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv"])
-            .args(["-pix_fmt", "yuv420p", "-color_range", "tv"])
+            .args(["-vf", &program.filter])
+            .args(["-color_range", "tv"])
             .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
             .args(["-color_trc", "bt709"])
             .args(&program.video)
-            .args(["-c:a", "aac", "-b:a", "192k"])
+            .args(["-c:a", "aac", "-b:a", &sound_rate.to_string()])
             // The index at the start, so that the film plays while it is still loading.
             .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
             .arg(film)
