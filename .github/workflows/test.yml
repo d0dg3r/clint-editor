@@ -1,13 +1,24 @@
 # Pull requests are tested on Linux only, so that nobody waits for Windows, which takes several
 # times as long. Windows follows on main and before every release and nightly build.
+# Nothing runs when no code changed. A pull request that changes only the app leaves out the tests
+# of the editor, which take most of the time: the editor does not depend on the app.
 # To test a branch on both systems: gh workflow run test.yml --ref <branch>
 name: Test
 
 on:
   push:
     branches: [main]
+    paths: &code
+      - "crates/**"
+      - "xtask/**"
+      - "assets/**" # the app builds the logo and the icon in
+      - "Cargo.*"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
+      - ".github/workflows/test.yml"
+      - "!**.md"
   pull_request:
-    paths-ignore: ["**.md"]
+    paths: *code
   workflow_dispatch:
   workflow_call:
 
@@ -35,6 +46,21 @@ jobs:
     timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the parent, to see what a pull request changes
+
+      - name: Choose the tests
+        id: tests
+        shell: bash
+        run: |
+          packages="--workspace"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            # Checked out is the merge with main, so its first parent is main.
+            changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            grep -qvE '^(crates/app|assets)/|\.md$' <<<"$changed" || packages="--package clint"
+          fi
+          echo "Testing $packages"
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
 
       # The runners have no graphics card: Mesa's software Vulkan on Linux,
       # WARP (part of Windows) through DirectX 12 on Windows.
@@ -95,7 +121,7 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked --workspace --no-fail-fast
+        run: cargo test --locked ${{ steps.tests.outputs.packages }} --no-fail-fast
 
       - name: Keep the pictures that differ from their reference
         if: failure()
