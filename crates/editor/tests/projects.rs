@@ -645,3 +645,27 @@ fn a_save_stands_although_its_folder_cannot_be_synced() {
     std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert_eq!(saved, Ok(()));
 }
+
+#[test]
+fn a_file_that_goes_missing_while_the_project_is_open_can_be_looked_for() {
+    let dir = common::folder("missing_while_open");
+    let (project, red, _) = red_and_blue(&dir);
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+    assert!(!editor.look_for_files());
+    let moved = dir.join("moved.mp4");
+    std::fs::rename(&red, &moved).unwrap();
+
+    assert!(editor.look_for_files());
+
+    assert_eq!(editor.missing(), std::slice::from_ref(&red));
+    assert_eq!(
+        editor.picture_at(Duration::ZERO, PREVIEW).unwrap_err(),
+        PictureError::Missing { path: red.clone() }
+    );
+    // And one that comes back is used again.
+    std::fs::rename(&moved, &red).unwrap();
+    assert!(editor.look_for_files());
+    assert!(editor.missing().is_empty());
+    editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
+}

@@ -190,6 +190,23 @@ impl Editor {
         missing
     }
 
+    /// Looks again whether the originals are there: a file may be moved or come back while
+    /// its project is open. `true` if other files are missing now than before.
+    pub fn look_for_files(&mut self) -> bool {
+        let before = self.missing();
+        self.found.retain(|source| source.is_file());
+        for source in &before {
+            if source.is_file() && self.can_replace(source, source).is_ok() {
+                self.found.insert(source.clone());
+            }
+        }
+        let changed = self.missing() != before;
+        if changed {
+            self.pictures.set_film(self.film());
+        }
+        changed
+    }
+
     /// Saves the project as it is now, without waiting. Whatever changes the project ends
     /// here.
     pub(crate) fn changed(&mut self) {

@@ -393,6 +393,8 @@ impl MainView {
                 Err(error) => {
                     self.preview.error = Some(messages::picture(error));
                     self.preview.show(None, window);
+                    // The file may be gone.
+                    cx.defer_in(window, Self::look_for_files);
                 }
             }
             if self.measure.is_some() {
@@ -600,7 +602,25 @@ impl MainView {
         .detach();
     }
 
+    /// Notices originals that were moved away or came back since the project was opened,
+    /// so that they can be looked for.
+    fn look_for_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let changed = lock(&editor).look_for_files();
+        if changed {
+            self.strip.retry_thumbnails();
+            self.look.retry();
+            self.film_changed(window, cx);
+        }
+    }
+
     fn export_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_for_files(window, cx);
         // The editor refuses too, but the user need not choose a file name first.
         if !self.project.missing.is_empty() {
             self.message = Some(messages::missing_for_export(&self.project.missing));
@@ -647,8 +667,10 @@ impl MainView {
     fn take(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((job, target)) = outcome.export {
             let bar = cx.new(|cx| ExportBar::start(job, target, cx));
-            cx.subscribe(&bar, |this, _, _: &export::Closed, cx| {
+            cx.subscribe_in(&bar, window, |this, _, _: &export::Closed, window, cx| {
                 this.export = None;
+                // A failed export may have been for a file that is gone.
+                this.look_for_files(window, cx);
                 cx.notify();
             })
             .detach();
