@@ -2,6 +2,8 @@
 
 Code written with AI agents is welcome. Say which model did the work.
 
+Everyone here follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Before you start
 
 1. Read [GLOSSARY.md](GLOSSARY.md) and the decisions in [docs/adr/](docs/adr/) for the area you touch.
