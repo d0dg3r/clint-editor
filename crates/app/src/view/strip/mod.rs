@@ -5,6 +5,7 @@
 mod main_track;
 mod overlay_lanes;
 mod ruler;
+mod seams;
 mod sound_lanes;
 mod text_lane;
 mod thumbnails;
@@ -185,6 +186,7 @@ impl MainView {
         let ruler = self.ruler(scale, cx);
         let text_lane = self.text_lane(scale, cx);
         let overlay_lanes = self.overlay_lanes(scale, cx);
+        let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, cx);
         let playhead = div()
@@ -250,6 +252,7 @@ impl MainView {
             .child(ruler)
             .children(text_lane)
             .children(overlay_lanes)
+            .children(seams)
             .child(main_track)
             .children(sound_lanes)
             .child(playhead)

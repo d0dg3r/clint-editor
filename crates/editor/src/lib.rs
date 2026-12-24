@@ -23,6 +23,7 @@ mod speed;
 mod text;
 mod texts;
 mod thumbnails;
+mod transition;
 mod waveforms;
 
 pub use export::{Codec, ExportError, ExportJob, Preset};
@@ -50,6 +51,7 @@ pub use speed::Speed;
 pub use text::TextStyle;
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
+pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
 use film::Machine;
@@ -153,6 +155,12 @@ pub enum Edit {
     Rotate { clip: ClipId },
     /// Lets a video play slower or faster. What is trimmed stays as it is.
     SetSpeed { clip: ClipId, speed: Speed },
+    /// Chooses how a clip changes into the next one, or takes that away with `None`. The
+    /// two overlap meanwhile, which shortens the film. The last clip has none.
+    SetTransition {
+        clip: ClipId,
+        transition: Option<Transition>,
+    },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -176,7 +184,8 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
-    /// There is no clip that a text, an overlay or a pinned sound could belong to.
+    /// There is no clip that a text, an overlay or a pinned sound could belong to, or none
+    /// behind a transition.
     NoClip,
 }
 
@@ -451,6 +460,14 @@ impl Editor {
                 self.project.delete_sound(sound).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::SetTransition { clip, transition } => {
+                self.project.set_transition(clip, transition)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Transition(clip)) => {
+                self.project.set_transition(clip, None)?;
+                Ok(None)
+            }
             Edit::PinSound { sound, pinned } => {
                 self.project.pin_sound(sound, pinned)?;
                 Ok(None)
@@ -659,6 +676,15 @@ impl Editor {
             missing: Arc::new(self.missing().into_iter().collect()),
             project_number: self.project_number,
             machine: self.machine.clone(),
+        }
+    }
+
+    /// The film as it is now with a cut wherever it has a transition: what the preview
+    /// shows while a clip is trimmed, so that its edge picture is not mixed with another.
+    pub fn film_without_transitions(&self) -> Film {
+        Film {
+            layout: Arc::new(self.project.without_transitions().layout()),
+            ..self.film()
         }
     }
 

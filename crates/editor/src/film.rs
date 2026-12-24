@@ -9,7 +9,7 @@ use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
-use crate::render::{Laid, Picture, Renderer, Size, Source};
+use crate::render::{Laid, Picture, Renderer, Scene, Size, Source};
 use crate::text::{Setting, TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -25,6 +25,41 @@ const SLACK: Duration = Duration::from_micros(500);
 
 /// A clip that begins within this time is opened before it is needed.
 const OPEN_AHEAD: Duration = Duration::from_secs(1);
+
+/// What one clip contributes to the picture at a moment.
+#[derive(Default)]
+struct Shot {
+    /// The source's picture, for a video or photo.
+    frame: Option<(Frame, Orientation)>,
+    borders: Borders,
+    look: Look,
+    /// The picture of the source, which picks its grain and scratches.
+    number: u64,
+    /// The title card whose words are drawn, and its background.
+    card: Option<(ClipId, [u8; 3])>,
+    hardware_decoder: Option<&'static str>,
+}
+
+impl Shot {
+    fn scene<'a>(&'a self, titles: &'a HashMap<ClipId, Drawn>) -> Scene<'a> {
+        Scene {
+            background: self
+                .card
+                .map_or_else(Default::default, |(_, colour)| colour),
+            source: self.frame.as_ref().map(|(frame, orientation)| Source {
+                frame,
+                orientation: *orientation,
+                borders: self.borders,
+                look: self.look,
+                number: self.number,
+            }),
+            words: self
+                .card
+                .and_then(|(id, _)| titles.get(&id))
+                .and_then(|title| title.layer.as_ref()),
+        }
+    }
+}
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
@@ -150,7 +185,7 @@ impl Film {
             film: self.clone(),
             size,
             videos: HashMap::new(),
-            title: None,
+            titles: HashMap::new(),
             overlays: HashMap::new(),
             texts: HashMap::new(),
         }
@@ -161,12 +196,13 @@ impl Film {
         SoundMix::new(self.clone())
     }
 
+    /// The clip shown at a film time, during a transition the one that started later.
     fn clip_at(&self, time: Duration) -> Option<usize> {
         let time = time + SLACK;
         self.layout
             .clips
             .iter()
-            .position(|clip| time >= clip.start && time < clip.end())
+            .rposition(|clip| time >= clip.start && time < clip.end())
     }
 }
 
@@ -182,8 +218,8 @@ pub struct Pictures {
     videos: HashMap<ClipId, (PathBuf, Video)>,
     /// The same for the overlays that are shown or soon will be.
     overlays: HashMap<OverlayId, (PathBuf, Video)>,
-    /// The words of the title card drawn last, which its next picture shows again.
-    title: Option<Drawn>,
+    /// The words of the title cards shown last, which their next picture shows again.
+    titles: HashMap<ClipId, Drawn>,
     /// The same for the texts over the picture that are shown.
     texts: HashMap<TextId, Drawn>,
 }
@@ -355,7 +391,7 @@ impl Pictures {
     }
 
     /// Draws the words of a title card, unless they are drawn already.
-    fn draw_title(&mut self, card: &TitleCard) {
+    fn draw_title(&mut self, id: ClipId, card: &TitleCard) {
         let setting = Setting {
             words: &card.text,
             style: card.style,
@@ -363,9 +399,13 @@ impl Pictures {
             scale: 1.0,
         };
         let size = self.size;
-        if !self.title.as_ref().is_some_and(|t| t.shows(&setting, size)) {
+        if !self
+            .titles
+            .get(&id)
+            .is_some_and(|t| t.shows(&setting, size))
+        {
             let renderer = &self.film.machine.renderer;
-            self.title = Some(Drawn::new(renderer, &setting, size));
+            self.titles.insert(id, Drawn::new(renderer, &setting, size));
         }
     }
 
@@ -412,63 +452,31 @@ impl Pictures {
     fn compose(&mut self, time: Duration, key_frame: bool) -> Result<Picture, PictureError> {
         let layout = self.film.layout.clone();
         let index = self.film.clip_at(time);
-        // Decoders cost memory, on the graphics card too: keep this clip's and the next.
+        // The clip before, while it is still changing into this one.
+        let leaving = index
+            .and_then(|index| index.checked_sub(1))
+            .filter(|&before| time + SLACK < layout.clips[before].end());
+        // Decoders cost memory, on the graphics card too: keep those of what is shown and
+        // of the clip that follows.
         if let Some(index) = index {
-            self.videos.retain(|id, _| {
-                layout.clips[index..]
-                    .iter()
-                    .take(2)
-                    .any(|clip| clip.id == *id)
-            });
+            let kept = &layout.clips[leaving.unwrap_or(index)..];
+            let count = if leaving.is_some() { 3 } else { 2 };
+            self.videos
+                .retain(|id, _| kept.iter().take(count).any(|clip| clip.id == *id));
         }
-        let mut hardware_decoder = None;
-        let mut borders = Borders::default();
-        let mut look = Look::default();
-        // The picture of the source, which picks its grain and scratches.
-        let mut number = 0;
-        let mut card = None;
-        let source = match index.map(|index| &layout.clips[index]) {
-            Some(clip) => match &clip.kind {
-                ClipKind::Video { source } | ClipKind::Photo { source } => {
-                    if self.film.missing.contains(source) {
-                        return Err(PictureError::Missing {
-                            path: source.clone(),
-                        });
-                    }
-                    if !self.videos.contains_key(&clip.id) {
-                        let video = self.open(source)?;
-                        self.videos.insert(clip.id, (source.clone(), video));
-                    }
-                    let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
-                    let point = clip.content_at(time);
-                    look = clip.look;
-                    // Grain belongs to the content, so that trimming leaves it as it was.
-                    number = Film::frame_of(point);
-                    let frame = if key_frame {
-                        // A key picture from before the clip's content would show what is
-                        // trimmed away.
-                        video.key_frame_at(point, clip.content.start)
-                    } else {
-                        video.frame_at(point)
-                    };
-                    let frame =
-                        frame
-                            .and_then(|frame| frame.into_renderable())
-                            .ok_or_else(|| PictureError::CannotDecode {
-                                path: source.clone(),
-                            })?;
-                    hardware_decoder = video.hardware();
-                    borders = clip.borders;
-                    Some((frame, video.orientation().turned(clip.rotation)))
-                }
-                ClipKind::TitleCard(shown) => {
-                    self.draw_title(shown);
-                    card = Some(shown.background);
-                    None
-                }
-            },
-            None => None,
+        let before = leaving
+            .map(|before| self.shot(&layout.clips[before], time, key_frame))
+            .transpose()?;
+        let shot = match index {
+            Some(index) => self.shot(&layout.clips[index], time, key_frame)?,
+            None => Shot::default(),
         };
+        self.titles.retain(|id, _| {
+            [before.as_ref(), Some(&shot)]
+                .into_iter()
+                .flatten()
+                .any(|shot| shot.card.is_some_and(|(card, _)| card == *id))
+        });
         // Past the end of the film there is nothing to lay or write on.
         let overlays = match index {
             Some(_) => self.decode_overlays(time, key_frame)?,
@@ -487,31 +495,86 @@ impl Pictures {
             Some(_) => self.draw_texts(time + SLACK),
             None => Vec::new(),
         };
-        let title = card
-            .and(self.title.as_ref())
-            .and_then(|title| title.layer.as_ref())
-            .map(|layer| (layer, 1.0));
         let texts = texts.iter().filter_map(|(id, opacity)| {
             let layer = self.texts.get(id)?.layer.as_ref()?;
             Some((layer, *opacity))
         });
-        let words: Vec<_> = title.into_iter().chain(texts).collect();
-        let source = source.as_ref().map(|(frame, orientation)| Source {
-            frame,
-            orientation: *orientation,
-            borders,
-            look,
-            number,
-        });
-        let picture = self
-            .film
-            .machine
-            .renderer
-            .compose(card.unwrap_or_default(), source, &laid, &words, self.size)
-            .map_err(PictureError::Render)?;
+        let renderer = &self.film.machine.renderer;
+        let scene = shot.scene(&self.titles);
+        let transition = leaving.and_then(|before| layout.clips[before].transition);
+        let texts: Vec<_> = texts.collect();
+        let picture = match (before.as_ref(), transition, index) {
+            (Some(before), Some(transition), Some(index)) => {
+                let into = time.saturating_sub(layout.clips[index].start);
+                let progress = into.as_secs_f32() / transition.length.as_secs_f32();
+                renderer.transition(
+                    before.scene(&self.titles),
+                    scene,
+                    transition.kind,
+                    progress,
+                    &laid,
+                    &texts,
+                    self.size,
+                )
+            }
+            _ => renderer.compose(scene, &laid, &texts, self.size),
+        }
+        .map_err(PictureError::Render)?;
         Ok(Picture {
-            hardware_decoder,
+            hardware_decoder: shot.hardware_decoder,
             ..picture
         })
+    }
+
+    /// Reads what a clip shows at a film time.
+    fn shot(
+        &mut self,
+        clip: &PlacedClip,
+        time: Duration,
+        key_frame: bool,
+    ) -> Result<Shot, PictureError> {
+        match &clip.kind {
+            ClipKind::Video { source } | ClipKind::Photo { source } => {
+                if self.film.missing.contains(source) {
+                    return Err(PictureError::Missing {
+                        path: source.clone(),
+                    });
+                }
+                if !self.videos.contains_key(&clip.id) {
+                    let video = self.open(source)?;
+                    self.videos.insert(clip.id, (source.clone(), video));
+                }
+                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                let point = clip.content_at(time);
+                let frame = if key_frame {
+                    // A key picture from before the clip's content would show what is
+                    // trimmed away.
+                    video.key_frame_at(point, clip.content.start)
+                } else {
+                    video.frame_at(point)
+                };
+                let frame = frame
+                    .and_then(|frame| frame.into_renderable())
+                    .ok_or_else(|| PictureError::CannotDecode {
+                        path: source.clone(),
+                    })?;
+                Ok(Shot {
+                    hardware_decoder: video.hardware(),
+                    frame: Some((frame, video.orientation().turned(clip.rotation))),
+                    borders: clip.borders,
+                    look: clip.look,
+                    // Grain belongs to the content, so that trimming leaves it as it was.
+                    number: Film::frame_of(point),
+                    card: None,
+                })
+            }
+            ClipKind::TitleCard(card) => {
+                self.draw_title(clip.id, card);
+                Ok(Shot {
+                    card: Some((clip.id, card.background)),
+                    ..Shot::default()
+                })
+            }
+        }
     }
 }
