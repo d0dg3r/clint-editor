@@ -3,6 +3,7 @@
 
 use super::MainView;
 use super::strip::{clip_name, seconds};
+use crate::messages::file_name;
 use editor::{ClipKind, Item};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -11,18 +12,22 @@ use gpui_kit::*;
 use rust_i18n::t;
 
 /// One titled block of settings.
-struct Section {
-    title: String,
-    body: AnyElement,
+pub(super) struct Section {
+    pub(super) title: String,
+    pub(super) body: AnyElement,
 }
 
 impl MainView {
-    pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?)?;
+    pub(super) fn panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
-            .tooltip(t!("close").into_owned())
+            .tooltip(t!("close_keys").into_owned())
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)));
         let heading = div()
             .flex()
@@ -59,10 +64,15 @@ impl MainView {
     }
 
     /// The heading and the sections for a selection.
-    fn panel_contents(&self, selection: Item) -> Option<(String, Vec<Section>)> {
+    fn panel_contents(
+        &mut self,
+        selection: Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
-                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
+                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?.clone();
                 let length = Section {
                     title: t!("length").into_owned(),
                     body: div()
@@ -72,11 +82,50 @@ impl MainView {
                         .child(seconds(clip.length))
                         .children(match clip.kind {
                             ClipKind::Video { .. } => None,
-                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
                         })
                         .into_any_element(),
                 };
-                Some((clip_name(clip), vec![length]))
+                if let ClipKind::TitleCard(card) = &clip.kind {
+                    let mut sections = self.title_card_sections(card, cx);
+                    sections.push(length);
+                    return Some((t!("title_card").into_owned(), sections));
+                }
+                let title = clip_name(&clip);
+                let mut sections = vec![length];
+                sections.extend(self.framing_sections(&clip, cx));
+                if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.push(self.speed_section(&clip, cx));
+                    sections.extend(self.level_sections(clip.levels));
+                }
+                let look = self.look_sections(&clip, window, cx);
+                sections.extend(look.map(|(title, body)| Section { title, body }));
+                Some((title, sections))
+            }
+            Item::Sound(id) => {
+                let sound = self.layout.sound(id)?;
+                let length = Section {
+                    title: t!("length").into_owned(),
+                    body: div().child(seconds(sound.length)).into_any_element(),
+                };
+                let mut sections = vec![length, self.pin_section(sound, cx)];
+                sections.extend(self.level_sections(sound.levels));
+                Some((file_name(&sound.source), sections))
+            }
+            Item::Transition(clip) => Some((
+                t!("transition").into_owned(),
+                self.transition_sections(clip, cx),
+            )),
+            Item::Overlay(_) => {
+                let overlay = self.selected_overlay()?.clone();
+                let title = file_name(&overlay.source);
+                Some((title, self.overlay_sections(&overlay, cx)))
+            }
+            Item::Text(_) => {
+                let text = self.selected_text()?.text.clone();
+                Some((t!("text").into_owned(), self.text_sections(&text, cx)))
             }
         }
     }

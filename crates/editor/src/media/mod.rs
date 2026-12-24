@@ -3,15 +3,19 @@
 pub mod audio;
 pub mod decoder;
 pub mod frame;
+mod heif;
 pub mod libraries;
+pub mod tempo;
 pub mod video;
+
+use std::path::Path;
 
 /// An opened file.
 struct Input(*mut ffmpeg_sys_next::AVFormatContext);
 
 impl Input {
     /// `None` if the file cannot be opened or is not in a known format.
-    fn open(path: &std::path::Path) -> Option<Input> {
+    fn open(path: &Path) -> Option<Input> {
         let name = std::ffi::CString::new(path.to_str()?).ok()?;
         unsafe {
             let mut format = std::ptr::null_mut();
@@ -40,6 +44,15 @@ impl Input {
         }
     }
 
+    /// Whether reading the file failed, as when its drive is gone. A file that is merely cut
+    /// off just ends, which is no failure.
+    fn failed(&self) -> bool {
+        unsafe {
+            let io = (*self.0).pb;
+            !io.is_null() && (*io).error < 0 && (*io).error != ffmpeg_sys_next::AVERROR_EOF
+        }
+    }
+
     /// Lets the demuxer leave out every stream but `keep`.
     unsafe fn only(&self, keep: std::ffi::c_int) {
         unsafe {
@@ -57,6 +70,11 @@ impl Drop for Input {
     fn drop(&mut self) {
         unsafe { ffmpeg_sys_next::avformat_close_input(&mut self.0) }
     }
+}
+
+/// Whether the file is in a known format at all.
+pub fn opens(path: &Path) -> bool {
+    Input::open(path).is_some()
 }
 
 /// FFmpeg reports progress and file details on standard error; keep only its errors.

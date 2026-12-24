@@ -188,7 +188,7 @@ impl Render for ExportBar {
                                 .value(share * 100.0),
                         ),
                     )
-                    .child(format!("{percent} %"))
+                    .child(t!("percent", number = percent).into_owned())
                     .child(
                         Button::new("cancel-export")
                             .small()

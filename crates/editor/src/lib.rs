@@ -1,37 +1,67 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
+mod anchor;
+mod claim;
 mod drivers;
 mod export;
 mod files;
 mod film;
+mod framing;
 mod history;
 mod import;
+mod look;
 mod media;
+mod mix;
+mod overlays;
 mod playback;
 mod project;
 mod project_file;
+mod quality;
 mod render;
 mod saver;
+mod sounds;
+mod speed;
+mod text;
+mod texts;
 mod thumbnails;
+mod transition;
+mod waveforms;
 
-pub use export::{ExportError, ExportJob};
+pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
-pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
+pub use film::{FRAME_RATE, Film, Pictures};
+pub use framing::{AspectRatio, Borders};
 pub use import::Added;
+pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
+pub use mix::{SoundError, SoundMix};
+pub use overlays::{Corner, OVERLAY_SIZE, Overlay, Place, PlacedOverlay};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH};
-pub use render::{Picture, RenderError, Size};
+pub use project::{
+    ClipId, ClipKind, Edge, Item, Layout, OverlayId, PlacedClip, SHOWN_LENGTH, SoundId, TextId,
+    TitleCard,
+};
+pub use quality::PreviewQuality;
+pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
+pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use speed::Speed;
+pub use text::TextStyle;
+pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
+pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
+pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
+use claim::Claim;
 use film::Machine;
 use history::History;
+use media::audio::Audio;
 use media::decoder::Devices;
 use media::video::Video;
+use overlays::Material;
 use project::{PHOTO_LENGTH, Project};
 use render::Renderer;
 use saver::Saver;
@@ -40,13 +70,56 @@ use std::path::{Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+/// How long a new title card is shown.
+const TITLE_CARD: Duration = Duration::from_secs(3);
+
 /// One change to the film.
 #[derive(Debug, Clone)]
 pub enum Edit {
     /// Puts a video or photo at the end of the main track.
-    AddVideo(PathBuf),
+    AddMedia(PathBuf),
     /// Puts a video or photo behind the clip shown at the playhead.
-    InsertVideo { path: PathBuf, playhead: Duration },
+    InsertMedia { path: PathBuf, playhead: Duration },
+    /// Lays the sound of a file over the film, from a film time on.
+    AddSound { path: PathBuf, at: Duration },
+    /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
+    /// lets it keep its film time again. Neither moves the sound.
+    PinSound { sound: SoundId, pinned: bool },
+    /// Gives a sound another film time to start at. A pinned one belongs to the clip there
+    /// afterwards.
+    MoveSound { sound: SoundId, to: Duration },
+    /// Shortens or lengthens a sound at one end: `to` is the time from the start of its
+    /// source where that end lies afterwards. What stays keeps its film time.
+    TrimSound {
+        sound: SoundId,
+        edge: Edge,
+        to: Duration,
+    },
+    /// Sets how loud a clip or a sound is.
+    SetLevels { item: Item, levels: Levels },
+    /// Puts a title card behind the clip shown at the playhead, at the end if there is
+    /// none. It is shown for three seconds.
+    InsertTitleCard { playhead: Duration, card: TitleCard },
+    /// Gives a title card other words, another style or background.
+    SetTitleCard { clip: ClipId, card: TitleCard },
+    /// Writes a text over the picture from a film time on. It belongs to the clip there.
+    AddText { at: Duration, text: Text },
+    /// Gives a text other words, another look, place or length.
+    SetText { text: TextId, to: Text },
+    /// Lets a text start at another film time. It belongs to the clip there afterwards.
+    MoveText { text: TextId, to: Duration },
+    /// Lays a video or image over the film from a film time on. It belongs to the clip
+    /// there.
+    AddOverlay { path: PathBuf, at: Duration },
+    /// Gives an overlay another place, size, length, opacity, fades or volume.
+    SetOverlay { overlay: OverlayId, to: Overlay },
+    /// Lets an overlay start at another film time. It belongs to the clip there
+    /// afterwards.
+    MoveOverlay { overlay: OverlayId, to: Duration },
+    /// Puts an overlay in front of the next one that shares time with it.
+    RaiseOverlay { overlay: OverlayId },
+    /// Puts an overlay behind the previous one that shares time with it.
+    LowerOverlay { overlay: OverlayId },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -61,8 +134,39 @@ pub enum Edit {
     Split { at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
-    /// Says how long a photo is shown. The length is kept within `SHOWN_LENGTH`.
+    /// Gives a clip a picture effect, or takes it away.
+    SetEffect {
+        clip: ClipId,
+        effect: Option<Effect>,
+    },
+    /// Sets brightness, contrast and saturation of a clip. Values beyond the limits of
+    /// [`Adjustments`] count as the limit.
+    SetAdjustments {
+        clip: ClipId,
+        adjustments: Adjustments,
+    },
+    /// Says how long a photo or title card is shown. The length is kept within
+    /// `SHOWN_LENGTH`.
     SetLength { clip: ClipId, length: Duration },
+    /// Gives the film another width in relation to its height. Until this is used, the first
+    /// video or photo selects it.
+    SetAspectRatio(AspectRatio),
+    /// Says what fills the space a clip's picture leaves empty.
+    SetBorders { clip: ClipId, borders: Borders },
+    /// Turns a video or photo by a quarter clockwise.
+    Rotate { clip: ClipId },
+    /// Lets a video play slower or faster. What is trimmed stays as it is.
+    SetSpeed { clip: ClipId, speed: Speed },
+    /// Chooses how a clip changes into the next one, or takes that away with `None`. The
+    /// two overlap meanwhile, which shortens the film. The last clip has none.
+    SetTransition {
+        clip: ClipId,
+        transition: Option<Transition>,
+    },
+    /// Changes what the transition behind a clip looks like and leaves its length, also
+    /// where the clips are too short for it at the moment. Without one, adds one of the
+    /// usual length.
+    SetTransitionKind { clip: ClipId, kind: TransitionKind },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -86,6 +190,9 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
+    /// There is no clip that a text, an overlay or a pinned sound could belong to, or none
+    /// behind a transition.
+    NoClip,
 }
 
 impl std::fmt::Display for EditError {
@@ -100,6 +207,7 @@ impl std::fmt::Display for EditError {
                 write!(f, "{} is another kind of file", path.display())
             }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
+            EditError::NoClip => write!(f, "there is no clip"),
         }
     }
 }
@@ -111,6 +219,10 @@ impl std::error::Error for EditError {}
 pub enum PictureError {
     /// Not a single picture of the file can be decoded.
     CannotDecode {
+        path: PathBuf,
+    },
+    /// Reading the file failed, for example because its drive was taken away.
+    CannotRead {
         path: PathBuf,
     },
     /// The original is not where the project says, see `Editor::missing`.
@@ -126,6 +238,7 @@ impl std::fmt::Display for PictureError {
             PictureError::CannotDecode { path } => {
                 write!(f, "cannot decode {}", path.display())
             }
+            PictureError::CannotRead { path } => write!(f, "cannot read {}", path.display()),
             PictureError::Missing { path } => write!(f, "{} is missing", path.display()),
             PictureError::Render(error) => write!(f, "cannot compose the picture: {error:?}"),
         }
@@ -143,6 +256,8 @@ pub struct Editor {
     /// The app's data folder, once `resume` has named it.
     data_folder: Option<PathBuf>,
     saver: Saver,
+    /// Keeps other apps from the open project. Dropped after `saver` has written it.
+    claim: Option<Claim>,
     /// The originals that could be opened; the others are missing.
     found: HashSet<PathBuf>,
     /// Counts the projects that were opened, so that readers of a film drop their files.
@@ -180,6 +295,7 @@ impl Editor {
             file: None,
             data_folder: None,
             saver: Saver::new(),
+            claim: None,
             found: HashSet::new(),
             project_number: 0,
             pictures: nothing.pictures(size),
@@ -239,22 +355,155 @@ impl Editor {
 
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
-            Edit::AddVideo(path) => {
-                let (kind, length) = self.import(&path)?;
+            Edit::AddMedia(path) => {
+                let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.append_clip(kind, length);
+                self.project.set_shape(id, shape);
                 Ok(Some(Item::Clip(id)))
             }
-            Edit::InsertVideo { path, playhead } => {
-                let (kind, length) = self.import(&path)?;
+            Edit::InsertMedia { path, playhead } => {
+                let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.insert_after(playhead, kind, length);
+                self.project.set_shape(id, shape);
                 Ok(Some(Item::Clip(id)))
+            }
+            Edit::InsertTitleCard { playhead, card } => {
+                let kind = ClipKind::TitleCard(card);
+                let id = self.project.insert_after(playhead, kind, TITLE_CARD);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::SetTitleCard { clip, card } => {
+                self.project
+                    .set_title_card(clip, card)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
             }
             Edit::SetLength { clip, length } => {
                 self.project.set_length(clip, length)?;
                 Ok(None)
             }
+            Edit::SetAspectRatio(ratio) => {
+                self.project.set_aspect_ratio(ratio);
+                Ok(None)
+            }
+            Edit::SetBorders { clip, borders } => {
+                self.project
+                    .set_borders(clip, borders)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Rotate { clip } => {
+                self.project.rotate(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetSpeed { clip, speed } => {
+                self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::AddText { at, text } => {
+                let id = self.project.add_text(at, text).ok_or(EditError::NoClip)?;
+                Ok(Some(Item::Text(id)))
+            }
+            Edit::SetText { text, to } => {
+                self.project.set_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveText { text, to } => {
+                self.project.move_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Text(text)) => {
+                self.project.delete_text(text).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::AddOverlay { path, at } => {
+                // Without a clip there is no use opening the file.
+                if self.project.layout().clips.is_empty() {
+                    return Err(EditError::NoClip);
+                }
+                let (kind, length, shape) = self.import(&path)?;
+                let material = Material {
+                    photo: matches!(kind, ClipKind::Photo { .. }),
+                    source: kind.source().expect("imported from a file").to_owned(),
+                    length,
+                    shape,
+                };
+                let id = self.project.add_overlay(at, material);
+                Ok(Some(Item::Overlay(id.ok_or(EditError::NoClip)?)))
+            }
+            Edit::SetOverlay { overlay, to } => {
+                self.project
+                    .set_overlay(overlay, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveOverlay { overlay, to } => {
+                self.project
+                    .move_overlay(overlay, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::RaiseOverlay { overlay } => {
+                self.project
+                    .restack_overlay(overlay, true)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::LowerOverlay { overlay } => {
+                self.project
+                    .restack_overlay(overlay, false)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Overlay(overlay)) => {
+                self.project
+                    .delete_overlay(overlay)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::AddSound { path, at } => {
+                let (path, length) = self.import_sound(&path)?;
+                let id = self.project.add_sound(path, length, at);
+                Ok(Some(Item::Sound(id)))
+            }
+            Edit::Delete(Item::Sound(sound)) => {
+                self.project.delete_sound(sound).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetTransition { clip, transition } => {
+                self.project.set_transition(clip, transition)?;
+                Ok(None)
+            }
+            Edit::SetTransitionKind { clip, kind } => {
+                self.project.set_transition_kind(clip, kind)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Transition(clip)) => {
+                self.project.set_transition(clip, None)?;
+                Ok(None)
+            }
+            Edit::PinSound { sound, pinned } => {
+                self.project.pin_sound(sound, pinned)?;
+                Ok(None)
+            }
+            Edit::MoveSound { sound, to } => {
+                self.project.move_sound(sound, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::TrimSound { sound, edge, to } => {
+                self.project
+                    .trim_sound(sound, edge, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetLevels { item, levels } => {
+                self.project
+                    .set_levels(item, levels)
+                    .ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::Trim { clip, edge, to } => {
@@ -271,6 +520,15 @@ impl Editor {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::SetEffect { clip, effect } => {
+                self.project.look_mut(clip).ok_or(EditError::Gone)?.effect = effect;
+                Ok(None)
+            }
+            Edit::SetAdjustments { clip, adjustments } => {
+                let look = self.project.look_mut(clip).ok_or(EditError::Gone)?;
+                look.adjustments = adjustments.clamped();
+                Ok(None)
+            }
             Edit::Relocate { from, to } => {
                 self.relocate(&from, &to)?;
                 Ok(None)
@@ -278,8 +536,9 @@ impl Editor {
         }
     }
 
-    /// Opens a file to be added: what clip it becomes, and how long that is at first.
-    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration), EditError> {
+    /// Opens a file to be added: what clip it becomes, how long that is at first, and the
+    /// shape of its picture.
+    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration, Size), EditError> {
         let source = absolute(path).unwrap_or_else(|_| path.to_owned());
         let mut video = self.open_video(&source)?;
         let added = if video.is_photo() {
@@ -303,7 +562,53 @@ impl Editor {
             (kind, video.length())
         };
         self.found.insert(source);
-        Ok(added)
+        // Asked last: a photo notes with its picture how it was held.
+        let (kind, length) = added;
+        Ok((kind, length, video.shape()))
+    }
+
+    /// Opens a file for its sound: its path as it is kept, and how long it sounds.
+    fn import_sound(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
+        let path = absolute(path).unwrap_or_else(|_| path.to_owned());
+        let length = self.open_sound(&path)?;
+        self.found.insert(path.clone());
+        Ok((path, length))
+    }
+
+    fn open_sound(&self, path: &Path) -> Result<Duration, EditError> {
+        let length = Audio::open(path).and_then(|audio| audio.length());
+        length.ok_or_else(|| EditError::CannotOpen {
+            path: path.to_owned(),
+            reason: if media::opens(path) {
+                OpenError::NoSound
+            } else {
+                OpenError::Unreadable
+            },
+        })
+    }
+
+    /// Whether `by` can be used for the original `original`: opened as what that is used
+    /// as in the film. The opened video or photo, or `None` for a sound.
+    fn can_replace(&self, original: &Path, by: &Path) -> Result<Option<Video>, EditError> {
+        if !self.project.needs_picture(original) {
+            self.open_sound(by)?;
+            return Ok(None);
+        }
+        let video = self.open_video(by)?;
+        if self.same_kind(original, &video) {
+            Ok(Some(video))
+        } else {
+            Err(EditError::OtherKind {
+                path: by.to_owned(),
+            })
+        }
+    }
+
+    /// Lets the next picture, of whatever reader, fail as the graphics card would. For
+    /// tests: nothing on a machine has to be filled or broken for them.
+    #[doc(hidden)]
+    pub fn inject_graphics_fault(&self, fault: GraphicsFault) {
+        self.machine.renderer.inject(fault);
     }
 
     /// How saving goes. The handle stays valid and needs no access to the editor.
@@ -326,18 +631,23 @@ impl Editor {
     }
 
     /// A file is somewhere else now: in the film and in everything undo can bring back.
-    fn moved(&mut self, from: &Path, to: &Path) {
-        self.project.relocate(from, to);
-        self.history.relocate(from, to);
+    fn moved(&mut self, from: &Path, to: &Path, video: Option<Video>) {
+        let shape = video.map(|mut video| {
+            // A photo notes with its picture how it was held.
+            if video.is_photo() {
+                video.frame_at(Duration::ZERO);
+            }
+            video.shape()
+        });
+        self.project.relocate(from, to, shape);
+        self.history.relocate(from, to, shape);
     }
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
-        if !self.same_kind(from, &self.open_video(&to)?) {
-            return Err(EditError::OtherKind { path: to });
-        }
+        let video = self.can_replace(from, &to)?;
         let others = self.missing();
-        self.moved(from, &to);
+        self.moved(from, &to, video);
         self.found.insert(to.clone());
         // A moved folder takes all its files along.
         let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
@@ -349,10 +659,8 @@ impl Editor {
                 && let Some(name) = other.file_name()
             {
                 let found = new.join(name);
-                if let Ok(video) = self.open_video(&found)
-                    && self.same_kind(&other, &video)
-                {
-                    self.moved(&other, &found);
+                if let Ok(video) = self.can_replace(&other, &found) {
+                    self.moved(&other, &found, video);
                     self.found.insert(found);
                 }
             }
@@ -362,13 +670,24 @@ impl Editor {
 
     /// Whether `video` can stand in for the original `source`.
     fn same_kind(&self, source: &Path, video: &Video) -> bool {
-        let kind = self.project.kind_of(source);
-        kind.is_none_or(|kind| matches!(kind, ClipKind::Photo { .. }) == video.is_photo())
+        let photo = self.project.is_photo(source);
+        photo.is_none_or(|photo| photo == video.is_photo())
     }
 
     /// A maker of small pictures of sources, to be used on another thread.
     pub fn thumbnails(&self) -> Thumbnails {
         Thumbnails::new(Arc::clone(&self.machine.renderer))
+    }
+
+    /// Where a text lies on a film picture of `size`: left, top, width and height as
+    /// fractions of it. `None` if there is nothing to see.
+    pub fn text_area(&self, text: &Text, size: Size) -> Option<[f32; 4]> {
+        self.machine.renderer.text_area(&text.setting(), size)
+    }
+
+    /// A maker of the loudness curves of sounds, to be used on another thread.
+    pub fn waveforms(&self) -> Waveforms {
+        Waveforms::default()
     }
 
     pub fn layout(&self) -> Layout {
@@ -385,9 +704,19 @@ impl Editor {
         }
     }
 
+    /// The film as it is now with a cut wherever it has a transition: what the preview
+    /// shows while a clip is trimmed, so that its edge picture is not mixed with another.
+    pub fn film_without_transitions(&self) -> Film {
+        Film {
+            layout: Arc::new(self.project.without_transitions().layout()),
+            ..self.film()
+        }
+    }
+
     /// A job that writes the film as it is now into an MP4 file.
     pub fn export(&self, target: impl AsRef<Path>) -> ExportJob {
-        ExportJob::new(self.film(), self.missing(), target.as_ref())
+        let sources = self.project.sources().map(Path::to_owned).collect();
+        ExportJob::new(self.film(), sources, self.missing(), target.as_ref())
     }
 
     /// The picture of the film at a film time. Black where there is no clip.

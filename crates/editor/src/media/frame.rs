@@ -19,9 +19,22 @@ impl Orientation {
     /// Reads the display matrix that phones store next to a video.
     pub(super) unsafe fn of(parameters: *const ff::AVCodecParameters) -> Orientation {
         unsafe {
-            let data = ff::av_packet_side_data_get(
+            Orientation::from_side_data(
                 (*parameters).coded_side_data,
                 (*parameters).nb_coded_side_data,
+            )
+        }
+    }
+
+    /// Reads it from a list of side data, as a tile grid has one of its own.
+    pub(super) unsafe fn from_side_data(
+        notes: *const ff::AVPacketSideData,
+        count: std::ffi::c_int,
+    ) -> Orientation {
+        unsafe {
+            let data = ff::av_packet_side_data_get(
+                notes,
+                count,
                 ff::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
             );
             if data.is_null() || (*data).size < 9 * 4 {
@@ -51,6 +64,17 @@ impl Orientation {
         } else {
             Orientation::default()
         }
+    }
+
+    /// The orientation of the picture once it is shown turned by so many quarters
+    /// clockwise.
+    pub fn turned(self, quarters: u8) -> Orientation {
+        let mut rows = self.0;
+        for _ in 0..quarters % 4 {
+            // A quarter turn clockwise shows at (x, y) what was at (y, -x).
+            rows = rows.map(|[x, y]| [-y, x]);
+        }
+        Orientation(rows)
     }
 
     /// Whether width and height change places.
@@ -97,6 +121,10 @@ impl Frame {
         self.0
     }
 
+    pub(super) fn as_ptr(&self) -> *const ff::AVFrame {
+        self.0
+    }
+
     pub(super) fn timestamp(&self) -> i64 {
         unsafe { (*self.0).best_effort_timestamp }
     }
@@ -120,18 +148,32 @@ impl Frame {
         }
     }
 
-    /// Converts to yuv420p, unless the renderer can take the layout as it is.
+    /// Whether parts of the picture can be transparent.
+    pub(crate) fn has_alpha(&self) -> bool {
+        unsafe {
+            let format = std::mem::transmute::<i32, ff::AVPixelFormat>(self.format());
+            let description = ff::av_pix_fmt_desc_get(format);
+            !description.is_null() && (*description).flags & ff::AV_PIX_FMT_FLAG_ALPHA as u64 != 0
+        }
+    }
+
+    /// Converts to yuv420p, or yuva420p to keep transparency, unless the renderer can take the layout as it is.
     pub fn into_renderable(self) -> Option<Frame> {
         use ff::AVPixelFormat::*;
-        let direct = [AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUVJ420P, AV_PIX_FMT_NV12]
-            .iter()
-            .any(|&format| format as i32 == self.format());
+        let direct = [
+            AV_PIX_FMT_YUV420P,
+            AV_PIX_FMT_YUVJ420P,
+            AV_PIX_FMT_NV12,
+            AV_PIX_FMT_YUVA420P,
+        ]
+        .iter()
+        .any(|&format| format as i32 == self.format());
         // Negative strides (bottom-up pictures) are straightened by the conversion too.
         if direct && unsafe { (*self.0).linesize[0] } > 0 {
             return Some(self);
         }
         let (width, height) = self.size();
-        self.converted(width, height)
+        self.converted(width, height, None)
     }
 
     /// Like `into_renderable`, scaled down if a side is longer than `largest`.
@@ -145,7 +187,23 @@ impl Frame {
             let side = u64::from(side) * u64::from(largest) / u64::from(longer);
             (side as u32).max(1)
         };
-        self.converted(scaled(width), scaled(height))
+        self.converted(scaled(width), scaled(height), None)
+    }
+
+    /// Whether the picture is tagged as having the wider colours of Display P3.
+    pub(super) fn in_display_p3(&self) -> bool {
+        let primaries = unsafe { (*self.0).color_primaries };
+        primaries == ff::AVColorPrimaries::AVCOL_PRI_SMPTE432
+    }
+
+    /// A yuv420p copy of a Display P3 picture in the colours the renderer works with.
+    pub(super) fn converted_from_display_p3(self) -> Option<Frame> {
+        unsafe {
+            (*self.0).color_primaries = ff::AVColorPrimaries::AVCOL_PRI_SMPTE432;
+            (*self.0).color_trc = ff::AVColorTransferCharacteristic::AVCOL_TRC_IEC61966_2_1;
+        }
+        let (width, height) = self.size();
+        self.converted(width, height, Some(ff::AVColorPrimaries::AVCOL_PRI_BT709))
     }
 
     /// The turn a camera noted with the picture itself, as photos have it.
@@ -158,8 +216,13 @@ impl Frame {
         }
     }
 
-    /// A yuv420p copy in the given size.
-    fn converted(&self, width: u32, height: u32) -> Option<Frame> {
+    /// A yuv420p or yuva420p copy in the given size, and in other primary colours if asked for.
+    fn converted(
+        &self,
+        width: u32,
+        height: u32,
+        primaries: Option<ff::AVColorPrimaries>,
+    ) -> Option<Frame> {
         use ff::AVPixelFormat::*;
         unsafe {
             let mut converted = Frame::empty();
@@ -167,9 +230,16 @@ impl Frame {
             if ff::av_frame_copy_props(out, self.0) < 0 {
                 return None;
             }
-            (*out).format = AV_PIX_FMT_YUV420P as i32;
+            (*out).format = if self.has_alpha() {
+                AV_PIX_FMT_YUVA420P as i32
+            } else {
+                AV_PIX_FMT_YUV420P as i32
+            };
             (*out).width = width as i32;
             (*out).height = height as i32;
+            if let Some(primaries) = primaries {
+                (*out).color_primaries = primaries;
+            }
             if (*out).colorspace == ff::AVColorSpace::AVCOL_SPC_RGB {
                 (*out).colorspace = ff::AVColorSpace::AVCOL_SPC_BT709;
                 (*out).color_range = ff::AVColorRange::AVCOL_RANGE_MPEG;
@@ -216,14 +286,17 @@ impl Frame {
         self.format() == ff::AVPixelFormat::AV_PIX_FMT_NV12 as i32
     }
 
-    /// Y, U, V for yuv420p; Y, UV for NV12. Only for a renderable frame.
+    /// Y, U, V for yuv420p, and A for yuva420p; Y, UV for NV12. Only for a renderable frame.
     pub fn planes(&self) -> Vec<Plane<'_>> {
         let (width, height) = self.size();
         let half = (width.div_ceil(2), height.div_ceil(2));
+        let full = ((width, height), 1);
         let layout: &[((u32, u32), u32)] = if self.interleaved_chroma() {
-            &[((width, height), 1), (half, 2)]
+            &[full, (half, 2)]
+        } else if self.format() == ff::AVPixelFormat::AV_PIX_FMT_YUVA420P as i32 {
+            &[full, (half, 1), (half, 1), full]
         } else {
-            &[((width, height), 1), (half, 1), (half, 1)]
+            &[full, (half, 1), (half, 1)]
         };
         layout
             .iter()

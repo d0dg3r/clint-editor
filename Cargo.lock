@@ -956,6 +956,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "rust-i18n",
+ "rust-i18n-support",
  "sys-locale",
 ]
 
@@ -1598,6 +1599,7 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cosmic-text",
  "ffmpeg-sys-next",
  "image",
  "libloading",

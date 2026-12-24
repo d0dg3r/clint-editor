@@ -1,8 +1,10 @@
 //! Writes the film into an MP4 file through the `ffmpeg` program.
 
+mod preset;
 mod program;
 
 use crate::{CHANNELS, FRAME_RATE, Film, PictureError, SAMPLE_RATE, Size, SoundError};
+pub use preset::{Codec, Preset};
 use program::Program;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -12,10 +14,20 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-const SIZE: Size = Size {
-    width: 1920,
-    height: 1080,
-};
+/// The codecs the `ffmpeg` program can write on this machine, tried with one picture each.
+/// This starts the program several times: call it off the interface thread. `ffmpeg` is
+/// the program to try, `None` for the one an export would take.
+pub fn writable_codecs(ffmpeg: Option<&Path>) -> Vec<Codec> {
+    let preset = Preset::default();
+    let size = preset.size(crate::AspectRatio::Wide);
+    Codec::ALL
+        .into_iter()
+        .filter(|&codec| {
+            let bit_rate = preset.video_bit_rate(codec, size);
+            Program::find(ffmpeg, codec, size, bit_rate, true).is_ok()
+        })
+        .collect()
+}
 
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +42,7 @@ pub enum ExportError {
     TargetIsSource,
     /// The `ffmpeg` program is not there or does not start.
     NoProgram,
-    /// The program has no H.264 encoder that works.
+    /// The program has no encoder for the chosen codec that works.
     NoEncoder,
     /// The file or its folder cannot be written.
     CannotWrite {
@@ -54,7 +66,7 @@ impl std::fmt::Display for ExportError {
             ExportError::Missing { paths } => write!(f, "{} files are missing", paths.len()),
             ExportError::TargetIsSource => write!(f, "the target is a file of the film"),
             ExportError::NoProgram => write!(f, "the ffmpeg program cannot be started"),
-            ExportError::NoEncoder => write!(f, "ffmpeg has no working H.264 encoder"),
+            ExportError::NoEncoder => write!(f, "ffmpeg has no working encoder for the codec"),
             ExportError::CannotWrite { detail } => write!(f, "cannot write the file: {detail}"),
             ExportError::Picture(error) => error.fmt(f),
             ExportError::Sound(error) => error.fmt(f),
@@ -70,19 +82,31 @@ impl std::error::Error for ExportError {}
 /// it can run on another thread while the film is being edited.
 pub struct ExportJob {
     film: Film,
+    sources: Vec<PathBuf>,
     /// The originals that were missing when the job was made.
     missing: Vec<PathBuf>,
     target: PathBuf,
     ffmpeg: Option<PathBuf>,
+    preset: Preset,
+    codec: Codec,
 }
 
 impl ExportJob {
-    pub(crate) fn new(film: Film, missing: Vec<PathBuf>, target: &Path) -> ExportJob {
+    /// `sources` are the originals the film is made of.
+    pub(crate) fn new(
+        film: Film,
+        sources: Vec<PathBuf>,
+        missing: Vec<PathBuf>,
+        target: &Path,
+    ) -> ExportJob {
         ExportJob {
             film,
+            sources,
             missing,
             target: target.to_owned(),
             ffmpeg: None,
+            preset: Preset::default(),
+            codec: Codec::default(),
         }
     }
 
@@ -92,8 +116,20 @@ impl ExportJob {
         self
     }
 
-    /// Writes the film in 1080p at 30 pictures a second, H.264 with AAC sound, in full
-    /// quality. It goes into a file next to the target first, which replaces the target
+    /// Exports in the size of this preset instead of 1080p.
+    pub fn with_preset(mut self, preset: Preset) -> ExportJob {
+        self.preset = preset;
+        self
+    }
+
+    /// Encodes the picture in this codec instead of H.264.
+    pub fn with_codec(mut self, codec: Codec) -> ExportJob {
+        self.codec = codec;
+        self
+    }
+
+    /// Writes the film as the preset and codec say, at 30 pictures a second with AAC sound,
+    /// in full quality. The graphics card encodes where it can, else the processor. It goes into a file next to the target first, which replaces the target
     /// only when it is complete.
     ///
     /// `progress` is told the finished share, from 0 to 1. Setting `cancel` stops the export.
@@ -108,9 +144,9 @@ impl ExportJob {
         }
         let mut missing = self.missing;
         // Some may have disappeared since.
-        for source in layout.clips.iter().filter_map(|clip| clip.source()) {
+        for source in &self.sources {
             if !source.is_file() && !missing.iter().any(|m| m == source) {
-                missing.push(source.to_owned());
+                missing.push(source.clone());
             }
         }
         if !missing.is_empty() {
@@ -118,34 +154,56 @@ impl ExportJob {
         }
         let target = std::path::absolute(&self.target).map_err(cannot_write)?;
         if let Ok(existing) = target.canonicalize()
-            && layout
-                .clips
+            && self
+                .sources
                 .iter()
-                .filter_map(|clip| clip.source())
                 .any(|source| source.canonicalize().is_ok_and(|s| s == existing))
         {
             return Err(ExportError::TargetIsSource);
         }
-        let program = Program::find(self.ffmpeg.as_deref())?;
+        let size = self.preset.size(layout.aspect_ratio);
+        let bit_rate = self.preset.video_bit_rate(self.codec, size);
+        let find = |graphics_card| {
+            let ffmpeg = self.ffmpeg.as_deref();
+            Program::find(ffmpeg, self.codec, size, bit_rate, graphics_card)
+        };
+        let program = find(true)?;
         let frames = self.film.frames().max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
-        let sound = work.0.join("sound.raw");
+        let sound = work.path.join("sound.raw");
         write_sound(&self.film, &sound, cancel)?;
-        let film = work.0.join("film.mp4");
-        let mut encoder = Encoder::start(&program, &sound, &film)?;
-
-        let mut pictures = self.film.pictures(SIZE);
-        for frame in 0..frames {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(ExportError::Cancelled);
+        let film = work.path.join("film.mp4");
+        let sound_rate = self.preset.sound_bit_rate();
+        let mut pictures = self.film.pictures(size);
+        // Never goes back, not even when the export starts over.
+        let mut reported = 0.0;
+        let mut encode = |program: &Program| {
+            let mut encoder = Encoder::start(program, size, &sound, sound_rate, &film)?;
+            for frame in 0..frames {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ExportError::Cancelled);
+                }
+                let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
+                encoder.picture(&picture.bgra)?;
+                // The last hundredth is the program finishing the file.
+                let share = 0.99 * (frame + 1) as f32 / frames as f32;
+                if share > reported {
+                    reported = share;
+                    progress(share);
+                }
             }
-            let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
-            encoder.picture(&picture.bgra)?;
-            // The last hundredth is the program finishing the file.
-            progress(0.99 * (frame + 1) as f32 / frames as f32);
+            encoder.finish(cancel)
+        };
+        match encode(&program) {
+            // The graphics card can be out of memory or busy by now. The processor is
+            // slower, but does without it.
+            Err(ExportError::Encoding { detail }) if program.graphics_card => {
+                eprintln!("the graphics card cannot encode: {detail}");
+                encode(&find(false)?)?;
+            }
+            result => result?,
         }
-        encoder.finish(cancel)?;
         fs::rename(&film, &target).map_err(cannot_write)?;
         progress(1.0);
         Ok(())
@@ -158,18 +216,36 @@ fn cannot_write(error: io::Error) -> ExportError {
     }
 }
 
+/// What the name of a work folder begins with.
+const WORK_FOLDER: &str = ".clint-export-";
+/// The file in a work folder that is locked as long as its export runs.
+const IN_USE: &str = "lock";
+
 /// A new folder next to the target for everything unfinished, removed with its content.
-struct WorkFolder(PathBuf);
+struct WorkFolder {
+    path: PathBuf,
+    _in_use: fs::File,
+}
 
 impl WorkFolder {
     fn beside(target: &Path) -> io::Result<WorkFolder> {
         static NUMBER: AtomicU32 = AtomicU32::new(0);
         let parent = target.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        remove_abandoned(parent);
         loop {
             let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-            let folder = parent.join(format!(".clint-export-{}-{number}", std::process::id()));
-            match fs::create_dir(&folder) {
-                Ok(()) => return Ok(WorkFolder(folder)),
+            let name = format!("{WORK_FOLDER}{}-{number}", std::process::id());
+            let path = parent.join(name);
+            match fs::create_dir(&path) {
+                Ok(()) => {
+                    let in_use = fs::File::create(path.join(IN_USE))?;
+                    // Where files cannot be locked, the folder is never taken for abandoned.
+                    let _ = in_use.try_lock();
+                    return Ok(WorkFolder {
+                        path,
+                        _in_use: in_use,
+                    });
+                }
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
             }
@@ -179,9 +255,32 @@ impl WorkFolder {
 
 impl Drop for WorkFolder {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("cannot remove {}: {error}", self.0.display());
+        remove(&self.path);
+    }
+}
+
+/// Removes what exports left behind that ended with a crash or a power cut: their lock is
+/// free again. A folder that cannot be locked or has no lock file stays.
+fn remove_abandoned(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !entry.file_name().to_string_lossy().starts_with(WORK_FOLDER) {
+            continue;
         }
+        let lock = fs::File::options()
+            .write(true)
+            .open(entry.path().join(IN_USE));
+        if lock.is_ok_and(|lock| lock.try_lock().is_ok()) {
+            remove(&entry.path());
+        }
+    }
+}
+
+fn remove(folder: &Path) {
+    if let Err(error) = fs::remove_dir_all(folder) {
+        eprintln!("cannot remove {}: {error}", folder.display());
     }
 }
 
@@ -216,23 +315,30 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn start(program: &Program, sound: &Path, film: &Path) -> Result<Encoder, ExportError> {
+    fn start(
+        program: &Program,
+        size: Size,
+        sound: &Path,
+        sound_rate: u64,
+        film: &Path,
+    ) -> Result<Encoder, ExportError> {
         let mut child = program::command(&program.path)
             .args(["-hide_banner", "-loglevel", "error", "-nostats"])
+            .args(&program.device)
             .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
-            .args(["-s", &format!("{}x{}", SIZE.width, SIZE.height)])
+            .args(["-s", &format!("{}x{}", size.width, size.height)])
             .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
             .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string()])
             .args(["-ac", &CHANNELS.to_string(), "-i"])
             .arg(sound)
             .args(["-map", "0:v", "-map", "1:a"])
             // Convert and label the colours as BT.709, what players expect of HD.
-            .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv"])
-            .args(["-pix_fmt", "yuv420p", "-color_range", "tv"])
+            .args(["-vf", &program.filter])
+            .args(["-color_range", "tv"])
             .args(["-colorspace", "bt709", "-color_primaries", "bt709"])
             .args(["-color_trc", "bt709"])
             .args(&program.video)
-            .args(["-c:a", "aac", "-b:a", "192k"])
+            .args(["-c:a", "aac", "-b:a", &sound_rate.to_string()])
             // The index at the start, so that the film plays while it is still loading.
             .args(["-movflags", "+faststart", "-f", "mp4", "-y"])
             .arg(film)

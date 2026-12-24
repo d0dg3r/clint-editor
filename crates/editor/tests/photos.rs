@@ -5,7 +5,8 @@ mod common;
 
 use common::{BLUE, GREEN, RED, YELLOW, assert_colour};
 use editor::{
-    ClipId, ClipKind, Edge, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH, Size,
+    Borders, ClipId, ClipKind, Edge, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH,
+    Size,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -24,10 +25,17 @@ fn plain(path: &Path, colour: [u8; 3]) {
 }
 
 fn added(editor: &mut Editor, path: &Path) -> ClipId {
-    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddVideo(path.to_owned())) else {
+    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddMedia(path.to_owned())) else {
         panic!("{path:?} was not added");
     };
     id
+}
+
+/// Adds a photo with black beside it where it does not fill the film.
+fn added_on_black(editor: &mut Editor, path: &Path) {
+    let clip = added(editor, path);
+    let borders = Borders::Black;
+    editor.apply(Edit::SetBorders { clip, borders }).unwrap();
 }
 
 fn names(editor: &Editor) -> Vec<String> {
@@ -82,7 +90,7 @@ fn a_photo_is_the_right_way_up_however_the_camera_was_held() {
         });
         common::hold_camera(&file, orientation);
         let mut editor = Editor::new().unwrap();
-        added(&mut editor, &file);
+        added_on_black(&mut editor, &file);
 
         let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 
@@ -111,7 +119,7 @@ fn a_large_photo_keeps_its_shape_and_colours() {
         |x, _| if x < 2500 { RED } else { BLUE },
     );
     let mut editor = Editor::new().unwrap();
-    added(&mut editor, &file);
+    added_on_black(&mut editor, &file);
 
     let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 
@@ -211,7 +219,11 @@ fn several_files_are_added_in_order_and_the_bad_ones_are_named() {
         .iter()
         .map(|clip| Item::Clip(clip.id))
         .collect();
-    assert_eq!(added.items, clips);
+    // The sound recording is a sound, at the film time asked for.
+    let sounds = editor.layout().sounds;
+    assert_eq!((sounds.len(), sounds[0].start), (1, Duration::ZERO));
+    let sound = Item::Sound(sounds[0].id);
+    assert_eq!(added.items, [clips[0], clips[1], sound, clips[2]]);
     let refused = |name: &str, reason| EditError::CannotOpen {
         path: dir.join(name),
         reason,
@@ -221,7 +233,6 @@ fn several_files_are_added_in_order_and_the_bad_ones_are_named() {
         [
             refused("notes.txt", OpenError::NoVideo),
             refused("broken.jpg", OpenError::Unreadable),
-            refused("sound.wav", OpenError::Sound),
             refused("missing.jpg", OpenError::Unreadable),
         ]
     );
@@ -309,25 +320,6 @@ fn a_gif_is_a_photo_only_if_it_does_not_move() {
     assert!(matches!(layout.clips[1].kind, ClipKind::Video { .. }));
     let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
     assert_colour(&picture, 320, 180, RED);
-}
-
-/// Phones store HEIC photos in tiles; showing one tile would be worse than saying no.
-#[test]
-fn a_heic_or_avif_photo_is_refused() {
-    let file = common::folder("avif").join("photo.avif");
-    let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", "color=red:size=64x64:duration=0.04"])
-        .args(["-frames:v", "1", "-c:v", "libsvtav1", "-y"])
-        .arg(&file)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let mut editor = Editor::new().unwrap();
-
-    let result = editor.apply(Edit::AddVideo(file.clone()));
-
-    let reason = OpenError::UnsupportedCodec;
-    assert_eq!(result, Err(EditError::CannotOpen { path: file, reason }));
 }
 
 /// The handles of a clip trim a photo too, but nothing is cut away: it just stays for

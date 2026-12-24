@@ -19,14 +19,23 @@ impl Render for Scrub {
 }
 
 impl MainView {
-    pub(super) fn ruler(&self, scale: Scale, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(super) fn ruler(
+        &self,
+        scale: Scale,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let step = STEPS
             .into_iter()
             .find(|&step| step as f32 * scale.pixels_per_second >= LABEL_ROOM)
             .unwrap_or(STEPS[STEPS.len() - 1]);
         let length = self.layout.length.as_secs();
         let color = cx.theme().muted_foreground;
-        let marks = (0..=length / step).map(|mark| {
+        // Only the marks in sight: a long film zoomed in has thousands.
+        let scroll = self.strip.viewport.scroll;
+        let first = scale.time(scroll - px(LABEL_ROOM)).as_secs() / step;
+        let last = (scale.time(scroll + width).as_secs() / step + 1).min(length / step);
+        let marks = (first..=last).map(|mark| {
             let time = mark * step;
             div()
                 .absolute()
@@ -50,8 +59,9 @@ impl MainView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    // The ruler starts where the window's content does.
-                    let time = scale.time(event.position.x - crate::view::MARGIN);
+                    // The strip starts where the window's content does.
+                    let x = event.position.x - crate::view::MARGIN;
+                    let time = scale.time(x + this.strip.viewport.scroll);
                     this.scrub_to(time, cx);
                 }),
             )

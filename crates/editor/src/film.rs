@@ -1,13 +1,17 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
-use crate::PictureError;
-use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::framing::Borders;
+use crate::look::Look;
+use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
+use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
-use crate::project::{ClipId, ClipKind, Layout};
-use crate::render::{Picture, Renderer, Size};
-use std::collections::hash_map::Entry;
+use crate::overlays::PlacedOverlay;
+use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
+use crate::render::{ClipPicture, Laid, Picture, Renderer, Size, Source};
+use crate::text::{Setting, TextLayer, TextStyle};
+use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +25,41 @@ const SLACK: Duration = Duration::from_micros(500);
 
 /// A clip that begins within this time is opened before it is needed.
 const OPEN_AHEAD: Duration = Duration::from_secs(1);
+
+/// What one clip contributes to the picture at a moment.
+#[derive(Default)]
+struct Shot {
+    /// The source's picture, for a video or photo.
+    frame: Option<(Frame, Orientation)>,
+    borders: Borders,
+    look: Look,
+    /// The picture of the source, which picks its grain and scratches.
+    number: u64,
+    /// The title card whose words are drawn, and its background.
+    card: Option<(ClipId, [u8; 3])>,
+    hardware_decoder: Option<&'static str>,
+}
+
+impl Shot {
+    fn clip_picture<'a>(&'a self, card_words: &'a HashMap<ClipId, Drawn>) -> ClipPicture<'a> {
+        ClipPicture {
+            background: self
+                .card
+                .map_or_else(Default::default, |(_, colour)| colour),
+            source: self.frame.as_ref().map(|(frame, orientation)| Source {
+                frame,
+                orientation: *orientation,
+                borders: self.borders,
+                look: self.look,
+                number: self.number,
+            }),
+            words: self
+                .card
+                .and_then(|(id, _)| card_words.get(&id))
+                .and_then(|drawn| drawn.layer.as_ref()),
+        }
+    }
+}
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
@@ -40,27 +79,70 @@ pub struct Film {
     pub(crate) machine: Arc<Machine>,
 }
 
-/// Why there is no sound for a part of the film.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SoundError {
-    /// The file that can no longer be opened.
-    pub path: PathBuf,
-}
-
-impl std::fmt::Display for SoundError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "cannot read the sound of {}", self.path.display())
-    }
-}
-
-impl std::error::Error for SoundError {}
-
 impl Film {
+    /// Whether both sound the same and differ at most in the looks of clips, in texts and
+    /// in what is only seen of overlays.
+    pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
+        let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
+            let mut a = a.clone();
+            a.look = b.look;
+            a == *b
+        };
+        let (mine, theirs) = (&self.layout.clips, &other.layout.clips);
+        self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
+            && mine.len() == theirs.len()
+            && mine.iter().zip(theirs).all(same_but_look)
+            && self.layout.sounds == other.layout.sounds
+            && (self.layout.overlays.iter().filter_map(PlacedOverlay::heard)).eq(other
+                .layout
+                .overlays
+                .iter()
+                .filter_map(PlacedOverlay::heard))
+            && self.missing == other.missing
+    }
+
     /// Whether both look and sound the same.
     pub(crate) fn same_as(&self, other: &Film) -> bool {
-        self.same_project(other)
+        self.same_but_looks(other)
             && self.layout.clips == other.layout.clips
-            && self.missing == other.missing
+            && self.layout.texts == other.layout.texts
+            && self.layout.overlays == other.layout.overlays
+    }
+
+    /// Whether both look the same, however they sound.
+    pub(crate) fn same_pictures(&self, other: &Film) -> bool {
+        // Everything of a clip but how loud it is, so that new fields count by themselves.
+        let seen = |film: &Film| -> Vec<(PlacedClip, bool)> {
+            let clips = film.layout.clips.iter();
+            clips
+                .map(|clip| {
+                    let silent = PlacedClip {
+                        levels: Levels::default(),
+                        ..clip.clone()
+                    };
+                    (
+                        silent,
+                        clip.source().is_some_and(|s| film.missing.contains(s)),
+                    )
+                })
+                .collect()
+        };
+        let overlays = |film: &Film| -> Vec<(PlacedOverlay, bool)> {
+            let overlays = film.layout.overlays.iter();
+            overlays
+                .map(|overlay| {
+                    let mut silent = overlay.clone();
+                    silent.settings.volume = 100;
+                    (silent, film.missing.contains(&overlay.source))
+                })
+                .collect()
+        };
+        self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
+            && seen(self) == seen(other)
+            && overlays(self) == overlays(other)
+            && self.layout.texts == other.layout.texts
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -78,8 +160,7 @@ impl Film {
 
     /// How many pictures the film has.
     pub fn frames(&self) -> u64 {
-        let nanos = self.length().saturating_sub(SLACK).as_nanos();
-        (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+        frames_in(self.length())
     }
 
     /// The film time of picture number `frame`, counted from zero.
@@ -103,24 +184,37 @@ impl Film {
             film: self.clone(),
             size,
             videos: HashMap::new(),
+            card_words: HashMap::new(),
+            overlays: HashMap::new(),
+            texts: HashMap::new(),
+            unopenable: HashSet::new(),
         }
     }
 
     /// The mixed sound of the film, independent of any output device.
     pub fn sound(&self) -> SoundMix {
-        SoundMix {
-            film: self.clone(),
-            audios: HashMap::new(),
-        }
+        SoundMix::new(self.clone())
     }
 
+    /// The clip shown at a film time, during a transition the one that started later.
     fn clip_at(&self, time: Duration) -> Option<usize> {
         let time = time + SLACK;
         self.layout
             .clips
             .iter()
-            .position(|clip| time >= clip.start && time < clip.end())
+            .rposition(|clip| time >= clip.start && time < clip.end())
     }
+}
+
+/// How many pictures a film of this length has.
+fn frames_in(length: Duration) -> u64 {
+    let nanos = length.saturating_sub(SLACK).as_nanos();
+    (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+}
+
+/// The film time of the last picture of a film of this length.
+pub(crate) fn last_picture(length: Duration) -> Duration {
+    Film::frame_time(frames_in(length).saturating_sub(1))
 }
 
 /// The number of the sample at a film time.
@@ -133,6 +227,53 @@ pub struct Pictures {
     film: Film,
     size: Size,
     videos: HashMap<ClipId, (PathBuf, Video)>,
+    /// The same for the overlays that are shown or soon will be.
+    overlays: HashMap<OverlayId, (PathBuf, Video)>,
+    /// The words of the title cards shown last, which their next picture shows again.
+    card_words: HashMap<ClipId, Drawn>,
+    /// The same for the texts over the picture that are shown.
+    texts: HashMap<TextId, Drawn>,
+    /// Originals that `prepare` could not open, so that it does not try them on and on.
+    unopenable: HashSet<PathBuf>,
+}
+
+/// The picture of an overlay, and where it goes.
+struct Decoded {
+    frame: Frame,
+    orientation: Orientation,
+    rect: [f32; 4],
+    opacity: f32,
+}
+
+/// Words that have been drawn, and what they were drawn from.
+struct Drawn {
+    words: String,
+    style: TextStyle,
+    position: Option<[f32; 2]>,
+    scale: f32,
+    size: Size,
+    layer: Option<TextLayer>,
+}
+
+impl Drawn {
+    fn shows(&self, setting: &Setting<'_>, size: Size) -> bool {
+        self.words == setting.words
+            && self.style == setting.style
+            && self.position == setting.position
+            && self.scale == setting.scale
+            && self.size == size
+    }
+
+    fn new(renderer: &Renderer, setting: &Setting<'_>, size: Size) -> Drawn {
+        Drawn {
+            words: setting.words.to_owned(),
+            style: setting.style,
+            position: setting.position,
+            scale: setting.scale,
+            size,
+            layer: renderer.text(setting, size),
+        }
+    }
 }
 
 impl Pictures {
@@ -151,7 +292,16 @@ impl Pictures {
                     .iter()
                     .any(|clip| clip.id == *id && clip.source() == Some(source))
         });
+        self.overlays.retain(|id, (source, _)| {
+            same_project
+                && film
+                    .layout
+                    .overlays
+                    .iter()
+                    .any(|overlay| overlay.id == *id && overlay.source == *source)
+        });
         self.film = film;
+        self.unopenable.clear();
     }
 
     pub fn set_size(&mut self, size: Size) {
@@ -185,13 +335,139 @@ impl Pictures {
             && let Some(source) = clip.source()
             && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Ok(video) = self.open(source)
+            && let Some(mut video) = self.open_ahead(source)
         {
             // Reading the first picture now also warms up the decoder.
-            let mut video = video;
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
         }
+        let layout = self.film.layout.clone();
+        for overlay in &layout.overlays {
+            if overlay.start > time
+                && overlay.start <= time + OPEN_AHEAD
+                && !self.film.missing.contains(&overlay.source)
+                && !self.overlays.contains_key(&overlay.id)
+                && let Some(mut video) = self.open_ahead(&overlay.source)
+            {
+                video.frame_at(Duration::ZERO);
+                self.overlays
+                    .insert(overlay.id, (overlay.source.clone(), video));
+            }
+        }
+    }
+
+    /// Opens a video before it is needed, once: a failure shows where it is needed.
+    fn open_ahead(&mut self, source: &Path) -> Option<Video> {
+        if self.unopenable.contains(source) {
+            return None;
+        }
+        let video = self.open(source).ok();
+        if video.is_none() {
+            self.unopenable.insert(source.to_owned());
+        }
+        video
+    }
+
+    /// Decodes the pictures of the overlays shown at a film time, from back to front, and
+    /// says where each lies and how opaque it is. One whose file is missing is left out.
+    fn decode_overlays(
+        &mut self,
+        time: Duration,
+        key_frame: bool,
+    ) -> Result<Vec<Decoded>, PictureError> {
+        let layout = self.film.layout.clone();
+        // Decoders cost memory: keep those of what is shown or about to be.
+        self.overlays.retain(|id, _| {
+            layout.overlays.iter().any(|overlay| {
+                overlay.id == *id && overlay.end() > time && overlay.start <= time + OPEN_AHEAD
+            })
+        });
+        let mut shown = Vec::new();
+        for overlay in &layout.overlays {
+            let opacity = overlay.opacity_at(time + SLACK);
+            if opacity <= 0.0 || self.film.missing.contains(&overlay.source) {
+                continue;
+            }
+            if !self.overlays.contains_key(&overlay.id) {
+                let video = self.open(&overlay.source)?;
+                self.overlays
+                    .insert(overlay.id, (overlay.source.clone(), video));
+            }
+            let (_, video) = self.overlays.get_mut(&overlay.id).expect("just inserted");
+            let point = time.saturating_sub(overlay.start);
+            let frame = if key_frame {
+                video.key_frame_at(point, Duration::ZERO)
+            } else {
+                video.frame_at(point)
+            };
+            let orientation = video.orientation();
+            if video.failed() {
+                // Opened again next time.
+                self.overlays.remove(&overlay.id);
+                return Err(PictureError::CannotRead {
+                    path: overlay.source.clone(),
+                });
+            }
+            let frame = frame
+                .and_then(|frame| frame.into_renderable())
+                .ok_or_else(|| PictureError::CannotDecode {
+                    path: overlay.source.clone(),
+                })?;
+            shown.push(Decoded {
+                frame,
+                orientation,
+                rect: overlay.area_in(self.size),
+                opacity,
+            });
+        }
+        Ok(shown)
+    }
+
+    /// Draws the words of a title card, unless they are drawn already.
+    fn draw_card(&mut self, id: ClipId, card: &TitleCard) {
+        let setting = Setting {
+            words: &card.text,
+            style: card.style,
+            position: None,
+            scale: 1.0,
+        };
+        let size = self.size;
+        if !self
+            .card_words
+            .get(&id)
+            .is_some_and(|t| t.shows(&setting, size))
+        {
+            let renderer = &self.film.machine.renderer;
+            self.card_words
+                .insert(id, Drawn::new(renderer, &setting, size));
+        }
+    }
+
+    /// Draws the texts shown at a film time, and says how opaque each is, from back to front.
+    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32)> {
+        let layout = self.film.layout.clone();
+        let size = self.size;
+        let mut shown = Vec::new();
+        for text in &layout.texts {
+            let opacity = text.opacity_at(time);
+            if opacity <= 0.0 {
+                continue;
+            }
+            let setting = text.text.setting();
+            if !self
+                .texts
+                .get(&text.id)
+                .is_some_and(|t| t.shows(&setting, size))
+            {
+                let renderer = &self.film.machine.renderer;
+                self.texts
+                    .insert(text.id, Drawn::new(renderer, &setting, size));
+            }
+            shown.push((text.id, opacity));
+        }
+        self.texts
+            .retain(|id, _| shown.iter().any(|(shown, _)| shown == id));
+        shown
     }
 
     fn open(&self, source: &Path) -> Result<Video, PictureError> {
@@ -210,114 +486,137 @@ impl Pictures {
     fn compose(&mut self, time: Duration, key_frame: bool) -> Result<Picture, PictureError> {
         let layout = self.film.layout.clone();
         let index = self.film.clip_at(time);
-        // Decoders cost memory, on the graphics card too: keep this clip's and the next.
+        // The clip before, while it is still changing into this one.
+        let leaving = index
+            .and_then(|index| index.checked_sub(1))
+            .filter(|&before| time + SLACK < layout.clips[before].end());
+        // Decoders cost memory, on the graphics card too: keep those of what is shown and
+        // of the clip that follows.
         if let Some(index) = index {
-            self.videos.retain(|id, _| {
-                layout.clips[index..]
-                    .iter()
-                    .take(2)
-                    .any(|clip| clip.id == *id)
-            });
+            let kept = &layout.clips[leaving.unwrap_or(index)..];
+            let count = if leaving.is_some() { 3 } else { 2 };
+            self.videos
+                .retain(|id, _| kept.iter().take(count).any(|clip| clip.id == *id));
         }
-        let mut hardware_decoder = None;
-        let source = match index.map(|index| &layout.clips[index]) {
-            Some(clip) => match &clip.kind {
-                ClipKind::Video { source } | ClipKind::Photo { source } => {
-                    if self.film.missing.contains(source) {
-                        return Err(PictureError::Missing {
-                            path: source.clone(),
-                        });
-                    }
-                    if !self.videos.contains_key(&clip.id) {
-                        let video = self.open(source)?;
-                        self.videos.insert(clip.id, (source.clone(), video));
-                    }
-                    let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
-                    let point = clip.content_at(time);
-                    let frame = if key_frame {
-                        // A key picture from before the clip's content would show what is
-                        // trimmed away.
-                        video.key_frame_at(point, clip.content.start)
-                    } else {
-                        video.frame_at(point)
-                    };
-                    let frame =
-                        frame
-                            .and_then(|frame| frame.into_renderable())
-                            .ok_or_else(|| PictureError::CannotDecode {
-                                path: source.clone(),
-                            })?;
-                    hardware_decoder = video.hardware();
-                    Some((frame, video.orientation()))
-                }
-            },
-            None => None,
+        let before = leaving
+            .map(|before| self.shot(&layout.clips[before], time, key_frame))
+            .transpose()?;
+        let shot = match index {
+            Some(index) => self.shot(&layout.clips[index], time, key_frame)?,
+            None => Shot::default(),
         };
-        let source = source
-            .as_ref()
-            .map(|(frame, orientation)| (frame, *orientation));
-        let picture = self
-            .film
-            .machine
-            .renderer
-            .compose(source, self.size)
-            .map_err(PictureError::Render)?;
+        self.card_words.retain(|id, _| {
+            [before.as_ref(), Some(&shot)]
+                .into_iter()
+                .flatten()
+                .any(|shot| shot.card.is_some_and(|(card, _)| card == *id))
+        });
+        // Past the end of the film there is nothing to lay or write on.
+        let overlays = match index {
+            Some(_) => self.decode_overlays(time, key_frame)?,
+            None => Vec::new(),
+        };
+        let laid: Vec<_> = overlays
+            .iter()
+            .map(|overlay| Laid {
+                frame: &overlay.frame,
+                orientation: overlay.orientation,
+                rect: overlay.rect,
+                opacity: overlay.opacity,
+            })
+            .collect();
+        let texts = match index {
+            Some(_) => self.draw_texts(time + SLACK),
+            None => Vec::new(),
+        };
+        let texts = texts.iter().filter_map(|(id, opacity)| {
+            let layer = self.texts.get(id)?.layer.as_ref()?;
+            Some((layer, *opacity))
+        });
+        let renderer = &self.film.machine.renderer;
+        let own = shot.clip_picture(&self.card_words);
+        let transition = leaving.and_then(|before| layout.clips[before].transition);
+        let texts: Vec<_> = texts.collect();
+        let picture = match (before.as_ref(), transition, index) {
+            (Some(before), Some(transition), Some(index)) => {
+                let into = time.saturating_sub(layout.clips[index].start);
+                let progress = into.as_secs_f32() / transition.length.as_secs_f32();
+                renderer.transition(
+                    before.clip_picture(&self.card_words),
+                    own,
+                    transition.kind,
+                    progress,
+                    &laid,
+                    &texts,
+                    self.size,
+                )
+            }
+            _ => renderer.compose(own, &laid, &texts, self.size),
+        }
+        .map_err(PictureError::Render)?;
         Ok(Picture {
-            hardware_decoder,
+            hardware_decoder: shot.hardware_decoder,
             ..picture
         })
     }
-}
 
-/// Mixes the sound of a film. Stretches that follow each other are the fast case.
-pub struct SoundMix {
-    film: Film,
-    /// `None` for a file without sound.
-    audios: HashMap<ClipId, Option<Audio>>,
-}
-
-impl SoundMix {
-    /// Fills `out` with the sound from sample number `start` on: 48 kHz, left and right
-    /// taking turns. Silent where there is no sound, also past the end of the film.
-    pub fn read(&mut self, start: u64, out: &mut [f32]) -> Result<(), SoundError> {
-        out.fill(0.0);
-        let end = start + (out.len() / CHANNELS) as u64;
-        let layout = self.film.layout.clone();
-        let mut heard = Vec::new();
-        let mut missing = None;
-        for clip in &layout.clips {
-            // Only videos bring sound along.
-            let ClipKind::Video { source } = &clip.kind else {
-                continue;
-            };
-            let from = sample_of(clip.start);
-            let to = sample_of(clip.end());
-            if to <= start || from >= end || self.film.missing.contains(source) {
-                continue;
-            }
-            heard.push(clip.id);
-            if let Entry::Vacant(entry) = self.audios.entry(clip.id) {
-                let audio = Audio::open(source);
-                // A missing file is an error, a file without sound is not.
-                if audio.is_none() && !source.is_file() {
-                    missing.get_or_insert_with(|| source.clone());
-                    continue;
+    /// Reads what a clip shows at a film time.
+    fn shot(
+        &mut self,
+        clip: &PlacedClip,
+        time: Duration,
+        key_frame: bool,
+    ) -> Result<Shot, PictureError> {
+        match &clip.kind {
+            ClipKind::Video { source } | ClipKind::Photo { source } => {
+                if self.film.missing.contains(source) {
+                    return Err(PictureError::Missing {
+                        path: source.clone(),
+                    });
                 }
-                entry.insert(audio);
+                if !self.videos.contains_key(&clip.id) {
+                    let video = self.open(source)?;
+                    self.videos.insert(clip.id, (source.clone(), video));
+                }
+                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                let point = clip.content_at(time);
+                let frame = if key_frame {
+                    // A key picture from before the clip's content would show what is
+                    // trimmed away.
+                    video.key_frame_at(point, clip.content.start)
+                } else {
+                    video.frame_at(point)
+                };
+                let hardware_decoder = video.hardware();
+                let orientation = video.orientation().turned(clip.rotation);
+                if video.failed() {
+                    self.videos.remove(&clip.id);
+                    return Err(PictureError::CannotRead {
+                        path: source.clone(),
+                    });
+                }
+                let frame = frame
+                    .and_then(|frame| frame.into_renderable())
+                    .ok_or_else(|| PictureError::CannotDecode {
+                        path: source.clone(),
+                    })?;
+                Ok(Shot {
+                    hardware_decoder,
+                    frame: Some((frame, orientation)),
+                    borders: clip.borders,
+                    look: clip.look,
+                    // Grain belongs to the content, so that trimming leaves it as it was.
+                    number: Film::frame_of(point),
+                    card: None,
+                })
             }
-            if let Some(Some(audio)) = self.audios.get_mut(&clip.id) {
-                let begin = from.max(start);
-                let part =
-                    (begin - start) as usize * CHANNELS..(to.min(end) - start) as usize * CHANNELS;
-                // Where in the source the first of these samples lies.
-                let trimmed = sample_of(clip.content_at(clip.start));
-                audio.add((trimmed + begin - from) as i64, &mut out[part]);
+            ClipKind::TitleCard(card) => {
+                self.draw_card(clip.id, card);
+                Ok(Shot {
+                    card: Some((clip.id, card.background)),
+                    ..Shot::default()
+                })
             }
-        }
-        self.audios.retain(|id, _| heard.contains(id));
-        match missing {
-            Some(path) => Err(SoundError { path }),
-            None => Ok(()),
         }
     }
 }

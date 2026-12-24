@@ -21,6 +21,8 @@ struct Contents<P> {
 
 pub(crate) enum ReadError {
     Unreadable,
+    /// The file could be read, and it is no project.
+    Damaged,
     NewerVersion,
 }
 
@@ -42,13 +44,13 @@ pub(crate) fn read(path: &Path) -> Result<Project, ReadError> {
     struct Header {
         version: u32,
     }
-    let header: Header = serde_json::from_slice(&bytes).map_err(|_| ReadError::Unreadable)?;
+    let header: Header = serde_json::from_slice(&bytes).map_err(|_| ReadError::Damaged)?;
     if header.version > VERSION {
         return Err(ReadError::NewerVersion);
     }
     serde_json::from_slice::<Contents<Project>>(&bytes)
         .map(|contents| contents.project)
-        .map_err(|_| ReadError::Unreadable)
+        .map_err(|_| ReadError::Damaged)
 }
 
 /// Replaces the file as a whole: the new contents are written next to it and then take its
@@ -72,9 +74,12 @@ pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
         return Err(error);
     }
     // Makes the new name durable too. Windows has no way to do this.
+    // The file is in place by now; some network and FUSE drives cannot do this.
     #[cfg(unix)]
-    if let Some(folder) = folder {
-        File::open(folder)?.sync_all()?;
+    if let Some(folder) = folder
+        && let Err(error) = File::open(folder).and_then(|folder| folder.sync_all())
+    {
+        eprintln!("cannot sync {}: {error}", folder.display());
     }
     Ok(())
 }

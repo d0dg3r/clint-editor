@@ -16,7 +16,7 @@ fn an_added_video_becomes_a_clip_on_the_main_track() {
     );
     let mut editor = Editor::new().unwrap();
 
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
 
     let layout = editor.layout();
     assert_eq!(layout.clips.len(), 1);

@@ -22,8 +22,8 @@ fn the_sound_of_two_videos_follows_without_a_gap_at_the_cut() {
     // Another sample rate, so it has to be resampled.
     tone_video(&high, 1, 1000, 44_100, &["-c:a", "aac"]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(low)).unwrap();
-    editor.apply(Edit::AddVideo(high)).unwrap();
+    editor.apply(Edit::AddMedia(low)).unwrap();
+    editor.apply(Edit::AddMedia(high)).unwrap();
     let film = editor.film();
     assert_eq!(film.samples(), 2 * SECOND);
 
@@ -72,9 +72,9 @@ fn sound_and_picture_stay_together_wherever_reading_starts() {
         let file = dir.join(name);
         add_sound(&silent, &file, 3, BEEP, rate, codec);
         let mut editor = Editor::new().unwrap();
-        editor.apply(Edit::AddVideo(file.clone())).unwrap();
+        editor.apply(Edit::AddMedia(file.clone())).unwrap();
         // A second copy: the same must hold in a clip that does not start at zero.
-        editor.apply(Edit::AddVideo(file)).unwrap();
+        editor.apply(Edit::AddMedia(file)).unwrap();
         let film = editor.film();
         let second = editor.layout().clips[1].start;
         let second = (second.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as u64;
@@ -117,8 +117,8 @@ fn reading_in_pieces_gives_the_same_sound_as_reading_at_once() {
     video_with_sound(&first, 1, sweep, 44_100, &["-c:a", "aac"]);
     video_with_sound(&second, 1, sweep, 22_050, &["-c:a", "aac", "-ac", "1"]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(first)).unwrap();
-    editor.apply(Edit::AddVideo(second)).unwrap();
+    editor.apply(Edit::AddMedia(first)).unwrap();
+    editor.apply(Edit::AddMedia(second)).unwrap();
     let film = editor.film();
 
     let whole = left(&mut film.sound(), 0, 2 * SECOND);
@@ -139,8 +139,8 @@ fn a_video_without_sound_is_silent_and_so_is_everything_past_the_end() {
     common::video(&mute, (320, 180), 30, common::H264, |_, _, _| common::RED);
     tone_video(&loud, 1, 400, 48_000, &["-c:a", "aac"]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(mute)).unwrap();
-    editor.apply(Edit::AddVideo(loud)).unwrap();
+    editor.apply(Edit::AddMedia(mute)).unwrap();
+    editor.apply(Edit::AddMedia(loud)).unwrap();
 
     let whole = left(&mut editor.film().sound(), 0, 3 * SECOND);
 
@@ -155,7 +155,7 @@ fn a_file_that_has_vanished_is_reported() {
     let file = common::folder("sound_vanished").join("tone.mp4");
     tone_video(&file, 1, 400, 48_000, &["-c:a", "aac"]);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
     let film: Film = editor.film();
     std::fs::remove_file(&file).unwrap();
 

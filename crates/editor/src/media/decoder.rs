@@ -123,6 +123,19 @@ impl Decoder {
     }
 
     pub unsafe fn on_cpu(parameters: *const ff::AVCodecParameters) -> Option<Decoder> {
+        // As many threads as FFmpeg sees fit.
+        unsafe { Self::on_cpu_with(parameters, 0) }
+    }
+
+    /// For a single picture, on the calling thread only.
+    pub unsafe fn for_picture(parameters: *const ff::AVCodecParameters) -> Option<Decoder> {
+        unsafe { Self::on_cpu_with(parameters, 1) }
+    }
+
+    unsafe fn on_cpu_with(
+        parameters: *const ff::AVCodecParameters,
+        threads: c_int,
+    ) -> Option<Decoder> {
         unsafe {
             let id = (*parameters).codec_id;
             let mut codec = null();
@@ -134,8 +147,7 @@ impl Decoder {
                 codec = ff::avcodec_find_decoder(id);
             }
             let decoder = Decoder::allocate(codec, parameters)?;
-            // As many threads as FFmpeg sees fit.
-            (*decoder.context).thread_count = 0;
+            (*decoder.context).thread_count = threads;
             decoder.start(codec)
         }
     }
@@ -169,16 +181,27 @@ impl Decoder {
             if device.is_null() {
                 return None;
             }
-            let mut decoder = Decoder::allocate(codec, parameters)?;
+            let decoder = Decoder::allocate(codec, parameters)?;
             (*decoder.context).hw_device_ctx = ff::av_buffer_ref(device);
             (*decoder.context).thread_count = 1;
             // The video keeps two pictures beyond the ones the decoder needs itself.
             (*decoder.context).extra_hw_frames = 4;
             (*decoder.context).opaque = format as c_int as usize as *mut _;
             (*decoder.context).get_format = Some(choose_format);
-            decoder.hardware = Some(name);
-            decoder.start(codec)
+            decoder.start_on_graphics_card(codec, name)
         }
+    }
+
+    /// Like `start`. The caller holds the drivers' lock, which dropping a decoder of the
+    /// graphics card takes: it counts as one only once it has started.
+    unsafe fn start_on_graphics_card(
+        self,
+        codec: *const ff::AVCodec,
+        name: &'static str,
+    ) -> Option<Decoder> {
+        let mut decoder = unsafe { self.start(codec) }?;
+        decoder.hardware = Some(name);
+        Some(decoder)
     }
 
     unsafe fn allocate(
@@ -247,5 +270,34 @@ unsafe extern "C" fn choose_format(
                 })
             })
             .unwrap_or(ff::AVPixelFormat::AV_PIX_FMT_NONE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    /// A card that refuses a video must not stop the program.
+    #[test]
+    fn a_decoder_the_graphics_card_refuses_does_not_block() {
+        let (done, finished) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _one_at_a_time = drivers::lock();
+            let refused = unsafe {
+                let h264 = ff::avcodec_find_decoder(ff::AVCodecID::AV_CODEC_ID_H264);
+                let hevc = ff::avcodec_find_decoder(ff::AVCodecID::AV_CODEC_ID_HEVC);
+                let decoder = Decoder {
+                    context: ff::avcodec_alloc_context3(h264),
+                    hardware: None,
+                };
+                // FFmpeg refuses to open a context with another codec than its own.
+                decoder.start_on_graphics_card(hevc, "injected").is_none()
+            };
+            done.send(refused).unwrap();
+        });
+
+        assert_eq!(finished.recv_timeout(Duration::from_secs(10)), Ok(true));
     }
 }

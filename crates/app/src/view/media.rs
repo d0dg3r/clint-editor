@@ -1,4 +1,4 @@
-//! Files that come into the window from outside, and how long a photo is shown.
+//! Files that come into the window from outside, and how long a photo or title card is shown.
 
 use super::{Action, MainView};
 use editor::{ClipId, ClipKind, Edit, Editor, Item, SHOWN_LENGTH};
@@ -7,10 +7,10 @@ use gpui_kit::*;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The slider for a photo's length, in seconds.
+/// The slider for the length of a photo or title card, in seconds.
 pub struct LengthSlider {
     pub state: Entity<SliderState>,
-    /// The photo whose length is being dragged, so that there is a step to end.
+    /// The clip whose length is being dragged, so that there is a step to end.
     dragged: Option<ClipId>,
     _events: Subscription,
 }
@@ -72,7 +72,7 @@ impl MainView {
         }
     }
 
-    /// Lets the slider show the length of the selected photo, however it was changed.
+    /// Lets the slider show the length of the selected clip, however it was changed.
     pub(super) fn sync_length_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The slider went away while it was held.
         let held = self.length_slider.dragged;

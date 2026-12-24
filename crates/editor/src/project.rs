@@ -1,15 +1,24 @@
 //! The project model: pure data and rules, without any media access.
 
-use crate::EditError;
+use crate::anchor::{Anchor, Split};
+use crate::framing::fills;
+use crate::look::Look;
+use crate::overlays::{self, PlacedOverlay, StoredOverlay};
+use crate::sounds::{self, Levels, PlacedSound, Sound};
+use crate::speed::Speed;
+use crate::text::TextStyle;
+use crate::texts::{self, PlacedText, StoredText};
+use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
+use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Neither trimming nor splitting leaves a clip that is shown shorter than this.
-const SHORTEST: Duration = Duration::from_millis(200);
+/// Neither trimming nor splitting leaves a clip or a sound shorter than this.
+pub(crate) const SHORTEST: Duration = Duration::from_millis(200);
 
-/// The shortest and longest time a photo can be shown.
+/// The shortest and longest time a photo or title card can be shown.
 pub const SHOWN_LENGTH: RangeInclusive<Duration> = SHORTEST..=Duration::from_secs(60);
 
 /// How long a photo is shown until the user says otherwise.
@@ -22,7 +31,20 @@ pub(crate) const PHOTO_LENGTH: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Project {
     main_track: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) texts: Vec<StoredText>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sounds: Vec<Sound>,
+    /// In their order: a later one is in front.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) overlays: Vec<StoredOverlay>,
     next_id: u64,
+    /// The aspect ratio the user chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chosen_ratio: Option<AspectRatio>,
+    /// The one the first video or photo selected, which counts until the user chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_ratio: Option<AspectRatio>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -30,13 +52,31 @@ struct Clip {
     id: ClipId,
     #[serde(flatten, deserialize_with = "kind_or_video")]
     kind: ClipKind,
-    /// The length of the whole source. A photo has none of its own: it is how long the
-    /// photo is shown, and `trim` stays empty.
+    /// The length of the whole source. A photo or title card has none of its own: it is how
+    /// long the clip is shown, and `trim` stays empty.
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
     /// The part of the source that is shown. `None` for the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trim: Option<Trim>,
+    /// The size the source's picture is meant to be seen in. `None` in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<Size>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    borders: Borders,
+    /// Quarter turns clockwise, 0 to 3.
+    #[serde(default, skip_serializing_if = "is_default")]
+    rotation: u8,
+    #[serde(default, skip_serializing_if = "Levels::is_default")]
+    levels: Levels,
+    #[serde(default)]
+    look: Look,
+    /// `Speed::Normal` for a photo or title card, which have none.
+    #[serde(default, skip_serializing_if = "is_default")]
+    speed: Speed,
+    /// The change to the clip behind. The last clip has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transition: Option<Transition>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -62,13 +102,13 @@ impl Clip {
     fn is_still(&self) -> bool {
         match self.kind {
             ClipKind::Video { .. } => false,
-            ClipKind::Photo { .. } => true,
+            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => true,
         }
     }
 
     fn set_still_length(&mut self, length: Duration) {
         // The finest the project file holds.
-        let length = Duration::from_micros(length.as_micros() as u64);
+        let length = microsecond(length);
         self.length = length.clamp(*SHOWN_LENGTH.start(), *SHOWN_LENGTH.end());
     }
 
@@ -81,7 +121,7 @@ impl Clip {
     }
 }
 
-/// One of the two ends of a clip.
+/// One of the two ends of a clip or a sound.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Edge {
     Start,
@@ -92,8 +132,26 @@ pub enum Edge {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClipKind {
-    Video { source: PathBuf },
-    Photo { source: PathBuf },
+    Video {
+        source: PathBuf,
+    },
+    Photo {
+        source: PathBuf,
+    },
+    /// Made of nothing but what it says, so there is no file that can go missing.
+    TitleCard(TitleCard),
+}
+
+/// A clip that shows only text on a background.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TitleCard {
+    /// May have several lines.
+    pub text: String,
+    #[serde(default)]
+    pub style: TextStyle,
+    /// Red, green, blue.
+    #[serde(default)]
+    pub background: [u8; 3],
 }
 
 impl ClipKind {
@@ -101,12 +159,14 @@ impl ClipKind {
     pub fn source(&self) -> Option<&Path> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 
     fn source_mut(&mut self) -> Option<&mut PathBuf> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 }
@@ -129,19 +189,66 @@ impl ClipId {
     }
 }
 
+/// Names a text for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TextId(pub(crate) u64);
+
+impl TextId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
+/// Names a sound for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SoundId(pub(crate) u64);
+
+impl SoundId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
+/// Names an overlay for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct OverlayId(pub(crate) u64);
+
+impl OverlayId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// One thing in the film that can be selected, changed and deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Clip(ClipId),
+    Text(TextId),
+    Sound(SoundId),
+    Overlay(OverlayId),
+    /// The transition from this clip to the next.
+    Transition(ClipId),
 }
 
 /// Where everything lies in film time.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
-    /// The main track, in order. The clips follow each other without gaps.
+    /// The main track, in order. The clips follow each other without gaps; during a
+    /// transition two of them overlap.
     pub clips: Vec<PlacedClip>,
+    /// In the order they were added: a later one is in front.
+    pub texts: Vec<PlacedText>,
+    /// In the order they were added.
+    pub sounds: Vec<PlacedSound>,
+    /// In their order: a later one is in front. All of them lie behind the texts.
+    pub overlays: Vec<PlacedOverlay>,
     /// The length of the film.
     pub length: Duration,
+    /// The width of the film's picture in relation to its height.
+    pub aspect_ratio: AspectRatio,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,11 +259,25 @@ pub struct PlacedClip {
     pub start: Duration,
     /// How long it is shown.
     pub length: Duration,
+    /// How loud its sound is.
+    pub levels: Levels,
     /// The part of the source that is shown, as points in the clip's content: times from the
     /// start of the source. Trimming changes this.
     pub content: Range<Duration>,
     /// The length of the whole source.
     pub source_length: Duration,
+    /// The size the source's picture is meant to be seen in, before the clip's rotation.
+    /// `None` if that was not noted.
+    pub shape: Option<Size>,
+    /// What is seen where the picture does not fill the film.
+    pub borders: Borders,
+    /// Quarter turns clockwise, 0 to 3.
+    pub rotation: u8,
+    pub look: Look,
+    /// How fast a video plays.
+    pub speed: Speed,
+    /// The change to the next clip, no longer than the two allow.
+    pub transition: Option<Transition>,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -170,14 +291,19 @@ impl PlacedClip {
     /// counts as the clip's start (ADR 0001).
     pub fn film_time(&self, point: Duration) -> Duration {
         match point.checked_sub(self.content.start) {
-            Some(into) if point < self.content.end => self.start + into,
+            Some(into) if point < self.content.end => self.start + self.film_length(into),
             _ => self.start,
         }
     }
 
     /// How much content goes by in a length of film time.
     pub fn content_length(&self, length: Duration) -> Duration {
-        length
+        self.speed.content_length(length)
+    }
+
+    /// How long it takes to show a length of content.
+    pub fn film_length(&self, content: Duration) -> Duration {
+        self.speed.film_length(content)
     }
 
     /// The film time just after the clip, where the next one starts.
@@ -199,15 +325,75 @@ impl PlacedClip {
 }
 
 impl Layout {
-    /// The clip shown at a film time. At a cut that is the clip which starts there.
+    /// The clip shown at a film time. At a cut that is the clip which starts there, and
+    /// during a transition the one that started later.
     pub fn clip_at(&self, time: Duration) -> Option<&PlacedClip> {
         self.clips
             .iter()
-            .find(|clip| time >= clip.start && time < clip.end())
+            .rfind(|clip| time >= clip.start && time < clip.end())
+    }
+
+    /// The longest transition that fits behind a clip: half of the shorter of it and the
+    /// next one. `None` for the last clip.
+    pub fn longest_transition(&self, clip: ClipId) -> Option<Duration> {
+        let index = self.clips.iter().position(|c| c.id == clip)?;
+        let next = self.clips.get(index + 1)?;
+        Some(longest(self.clips[index].length, next.length))
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&PlacedClip> {
         self.clips.iter().find(|clip| clip.id == id)
+    }
+
+    pub fn text(&self, id: TextId) -> Option<&PlacedText> {
+        self.texts.iter().find(|text| text.id == id)
+    }
+
+    pub fn sound(&self, id: SoundId) -> Option<&PlacedSound> {
+        self.sounds.iter().find(|sound| sound.id == id)
+    }
+
+    pub fn overlay(&self, id: OverlayId) -> Option<&PlacedOverlay> {
+        self.overlays.iter().find(|overlay| overlay.id == id)
+    }
+
+    /// What belongs to a clip, and is deleted with it.
+    pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
+        let texts = self.texts.iter().filter(|text| text.clip == clip);
+        let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
+        let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
+        texts
+            .map(|text| Item::Text(text.id))
+            .chain(overlays.map(|overlay| Item::Overlay(overlay.id)))
+            .chain(pinned.map(|sound| Item::Sound(sound.id)))
+            .collect()
+    }
+
+    /// Whether a clip's picture leaves part of the film's empty, so that its border setting
+    /// makes a difference. Also true where the shape of the picture is not known.
+    pub fn has_borders(&self, id: ClipId) -> bool {
+        self.has_borders_in(id, self.aspect_ratio)
+    }
+
+    /// Like `has_borders`, in a film of another shape, as an export may have.
+    pub fn has_borders_in(&self, id: ClipId, ratio: AspectRatio) -> bool {
+        let Some(clip) = self.clip(id) else {
+            return false;
+        };
+        if clip.source().is_none() {
+            return false;
+        }
+        let Some(mut shape) = clip.shape else {
+            return true;
+        };
+        if clip.rotation % 2 == 1 {
+            shape = shape.turned();
+        }
+        let (width, height) = ratio.parts();
+        !fills(
+            shape.width as f32 / shape.height as f32,
+            width as f32 / height as f32,
+        )
     }
 }
 
@@ -238,14 +424,92 @@ impl Project {
             kind,
             length,
             trim: None,
+            shape: None,
+            borders: Borders::default(),
+            rotation: 0,
+            levels: Levels::default(),
+            look: Look::default(),
+            speed: Speed::default(),
+            transition: None,
         };
         self.main_track.insert(at, clip);
         id
     }
 
+    /// Notes the shape of a new clip's picture. In a film without another video or photo
+    /// it selects the aspect ratio.
+    pub(crate) fn set_shape(&mut self, id: ClipId, shape: Size) {
+        let others =
+            (self.main_track.iter()).any(|clip| clip.id != id && clip.kind.source().is_some());
+        if let Some(index) = self.index_of(id) {
+            self.main_track[index].shape = Some(shape);
+            if !others {
+                self.first_ratio = Some(AspectRatio::nearest(shape));
+            }
+        }
+    }
+
+    fn aspect_ratio(&self) -> AspectRatio {
+        self.chosen_ratio.or(self.first_ratio).unwrap_or_default()
+    }
+
+    pub(crate) fn set_aspect_ratio(&mut self, ratio: AspectRatio) {
+        // Choosing what an existing film has already would be a step that changes nothing.
+        if ratio != self.aspect_ratio() || self.main_track.is_empty() {
+            self.chosen_ratio = Some(ratio);
+        }
+    }
+
+    /// `None` if there is no such clip.
+    pub(crate) fn set_borders(&mut self, id: ClipId, borders: Borders) -> Option<()> {
+        let index = self.index_of(id)?;
+        self.main_track[index].borders = borders;
+        Some(())
+    }
+
+    /// Turns a video or photo by a quarter clockwise. `None` if there is no such clip.
+    pub(crate) fn rotate(&mut self, id: ClipId) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        clip.kind.source()?;
+        clip.rotation = (clip.rotation + 1) % 4;
+        Some(())
+    }
+
     fn new_name(&mut self) -> ClipId {
+        ClipId(self.new_number())
+    }
+
+    /// Clips and everything else that has a name take it from the same numbers.
+    pub(crate) fn new_number(&mut self) -> u64 {
         self.next_id += 1;
-        ClipId(self.next_id)
+        self.next_id
+    }
+
+    /// The anchors of everything that has one.
+    fn anchors_mut(&mut self) -> impl Iterator<Item = &mut Anchor> {
+        let pins = self
+            .sounds
+            .iter_mut()
+            .filter_map(|sound| sound.pin.as_mut());
+        let texts = self.texts.iter_mut().map(|text| &mut text.anchor);
+        texts
+            .chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
+            .chain(pins)
+    }
+
+    /// Removes everything that belongs to a clip.
+    fn delete_anchored(&mut self, clip: ClipId) {
+        self.texts.retain(|text| text.anchor.clip() != clip);
+        self.overlays
+            .retain(|overlay| overlay.anchor.clip() != clip);
+        self.sounds
+            .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
+    }
+
+    pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].levels)
     }
 
     /// Moves one end of the part that is shown to the point `to` of the content, as far as
@@ -264,7 +528,7 @@ impl Project {
             return Some(());
         }
         // The finest the project file holds.
-        let to = Duration::from_micros(to.as_micros() as u64);
+        let to = microsecond(to);
         let mut content = clip.content();
         match edge {
             Edge::Start => {
@@ -288,12 +552,19 @@ impl Project {
         if time - shown.start < SHORTEST || shown.end() - time < SHORTEST {
             return None;
         }
-        let point = Duration::from_micros(shown.content_at(time).as_micros() as u64);
+        let point = microsecond(shown.content_at(time));
         let index = self.index_of(shown.id)?;
         let id = self.new_name();
         let first = &mut self.main_track[index];
         let mut second = first.clone();
         second.id = id;
+        let split = Split {
+            first: shown.id,
+            second: id,
+            content: shown.content.clone(),
+            at: point,
+            from_zero: first.is_still(),
+        };
         if first.is_still() {
             first.length = point;
             second.length -= point;
@@ -301,34 +572,63 @@ impl Project {
             first.show(shown.content.start..point);
             second.show(point..shown.content.end);
         }
+        first.transition = None;
+        // Both are as loud as before; the fades stay at the outer ends.
+        first.levels.fade_out = Duration::ZERO;
+        second.levels.fade_in = Duration::ZERO;
         self.main_track.insert(index + 1, second);
+        for anchor in self.anchors_mut() {
+            anchor.follow(&split);
+        }
         Some(id)
+    }
+
+    /// Whether there is nothing in the film that could be lost.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.main_track.is_empty()
+            && self.texts.is_empty()
+            && self.sounds.is_empty()
+            && self.overlays.is_empty()
     }
 
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.main_track.iter().filter_map(|clip| clip.kind.source())
+        let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());
+        clips
+            .chain(self.sound_sources())
+            .chain(self.overlay_sources())
     }
 
-    /// Every use of the original `from` now uses `to`. The lengths stay as they are.
-    pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
+    /// Whether the original is used for a clip or an overlay, and so must have a picture.
+    pub(crate) fn needs_picture(&self, source: &Path) -> bool {
+        self.is_photo(source).is_some()
+    }
+
+    /// Every use of the original `from` now uses `to`; clips take its picture's shape, which
+    /// a sound has none of. The lengths stay as they are.
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Option<Size>) {
         for clip in &mut self.main_track {
             if let Some(source) = clip.kind.source_mut()
                 && source == from
             {
                 *source = to.to_owned();
+                clip.shape = shape;
             }
         }
+        self.relocate_sounds(from, to);
+        self.relocate_overlays(from, to, shape);
     }
 
     /// `None` if there is no such clip.
     pub(crate) fn delete_clip(&mut self, id: ClipId) -> Option<()> {
         let index = self.index_of(id)?;
         self.main_track.remove(index);
+        self.delete_anchored(id);
+        self.end_without_transition();
         Some(())
     }
 
-    /// Sets how long a photo is shown, within `SHOWN_LENGTH`. A video's length is its own.
+    /// Sets how long a photo or title card is shown, within `SHOWN_LENGTH`. A video's length is its own.
     pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Result<(), EditError> {
         let index = self.index_of(id).ok_or(EditError::Gone)?;
         let clip = &mut self.main_track[index];
@@ -339,12 +639,15 @@ impl Project {
         Ok(())
     }
 
-    /// What the clips that use this original are.
-    pub(crate) fn kind_of(&self, source: &Path) -> Option<&ClipKind> {
-        self.main_track
-            .iter()
-            .map(|clip| &clip.kind)
-            .find(|kind| kind.source() == Some(source))
+    /// Whether this original is used as a photo rather than a video. `None` if neither
+    /// a clip nor an overlay uses it.
+    pub(crate) fn is_photo(&self, source: &Path) -> Option<bool> {
+        let kinds = self.main_track.iter().map(|clip| &clip.kind);
+        let clip = kinds
+            .filter(|kind| kind.source() == Some(source))
+            .map(|kind| matches!(kind, ClipKind::Photo { .. }))
+            .next();
+        clip.or_else(|| self.overlay_is_photo(source))
     }
 
     /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
@@ -352,6 +655,83 @@ impl Project {
         let index = self.index_of(id)?;
         let clip = self.main_track.remove(index);
         self.main_track.insert(to.min(self.main_track.len()), clip);
+        self.end_without_transition();
+        Some(())
+    }
+
+    /// A clip that has become the last one loses its transition, so that it does not turn
+    /// up again when a clip is added behind.
+    fn end_without_transition(&mut self) {
+        if let Some(last) = self.main_track.last_mut() {
+            last.transition = None;
+        }
+    }
+
+    /// Chooses how a clip changes into the next, or takes that away. The length is kept
+    /// within `TRANSITION_LENGTH`; what the two clips allow is decided by `layout`.
+    pub(crate) fn set_transition(
+        &mut self,
+        id: ClipId,
+        transition: Option<Transition>,
+    ) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        if transition.is_some() && index + 1 == self.main_track.len() {
+            return Err(EditError::NoClip);
+        }
+        self.main_track[index].transition = transition.map(|mut transition| {
+            let (min, max) = (*TRANSITION_LENGTH.start(), *TRANSITION_LENGTH.end());
+            let length = transition.length.clamp(min, max);
+            // The finest the project file holds.
+            transition.length = microsecond(length);
+            transition
+        });
+        Ok(())
+    }
+
+    pub(crate) fn set_transition_kind(
+        &mut self,
+        id: ClipId,
+        kind: TransitionKind,
+    ) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        let mut transition = self.main_track[index].transition.unwrap_or_default();
+        transition.kind = kind;
+        self.set_transition(id, Some(transition))
+    }
+
+    /// The same film with a cut wherever it has a transition.
+    pub(crate) fn without_transitions(&self) -> Project {
+        let mut project = self.clone();
+        for clip in &mut project.main_track {
+            clip.transition = None;
+        }
+        project
+    }
+
+    /// Lets a video play slower or faster. `None` if there is no video with this name.
+    pub(crate) fn set_speed(&mut self, id: ClipId, speed: Speed) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        if clip.is_still() {
+            return None;
+        }
+        clip.speed = speed;
+        Some(())
+    }
+
+    /// How a clip looks, to change it. `None` if there is no such clip.
+    pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].look)
+    }
+
+    /// `None` if there is no title card with this name.
+    pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
+        let index = self.index_of(id)?;
+        match &mut self.main_track[index].kind {
+            ClipKind::TitleCard(old) => *old = card,
+            _ => return None,
+        }
         Some(())
     }
 
@@ -365,26 +745,64 @@ impl Project {
     }
 
     pub(crate) fn layout(&self) -> Layout {
-        let mut layout = Layout::default();
-        for clip in &self.main_track {
+        let mut layout = Layout {
+            aspect_ratio: self.aspect_ratio(),
+            ..Layout::default()
+        };
+        let length_of = |clip: &Clip| {
             let content = clip.content();
-            let length = content.end - content.start;
+            clip.speed.film_length(content.end - content.start)
+        };
+        let mut start = Duration::ZERO;
+        for (index, clip) in self.main_track.iter().enumerate() {
+            let length = length_of(clip);
+            let transition = self.main_track.get(index + 1).and_then(|next| {
+                let mut transition = clip.transition?;
+                transition.length = transition.length.min(longest(length, length_of(next)));
+                Some(transition)
+            });
             layout.clips.push(PlacedClip {
                 id: clip.id,
                 kind: clip.kind.clone(),
-                start: layout.length,
+                start,
                 length,
-                content,
+                content: clip.content(),
                 source_length: clip.length,
+                shape: clip.shape,
+                borders: clip.borders,
+                rotation: clip.rotation % 4,
+                levels: clip.levels.within(length),
+                look: clip.look,
+                speed: clip.speed,
+                transition,
             });
-            layout.length += length;
+            layout.length = start + length;
+            start = layout.length - transition.map_or(Duration::ZERO, |t| t.length);
         }
+        layout.texts = texts::place(&self.texts, &layout);
+        layout.sounds = sounds::place(&self.sounds, &layout);
+        layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }
 }
 
+/// The longest transition between two clips of these lengths.
+fn longest(before: Duration, after: Duration) -> Duration {
+    before.min(after) / 2
+}
+
+/// Left out of the project file.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// The finest the project file holds.
+pub(crate) fn microsecond(time: Duration) -> Duration {
+    Duration::from_micros(time.as_micros() as u64)
+}
+
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.
-mod microseconds {
+pub(crate) mod microseconds {
     use serde::{Deserialize as _, Deserializer, Serializer};
     use std::time::Duration;
 

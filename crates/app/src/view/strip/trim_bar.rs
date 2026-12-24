@@ -3,7 +3,7 @@
 //! back. It has handles of its own and a playhead, and a click in it seeks.
 
 use super::trim::Place;
-use super::{Scale, clip_name, seconds};
+use super::{Scale, clip_name, is_low, seconds};
 use crate::view::{MARGIN, MainView};
 use editor::{ClipKind, Edge, Item, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
@@ -11,6 +11,7 @@ use gpui_kit::*;
 use std::time::Duration;
 
 const HEIGHT: Pixels = px(46.);
+const LOW_HEIGHT: Pixels = px(32.);
 /// The column with the clip's name and length, and the space behind it.
 const LABEL: Pixels = px(96.);
 const SPACE: Pixels = px(12.);
@@ -69,15 +70,17 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        // A photo has nothing trimmed away that could be brought back.
+        // A photo or title card has nothing trimmed away that could be brought back.
         let clip = self
             .selected_clip()
-            .filter(|clip| !matches!(clip.kind, ClipKind::Photo { .. }))?;
+            .filter(|clip| matches!(clip.kind, ClipKind::Video { .. }))?;
         let (scale, width) = scale_of(&clip, window);
+        let height = if is_low(window) { LOW_HEIGHT } else { HEIGHT };
         let tiles = self.strip.thumbnails.tiles(
-            &clip.kind,
+            &clip,
             Duration::ZERO..clip.source_length,
-            (width, HEIGHT),
+            (width, height),
+            px(0.)..width,
             scale,
             window,
         );
@@ -96,7 +99,8 @@ impl MainView {
 
         let kept_width = (to - from).max(NARROWEST);
         let place = Place {
-            reach: scale,
+            // The bar is laid out in the source's time, and a drag is read as film time.
+            reach: scale.of_film(&clip),
             strip,
             width: kept_width,
         };
@@ -113,16 +117,19 @@ impl MainView {
             .child(self.trim_handle(&clip, Edge::End, place, cx));
 
         // While an end is moved the playhead stands on it.
-        let point = match self.strip.trimming.filter(|held| held.clip == clip.id) {
+        let point = match self
+            .strip
+            .trimming
+            .filter(|held| held.item == Item::Clip(clip.id))
+        {
             Some(held) => Some(match held.edge {
-                Edge::Start => clip.content.start,
-                Edge::End => clip.content.end,
+                Some(Edge::End) => clip.content.end,
+                _ => clip.content.start,
             }),
-            None => self
-                .layout
-                .clip_at(self.playhead)
-                .filter(|shown| shown.id == clip.id)
-                .map(|shown| shown.content_at(self.playhead)),
+            // Also while another clip changes into this one or out of it.
+            None => (clip.start..clip.end())
+                .contains(&self.playhead)
+                .then(|| clip.content_at(self.playhead)),
         };
         let playhead = point.map(|point| {
             div()
@@ -138,7 +145,7 @@ impl MainView {
             .id("trim-source")
             .relative()
             .w(width)
-            .h(HEIGHT)
+            .h(height)
             .bg(black())
             .cursor_pointer()
             .child(
@@ -159,18 +166,21 @@ impl MainView {
                 }),
             )
             .on_drag(ScrubSource, |_, _, _, cx| cx.new(|_| ScrubSource));
+        // A low bar has room for the name only.
+        let length = (!is_low(window)).then(|| {
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(seconds(clip.length))
+        });
         let label = div()
             .w(LABEL)
             .flex_none()
             .flex()
             .flex_col()
+            .justify_center()
             .text_sm()
             .child(div().truncate().child(clip_name(&clip)))
-            .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(seconds(clip.length)),
-            );
+            .children(length);
         Some(div().flex().gap(SPACE).child(label).child(source))
     }
 }

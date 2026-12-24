@@ -6,6 +6,7 @@ use std::collections::VecDeque;
 use std::ffi::c_int;
 use std::path::Path;
 use std::ptr::{null, null_mut};
+use std::time::Duration;
 
 /// Samples per second and channel of everything the editor mixes.
 pub const SAMPLE_RATE: u32 = 48_000;
@@ -18,6 +19,11 @@ const READ_ON: i64 = SAMPLE_RATE as i64;
 const RUN_UP: f64 = 0.3;
 /// A jump in the timestamps longer than this many seconds is kept as silence or cut.
 const JUMP: f64 = 0.02;
+/// The longest jump ahead that is filled with silence at once. What lies behind a longer
+/// one is put aside until it is read: timestamps can say hours, or nonsense.
+const LONGEST_SILENCE: i64 = 10 * SAMPLE_RATE as i64;
+/// Timestamps beyond this many samples count as this.
+const LAST_SAMPLE: i64 = i64::MAX / 4;
 /// After this many failures in a row the rest of the file counts as unreadable.
 const MAX_ERRORS: u32 = 100;
 
@@ -37,9 +43,13 @@ pub struct Audio {
     /// Decoded samples, interleaved; the first one is at `start`.
     buffer: VecDeque<f32>,
     start: i64,
+    /// Decoded samples behind a long jump, and the sample they begin at.
+    later: Option<(i64, Vec<f32>)>,
     /// The time of the next input sample, unknown right after a seek.
     next_time: Option<f64>,
     ended: bool,
+    #[cfg(test)]
+    seeks: u32,
 }
 
 // The FFmpeg objects are owned by this value alone and have no thread affinity.
@@ -55,7 +65,14 @@ impl Audio {
             if index < 0 {
                 return None;
             }
-            let video = find(ff::AVMediaType::AVMEDIA_TYPE_VIDEO);
+            let mut video = find(ff::AVMediaType::AVMEDIA_TYPE_VIDEO);
+            // The cover of a piece of music is no video to keep step with.
+            if video >= 0 {
+                let stream = &**(*input.0).streams.add(video as usize);
+                if stream.disposition & ff::AV_DISPOSITION_ATTACHED_PIC as c_int != 0 {
+                    video = -1;
+                }
+            }
             let stream = &**(*input.0).streams.add(index as usize);
             let unit = ff::av_q2d(stream.time_base);
             // Sound and picture are placed by the same clock, the one of the file.
@@ -84,8 +101,11 @@ impl Audio {
                 origin,
                 buffer: VecDeque::new(),
                 start: 0,
+                later: None,
                 next_time: None,
                 ended: false,
+                #[cfg(test)]
+                seeks: 0,
                 input,
             };
             if ff::avcodec_parameters_to_context(audio.decoder, stream.codecpar) < 0 {
@@ -96,15 +116,56 @@ impl Audio {
         }
     }
 
+    /// How long the sound lasts, counted from position zero. `None` if the file does not
+    /// say.
+    pub fn length(&self) -> Option<Duration> {
+        let seconds = unsafe {
+            let format = &*self.input.0;
+            let stream = &**format.streams.add(self.stream as usize);
+            if stream.duration > 0 {
+                let late = match stream.start_time {
+                    ff::AV_NOPTS_VALUE => 0.0,
+                    start => start as f64 * self.unit - self.origin,
+                };
+                stream.duration as f64 * self.unit + late
+            } else {
+                format.duration.max(0) as f64 / f64::from(ff::AV_TIME_BASE)
+            }
+        };
+        (seconds > 0.0).then(|| Duration::from_micros((seconds * 1e6).round() as u64))
+    }
+
+    /// Whether the file could not be read, so that sound is missing from what was added.
+    pub fn failed(&self) -> bool {
+        self.input.failed()
+    }
+
     /// Adds the sound from `position` on, counted in samples from where the video begins,
     /// to `out`. Where the file has no sound, `out` stays as it is.
     pub fn add(&mut self, position: i64, out: &mut [f32]) {
         let wanted = (out.len() / CHANNELS) as i64;
-        let end = |audio: &Audio| audio.start + (audio.buffer.len() / CHANNELS) as i64;
-        if position < self.start || position > end(self) + READ_ON {
+        let reach = match &self.later {
+            Some((at, samples)) => at + (samples.len() / CHANNELS) as i64,
+            None => self.end(),
+        };
+        // Behind the end of the sound there is nothing to look for again.
+        let over = self.ended && self.next_time.is_some() && position >= reach;
+        if position < self.start || (position > reach + READ_ON && !over) {
             self.seek(position);
         }
-        while !self.ended && (self.next_time.is_none() || end(self) < position + wanted) {
+        loop {
+            if let Some((at, _)) = self.later {
+                // Silent up to there.
+                if at >= position + wanted {
+                    break;
+                }
+                let (at, samples) = self.later.take().expect("just seen");
+                self.start = at;
+                self.buffer = samples.into();
+            }
+            if self.ended || (self.next_time.is_some() && self.end() >= position + wanted) {
+                break;
+            }
             self.decode();
             self.forget(position);
         }
@@ -115,6 +176,16 @@ impl Audio {
                 *out += sample;
             }
         }
+    }
+
+    /// The sample behind the last one in the buffer.
+    fn end(&self) -> i64 {
+        self.start + (self.buffer.len() / CHANNELS) as i64
+    }
+
+    /// Whether there is no sound at `position` or after it.
+    pub fn is_over(&self, position: i64) -> bool {
+        self.ended && self.later.is_none() && position >= self.end()
     }
 
     /// Drops the samples before `position`.
@@ -132,6 +203,10 @@ impl Audio {
     }
 
     fn seek_to(&mut self, time: f64) {
+        #[cfg(test)]
+        {
+            self.seeks += 1;
+        }
         unsafe {
             ff::av_seek_frame(
                 self.input.0,
@@ -144,6 +219,7 @@ impl Audio {
         }
         self.buffer.clear();
         self.start = 0;
+        self.later = None;
         self.next_time = None;
         self.ended = false;
     }
@@ -206,8 +282,11 @@ impl Audio {
                 }
                 self.resampling = format;
             }
-            let at =
-                |time: f64, origin: f64| ((time - origin) * f64::from(SAMPLE_RATE)).round() as i64;
+            let at = |time: f64, origin: f64| {
+                let sample = ((time - origin) * f64::from(SAMPLE_RATE)).round() as i64;
+                sample.clamp(-LAST_SAMPLE, LAST_SAMPLE)
+            };
+            let mut after_long_jump = None;
             match (self.next_time, time) {
                 // The first frame after a seek says where the buffer begins.
                 (None, time) => {
@@ -215,8 +294,13 @@ impl Audio {
                 }
                 // A hole in the file stays silent; an overlap is cut off.
                 (Some(_), Some(time)) if jumped => {
-                    let length = (at(time, self.origin) - self.start).max(0) as usize;
-                    self.buffer.resize(length * CHANNELS, 0.0);
+                    let there = at(time, self.origin);
+                    if there - self.end() > LONGEST_SILENCE {
+                        after_long_jump = Some(there);
+                    } else {
+                        let length = (there - self.start).max(0) as usize;
+                        self.buffer.resize(length * CHANNELS, 0.0);
+                    }
                 }
                 _ => {}
             }
@@ -240,7 +324,10 @@ impl Audio {
                 (*frame).nb_samples,
             );
             converted.truncate(made.max(0) as usize * CHANNELS);
-            self.buffer.extend(converted);
+            match after_long_jump {
+                Some(there) => self.later = Some((there, converted)),
+                None => self.buffer.extend(converted),
+            }
         }
     }
 
@@ -283,5 +370,82 @@ impl Drop for Audio {
             ff::av_packet_free(&mut self.packet);
             ff::avcodec_free_context(&mut self.decoder);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    /// A second of tone, then a second more whose timestamps say it comes `jump` later.
+    fn tone_with_a_jump(name: &str, jump: u32) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("clint-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{name}.mka"));
+        let ffmpeg = Path::new(env!("FFMPEG_DIR")).join("bin");
+        let status = Command::new(ffmpeg.join("ffmpeg"))
+            .env("LD_LIBRARY_PATH", Path::new(env!("FFMPEG_DIR")).join("lib"))
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi"])
+            .args(["-i", "sine=frequency=440:sample_rate=48000:duration=2"])
+            .args(["-af", &format!("asetpts='PTS+gte(T,1)*{jump}/TB'")])
+            .args(["-c:a", "pcm_s16le", "-y"])
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        file
+    }
+
+    #[test]
+    fn a_long_jump_in_the_timestamps_takes_no_memory() {
+        const JUMP: u32 = 200;
+        let file = tone_with_a_jump("jump", JUMP);
+        let mut audio = Audio::open(&file).unwrap();
+        let second = SAMPLE_RATE as usize;
+        let mut largest = 0;
+        let mut loud = Vec::new();
+        for at in 0..JUMP + 3 {
+            let mut out = vec![0.0; second * CHANNELS];
+            audio.add(i64::from(at) * i64::from(SAMPLE_RATE), &mut out);
+            largest = largest.max(audio.buffer.capacity());
+            // The jump does not fall exactly on a second: a few samples do not count.
+            if out.iter().filter(|sample| sample.abs() > 0.05).count() > second / 2 {
+                loud.push(at);
+            }
+        }
+        // Windows deletes no file that is open.
+        drop(audio);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+
+        // The sound behind the jump is still where its timestamps say.
+        assert_eq!(loud, [0, JUMP + 1]);
+        assert!(largest < 20 * second * CHANNELS, "{largest}");
+    }
+
+    #[test]
+    fn reading_past_the_end_of_the_sound_does_not_seek_again() {
+        let file = tone_with_a_jump("past_the_end", 0);
+        let mut audio = Audio::open(&file).expect("the file has sound");
+        let rate = i64::from(SAMPLE_RATE);
+        let mut out = vec![0.0; 4800 * CHANNELS];
+        // Longer than the sound lasts, in the pieces a film is mixed in.
+        for second in 0..3 {
+            audio.add(second * rate, &mut out);
+        }
+        audio.add(5 * rate, &mut out);
+        let seeks = audio.seeks;
+
+        for second in 6..20 {
+            audio.add(second * rate, &mut out);
+        }
+        assert_eq!(audio.seeks, seeks);
+
+        // Back into the sound, it is there again.
+        out.fill(0.0);
+        audio.add(rate / 2, &mut out);
+        assert!(out.iter().any(|sample| sample.abs() > 0.05));
+        drop(audio);
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 }
