@@ -5,7 +5,7 @@ use crate::anchor::{Anchor, lanes, microsecond};
 use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microseconds};
 use crate::text::{Setting, TextStyle};
 use serde::{Deserialize, Serialize};
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
 /// How much smaller or larger than its style a text can be made.
@@ -107,20 +107,29 @@ impl PlacedText {
 
     /// How opaque it is at a film time, from 0 to 1. 0 outside of it.
     pub fn opacity_at(&self, time: Duration) -> f32 {
-        if time < self.start || time >= self.end() {
-            return 0.0;
-        }
-        let part = |time: Duration, of: Duration| {
-            if time >= of {
-                1.0
-            } else {
-                time.as_secs_f32() / of.as_secs_f32()
-            }
-        };
-        let appearing = part(time - self.start, self.text.fade_in);
-        let leaving = part(self.end() - time, self.text.fade_out);
-        self.text.opacity as f32 / 100.0 * appearing.min(leaving)
+        let fades = (self.text.fade_in, self.text.fade_out);
+        self.text.opacity as f32 / 100.0 * faded(self.start..self.end(), fades, time)
     }
+}
+
+/// How far something that is shown over `shown` has faded in and not yet out at a film
+/// time, from 0 to 1. 0 outside of it.
+pub(crate) fn faded(
+    shown: Range<Duration>,
+    (fade_in, fade_out): (Duration, Duration),
+    time: Duration,
+) -> f32 {
+    if !shown.contains(&time) {
+        return 0.0;
+    }
+    let part = |time: Duration, of: Duration| {
+        if time >= of {
+            1.0
+        } else {
+            time.as_secs_f32() / of.as_secs_f32()
+        }
+    };
+    part(time - shown.start, fade_in).min(part(shown.end - time, fade_out))
 }
 
 /// The texts in the order they were added, which is from back to front.

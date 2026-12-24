@@ -11,6 +11,7 @@ mod import;
 mod look;
 mod media;
 mod mix;
+mod overlays;
 mod playback;
 mod project;
 mod project_file;
@@ -33,9 +34,11 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
+pub use overlays::{Corner, OVERLAY_SIZE, Overlay, Place, PlacedOverlay};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{
-    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId, TextId, TitleCard,
+    ClipId, ClipKind, Edge, Item, Layout, OverlayId, PlacedClip, SHOWN_LENGTH, SoundId, TextId,
+    TitleCard,
 };
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
@@ -50,6 +53,7 @@ use history::History;
 use media::audio::Audio;
 use media::decoder::Devices;
 use media::video::Video;
+use overlays::Material;
 use project::{PHOTO_LENGTH, Project};
 use render::Renderer;
 use saver::Saver;
@@ -92,6 +96,18 @@ pub enum Edit {
     SetText { text: TextId, to: Text },
     /// Lets a text start at another film time. It belongs to the clip there afterwards.
     MoveText { text: TextId, to: Duration },
+    /// Lays a video or image over the film from a film time on. It belongs to the clip
+    /// there.
+    AddOverlay { path: PathBuf, at: Duration },
+    /// Gives an overlay another place, size, length, opacity, fades or volume.
+    SetOverlay { overlay: OverlayId, to: Overlay },
+    /// Lets an overlay start at another film time. It belongs to the clip there
+    /// afterwards.
+    MoveOverlay { overlay: OverlayId, to: Duration },
+    /// Puts an overlay in front of the next one that shares time with it.
+    RaiseOverlay { overlay: OverlayId },
+    /// Puts an overlay behind the previous one that shares time with it.
+    LowerOverlay { overlay: OverlayId },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -150,7 +166,7 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
-    /// There is no clip that a text could belong to.
+    /// There is no clip that a text or overlay could belong to.
     NoClip,
 }
 
@@ -367,6 +383,51 @@ impl Editor {
                 self.project.delete_text(text).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::AddOverlay { path, at } => {
+                // Without a clip there is no use opening the file.
+                if self.project.layout().clips.is_empty() {
+                    return Err(EditError::NoClip);
+                }
+                let (kind, length, shape) = self.import(&path)?;
+                let material = Material {
+                    photo: matches!(kind, ClipKind::Photo { .. }),
+                    source: kind.source().expect("imported from a file").to_owned(),
+                    length,
+                    shape,
+                };
+                let id = self.project.add_overlay(at, material);
+                Ok(Some(Item::Overlay(id.ok_or(EditError::NoClip)?)))
+            }
+            Edit::SetOverlay { overlay, to } => {
+                self.project
+                    .set_overlay(overlay, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveOverlay { overlay, to } => {
+                self.project
+                    .move_overlay(overlay, to)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::RaiseOverlay { overlay } => {
+                self.project
+                    .restack_overlay(overlay, true)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::LowerOverlay { overlay } => {
+                self.project
+                    .restack_overlay(overlay, false)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Overlay(overlay)) => {
+                self.project
+                    .delete_overlay(overlay)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
             Edit::AddSound { path, at } => {
                 let (path, length) = self.import_sound(&path)?;
                 let id = self.project.add_sound(path, length, at);
@@ -476,7 +537,7 @@ impl Editor {
     /// Whether `by` can be used for the original `original`: opened as what that is used
     /// as in the film. The opened video or photo, or `None` for a sound.
     fn can_replace(&self, original: &Path, by: &Path) -> Result<Option<Video>, EditError> {
-        if !self.project.has_clip_of(original) {
+        if !self.project.needs_picture(original) {
             self.open_sound(by)?;
             return Ok(None);
         }
@@ -549,8 +610,8 @@ impl Editor {
 
     /// Whether `video` can stand in for the original `source`.
     fn same_kind(&self, source: &Path, video: &Video) -> bool {
-        let kind = self.project.kind_of(source);
-        kind.is_none_or(|kind| matches!(kind, ClipKind::Photo { .. }) == video.is_photo())
+        let photo = self.project.is_photo(source);
+        photo.is_none_or(|photo| photo == video.is_photo())
     }
 
     /// A maker of small pictures of sources, to be used on another thread.

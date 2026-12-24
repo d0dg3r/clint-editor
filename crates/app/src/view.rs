@@ -3,10 +3,12 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 mod framing;
+mod handles;
 pub mod keys;
 mod levels;
 mod look;
 mod media;
+mod overlay;
 mod panel;
 mod preview;
 mod project;
@@ -53,6 +55,8 @@ pub struct MainView {
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
     texts: text::TextControls,
+    overlays: overlay::OverlayControls,
+    handles: handles::Handles,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
     message: Option<String>,
@@ -76,6 +80,11 @@ enum Action {
     AddFiles {
         paths: Vec<PathBuf>,
         playhead: Duration,
+    },
+    /// Lays videos and images over the film, from the film time `at` on.
+    AddOverlays {
+        paths: Vec<PathBuf>,
+        at: Duration,
     },
     /// Lays the sound of files over the film, from the film time `at` on.
     AddSounds {
@@ -152,6 +161,8 @@ impl MainView {
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
             texts: text::TextControls::new(window, cx),
+            overlays: overlay::OverlayControls::new(window, cx),
+            handles: handles::Handles::default(),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
             message,
@@ -237,6 +248,7 @@ impl MainView {
             Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
             Some(Item::Text(id)) => !self.layout.texts.iter().any(|text| text.id == id),
             Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
+            Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
             None => false,
         };
         if gone {
@@ -406,7 +418,7 @@ impl MainView {
         if let Some(item) = self.selection {
             let attached = match item {
                 Item::Clip(id) => self.layout.anchored_to(id).len(),
-                Item::Text(_) | Item::Sound(_) => 0,
+                Item::Text(_) | Item::Sound(_) | Item::Overlay(_) => 0,
             };
             self.apply(Edit::Delete(item), window, cx);
             if attached > 0 && self.message.is_none() && !self.busy {
@@ -484,6 +496,19 @@ impl MainView {
             async move {
                 let paths = chosen.await?;
                 Ok((!paths.is_empty()).then_some(Action::AddSounds { paths, at }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn choose_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddOverlays { paths, at }))
             },
             window,
             cx,
@@ -595,6 +620,7 @@ impl MainView {
                 text.map(|text| text.start)
             }
             Item::Sound(_) => None,
+            Item::Overlay(id) => self.layout.overlay(id).map(|overlay| overlay.start),
         };
         if let Some(start) = start {
             self.set_playhead(start, window, cx);
@@ -622,6 +648,10 @@ impl MainView {
             .label(t!("text").into_owned())
             .disabled(!idle || self.layout.clips.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.add_text(window, cx)));
+        let overlay = Button::new("add-overlay")
+            .label(t!("overlay").into_owned())
+            .disabled(!idle || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.choose_overlays(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -648,6 +678,7 @@ impl MainView {
             .child(add_sound)
             .child(title_card)
             .child(text)
+            .child(overlay)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
@@ -712,6 +743,7 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::AddFiles { paths, playhead } => {
             report(editor.add_files(&paths, playhead), &mut outcome)
         }
+        Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
@@ -771,6 +803,7 @@ impl Render for MainView {
         }
         self.sync_title_card(window, cx);
         self.sync_text(window, cx);
+        self.sync_overlay(window, cx);
         self.sync_length_slider(window, cx);
         self.sync_level_sliders(window, cx);
         let middle = div()
@@ -778,7 +811,7 @@ impl Render for MainView {
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.preview_with_text(cx))
+            .child(self.preview_with_handles(cx))
             .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
@@ -793,10 +826,10 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
-            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_text(window, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.release_text(window, cx)),
+                cx.listener(|this, _, window, cx| this.release_held(window, cx)),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))

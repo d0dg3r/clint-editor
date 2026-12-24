@@ -148,12 +148,26 @@ impl Frame {
         }
     }
 
-    /// Converts to yuv420p, unless the renderer can take the layout as it is.
+    /// Whether parts of the picture can be transparent.
+    pub(crate) fn has_alpha(&self) -> bool {
+        unsafe {
+            let format = std::mem::transmute::<i32, ff::AVPixelFormat>(self.format());
+            let description = ff::av_pix_fmt_desc_get(format);
+            !description.is_null() && (*description).flags & ff::AV_PIX_FMT_FLAG_ALPHA as u64 != 0
+        }
+    }
+
+    /// Converts to yuv420p, or yuva420p to keep transparency, unless the renderer can take the layout as it is.
     pub fn into_renderable(self) -> Option<Frame> {
         use ff::AVPixelFormat::*;
-        let direct = [AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUVJ420P, AV_PIX_FMT_NV12]
-            .iter()
-            .any(|&format| format as i32 == self.format());
+        let direct = [
+            AV_PIX_FMT_YUV420P,
+            AV_PIX_FMT_YUVJ420P,
+            AV_PIX_FMT_NV12,
+            AV_PIX_FMT_YUVA420P,
+        ]
+        .iter()
+        .any(|&format| format as i32 == self.format());
         // Negative strides (bottom-up pictures) are straightened by the conversion too.
         if direct && unsafe { (*self.0).linesize[0] } > 0 {
             return Some(self);
@@ -202,7 +216,7 @@ impl Frame {
         }
     }
 
-    /// A yuv420p copy in the given size, and in other primary colours if asked for.
+    /// A yuv420p or yuva420p copy in the given size, and in other primary colours if asked for.
     fn converted(
         &self,
         width: u32,
@@ -216,7 +230,11 @@ impl Frame {
             if ff::av_frame_copy_props(out, self.0) < 0 {
                 return None;
             }
-            (*out).format = AV_PIX_FMT_YUV420P as i32;
+            (*out).format = if self.has_alpha() {
+                AV_PIX_FMT_YUVA420P as i32
+            } else {
+                AV_PIX_FMT_YUV420P as i32
+            };
             (*out).width = width as i32;
             (*out).height = height as i32;
             if let Some(primaries) = primaries {
@@ -268,14 +286,17 @@ impl Frame {
         self.format() == ff::AVPixelFormat::AV_PIX_FMT_NV12 as i32
     }
 
-    /// Y, U, V for yuv420p; Y, UV for NV12. Only for a renderable frame.
+    /// Y, U, V for yuv420p, and A for yuva420p; Y, UV for NV12. Only for a renderable frame.
     pub fn planes(&self) -> Vec<Plane<'_>> {
         let (width, height) = self.size();
         let half = (width.div_ceil(2), height.div_ceil(2));
+        let full = ((width, height), 1);
         let layout: &[((u32, u32), u32)] = if self.interleaved_chroma() {
-            &[((width, height), 1), (half, 2)]
+            &[full, (half, 2)]
+        } else if self.format() == ff::AVPixelFormat::AV_PIX_FMT_YUVA420P as i32 {
+            &[full, (half, 1), (half, 1), full]
         } else {
-            &[((width, height), 1), (half, 1), (half, 1)]
+            &[full, (half, 1), (half, 1)]
         };
         layout
             .iter()

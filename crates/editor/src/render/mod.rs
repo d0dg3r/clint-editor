@@ -67,6 +67,10 @@ struct Layer {
     number: u32,
     /// Width per height of the part of the picture that is within the film.
     seen: f32,
+    opacity: f32,
+    /// Whether what is transparent in the picture lets through what lies behind it.
+    alpha: u32,
+    pad: [u32; 2],
 }
 
 /// The picture of a clip and how it is to be drawn.
@@ -79,6 +83,17 @@ pub(crate) struct Source<'a> {
     pub(crate) look: Look,
     /// Which picture of the source this is, for grain and scratches.
     pub(crate) number: u64,
+}
+
+/// The picture of an overlay: laid whole into a rectangle, see through where it is
+/// transparent.
+pub(crate) struct Laid<'a> {
+    pub(crate) frame: &'a Frame,
+    pub(crate) orientation: Orientation,
+    /// Left, top, width and height as fractions of the film.
+    pub(crate) rect: [f32; 4],
+    /// From 0 to 1.
+    pub(crate) opacity: f32,
 }
 
 pub struct Renderer {
@@ -121,13 +136,10 @@ impl Renderer {
             .or_else(|_| open_device(wgpu::Backends::all()))
             .map_err(RenderError::NoGraphics)?;
         let module = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
-        let picture_pipeline = pipeline(&device, &module, None);
+        let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let picture_pipeline = pipeline(&device, &module, blend);
         let module = device.create_shader_module(wgpu::include_wgsl!("over.wgsl"));
-        let over = pipeline(
-            &device,
-            &module,
-            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-        );
+        let over = pipeline(&device, &module, blend);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -168,12 +180,13 @@ impl Renderer {
     }
 
     /// The film picture in `size`: the source in its middle on the background, whole or
-    /// cropped to fill it, with its borders where it leaves room, and the text layers on
-    /// top in their order, each with its opacity.
+    /// cropped to fill it, with its borders where it leaves room, the overlays on it and
+    /// the text layers on top, both in their order, each with its opacity.
     pub(crate) fn compose(
         &self,
         background: [u8; 3],
         source: Option<Source<'_>>,
+        overlays: &[Laid<'_>],
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
@@ -203,13 +216,31 @@ impl Renderer {
             let cover = filled || borders == Borders::Crop;
             let draw = |cover| {
                 let rect = place(shape, cover, size);
-                self.layer(frame, orientation, rect, look, number, size)
+                self.layer(frame, orientation, rect, look, number, size, None)
             };
             layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
                 behind = Some(draw(true));
             }
         }
+        let overlays = overlays
+            .iter()
+            .map(|overlay| {
+                let (width, height) = overlay.frame.size();
+                if !fits(width, height) {
+                    return Err(RenderError::UnsupportedSize);
+                }
+                Ok(self.layer(
+                    overlay.frame,
+                    overlay.orientation,
+                    overlay.rect,
+                    Look::default(),
+                    0,
+                    size,
+                    Some(overlay.opacity),
+                ))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let texts = texts
             .iter()
             .map(|&(text, opacity)| {
@@ -263,7 +294,7 @@ impl Renderer {
             if let Some(backdrop) = &backdrop {
                 self.draw_backdrop(&mut pass, backdrop);
             }
-            if let Some(bind_group) = &layer {
+            for bind_group in layer.iter().chain(&overlays) {
                 pass.set_pipeline(&gpu.pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.draw(0..4, 0..1);
@@ -314,6 +345,9 @@ impl Renderer {
     }
 
     /// Uploads a frame and describes how to draw it into `rect`, fractions of the film.
+    /// `overlay` is the opacity of an overlay, which also shows through where it is
+    /// transparent; the picture of a clip does not.
+    #[allow(clippy::too_many_arguments)]
     fn layer(
         &self,
         frame: &Frame,
@@ -322,6 +356,7 @@ impl Renderer {
         look: Look,
         number: u64,
         film: Size,
+        overlay: Option<f32>,
     ) -> wgpu::BindGroup {
         let gpu = self.gpu();
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
@@ -359,6 +394,9 @@ impl Renderer {
             ],
             interleaved: frame.interleaved_chroma().into(),
             seen,
+            opacity: overlay.unwrap_or(1.0),
+            alpha: (overlay.is_some() && frame.has_alpha()).into(),
+            pad: [0; 2],
         };
         let uniform = gpu
             .device
@@ -367,7 +405,7 @@ impl Renderer {
                 contents: bytemuck::bytes_of(&uniform),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
-        // NV12 has no third plane; the shader ignores what is bound there.
+        // Not every picture has a third and fourth plane; the shader ignores those then.
         let plane = |i: usize| wgpu::BindingResource::TextureView(&views[i.min(views.len() - 1)]);
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
@@ -392,6 +430,10 @@ impl Renderer {
                 wgpu::BindGroupEntry {
                     binding: 4,
                     resource: plane(2),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: plane(3),
                 },
             ],
         })

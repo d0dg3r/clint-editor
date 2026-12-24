@@ -108,7 +108,8 @@ impl ExportJob {
         // Some may have disappeared since.
         let clips = layout.clips.iter().filter_map(|clip| clip.source());
         let sounds = layout.sounds.iter().map(|sound| sound.source.as_path());
-        let sources: Vec<&Path> = clips.chain(sounds).collect();
+        let overlays = layout.overlays.iter().map(|o| o.source.as_path());
+        let sources: Vec<&Path> = clips.chain(sounds).chain(overlays).collect();
         for &source in &sources {
             if !source.is_file() && !missing.iter().any(|m| m == source) {
                 missing.push(source.to_owned());

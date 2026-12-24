@@ -91,6 +91,7 @@ impl MainView {
             Item::Clip(id) => id.number(),
             Item::Sound(id) => id.number(),
             Item::Text(id) => id.number(),
+            Item::Overlay(id) => id.number(),
         };
         let name = match edge {
             Edge::Start => "trim-start",
@@ -192,8 +193,9 @@ impl MainView {
             }
             // Clips are moved by dropping them.
             (Item::Clip(_), None) => None,
-            // Texts are held in their lane, see `text_lane`.
-            (Item::Text(_), _) => None,
+            // Texts and overlays are held in their lanes, see `text_lane` and
+            // `overlay_lanes`.
+            (Item::Text(_) | Item::Overlay(_), _) => None,
         }
     }
 

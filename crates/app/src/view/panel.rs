@@ -113,6 +113,11 @@ impl MainView {
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }
+            Item::Overlay(_) => {
+                let overlay = self.selected_overlay()?.clone();
+                let title = file_name(&overlay.source);
+                Some((title, self.overlay_sections(&overlay, cx)))
+            }
             Item::Text(_) => {
                 let text = self.selected_text()?.text.clone();
                 Some((t!("text").into_owned(), self.text_sections(&text, cx)))

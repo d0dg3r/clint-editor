@@ -106,6 +106,7 @@ impl MainView {
         self.film_changed(window, cx);
         // What is being changed should be seen.
         self.show_selected_text(window, cx);
+        self.show_selected_overlay(window, cx);
         if let Some((clip, _)) = self.selected_card() {
             let (start, end) = (clip.start, clip.start + clip.length);
             if self.playhead < start || self.playhead >= end {
