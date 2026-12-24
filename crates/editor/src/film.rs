@@ -375,6 +375,14 @@ impl Pictures {
             } else {
                 video.frame_at(point)
             };
+            let orientation = video.orientation();
+            if video.failed() {
+                // Opened again next time.
+                self.overlays.remove(&overlay.id);
+                return Err(PictureError::CannotRead {
+                    path: overlay.source.clone(),
+                });
+            }
             let frame = frame
                 .and_then(|frame| frame.into_renderable())
                 .ok_or_else(|| PictureError::CannotDecode {
@@ -382,7 +390,7 @@ impl Pictures {
                 })?;
             shown.push(Decoded {
                 frame,
-                orientation: video.orientation(),
+                orientation,
                 rect: overlay.area_in(self.size),
                 opacity,
             });
@@ -553,14 +561,22 @@ impl Pictures {
                 } else {
                     video.frame_at(point)
                 };
+                let hardware_decoder = video.hardware();
+                let orientation = video.orientation().turned(clip.rotation);
+                if video.failed() {
+                    self.videos.remove(&clip.id);
+                    return Err(PictureError::CannotRead {
+                        path: source.clone(),
+                    });
+                }
                 let frame = frame
                     .and_then(|frame| frame.into_renderable())
                     .ok_or_else(|| PictureError::CannotDecode {
                         path: source.clone(),
                     })?;
                 Ok(Shot {
-                    hardware_decoder: video.hardware(),
-                    frame: Some((frame, video.orientation().turned(clip.rotation))),
+                    hardware_decoder,
+                    frame: Some((frame, orientation)),
                     borders: clip.borders,
                     look: clip.look,
                     // Grain belongs to the content, so that trimming leaves it as it was.

@@ -18,7 +18,7 @@ const AROUND: i64 = 960;
 /// Why there is no sound for a part of the film.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SoundError {
-    /// The file that can no longer be opened.
+    /// The file that can no longer be opened or read.
     pub path: PathBuf,
 }
 
@@ -200,7 +200,8 @@ impl SoundMix {
         self.sum.resize((to - from) as usize * CHANNELS, 0.0);
 
         let mut heard = Vec::new();
-        let mut missing = None;
+        let mut unreadable = None;
+        let mut broken = Vec::new();
         let mut piece = Vec::new();
         for voice in voices(&self.film) {
             if voice.to <= new || voice.from >= to {
@@ -211,7 +212,7 @@ impl SoundMix {
                 let audio = Audio::open(voice.source);
                 // A missing file is an error, a file without sound is not.
                 if audio.is_none() && !voice.source.is_file() {
-                    missing.get_or_insert_with(|| voice.source.to_owned());
+                    unreadable.get_or_insert_with(|| voice.source.to_owned());
                     continue;
                 }
                 let audio = audio.map(|audio| Stretched::new(audio, voice.speed));
@@ -223,6 +224,10 @@ impl SoundMix {
                 piece.clear();
                 piece.resize((finish - begin) as usize * CHANNELS, 0.0);
                 audio.add((voice.offset + begin - voice.from) as i64, &mut piece);
+                if audio.failed() {
+                    unreadable.get_or_insert_with(|| voice.source.to_owned());
+                    broken.push(voice.item);
+                }
                 let sum = &mut self.sum[(begin - from) as usize * CHANNELS..];
                 let pairs = sum.as_chunks_mut::<CHANNELS>().0.iter_mut();
                 for (sample, (sum, piece)) in
@@ -235,8 +240,10 @@ impl SoundMix {
                 }
             }
         }
-        self.audios.retain(|item, _| heard.contains(item));
-        match missing {
+        // A file that could not be read is opened again next time.
+        self.audios
+            .retain(|item, _| heard.contains(item) && !broken.contains(item));
+        match unreadable {
             Some(path) => Err(SoundError { path }),
             None => Ok(()),
         }

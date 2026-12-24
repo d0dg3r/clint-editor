@@ -79,6 +79,9 @@ error_unsupported:
 error_cannot_decode:
   en: "No picture of \"%{file}\" can be shown."
   de: "Von „%{file}“ kann kein Bild gezeigt werden."
+error_cannot_read:
+  en: "\"%{file}\" could not be read to the end. Check that its drive is still connected, then try again."
+  de: "„%{file}“ konnte nicht zu Ende gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
 error_graphics:
   en: The picture cannot be drawn. The graphics driver reports a problem.
   de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem.
@@ -89,8 +92,8 @@ error_dialog:
   en: The file dialog cannot be opened.
   de: Der Dateidialog kann nicht geöffnet werden.
 error_sound:
-  en: "The sound of \"%{file}\" cannot be read."
-  de: "Der Ton von „%{file}“ kann nicht gelesen werden."
+  en: "The sound of \"%{file}\" cannot be read. Check that its drive is still connected, then try again."
+  de: "Der Ton von „%{file}“ kann nicht gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
 error_no_sound:
   en: There is no sound output. The film plays without sound.
   de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.

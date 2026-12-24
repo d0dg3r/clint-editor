@@ -37,6 +37,10 @@ impl Stretched {
         }
     }
 
+    pub fn failed(&self) -> bool {
+        self.audio.failed()
+    }
+
     /// Adds the sound from `position` on to `out`, as `Audio::add` does.
     pub fn add(&mut self, position: i64, out: &mut [f32]) {
         if self.speed == Speed::Normal {

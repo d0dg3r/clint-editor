@@ -43,6 +43,9 @@ pub fn picture(error: &PictureError) -> String {
         PictureError::CannotDecode { path } => {
             t!("error_cannot_decode", file = file_name(path)).into_owned()
         }
+        PictureError::CannotRead { path } => {
+            t!("error_cannot_read", file = file_name(path)).into_owned()
+        }
         PictureError::Missing { path } => t!("error_missing", file = file_name(path)).into_owned(),
         PictureError::Render(error) => render(error),
     }

@@ -215,6 +215,10 @@ pub enum PictureError {
     CannotDecode {
         path: PathBuf,
     },
+    /// Reading the file failed, for example because its drive was taken away.
+    CannotRead {
+        path: PathBuf,
+    },
     /// The original is not where the project says, see `Editor::missing`.
     Missing {
         path: PathBuf,
@@ -228,6 +232,7 @@ impl std::fmt::Display for PictureError {
             PictureError::CannotDecode { path } => {
                 write!(f, "cannot decode {}", path.display())
             }
+            PictureError::CannotRead { path } => write!(f, "cannot read {}", path.display()),
             PictureError::Missing { path } => write!(f, "{} is missing", path.display()),
             PictureError::Render(error) => write!(f, "cannot compose the picture: {error:?}"),
         }

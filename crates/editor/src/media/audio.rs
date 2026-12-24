@@ -123,6 +123,11 @@ impl Audio {
         (seconds > 0.0).then(|| Duration::from_micros((seconds * 1e6).round() as u64))
     }
 
+    /// Whether the file could not be read, so that sound is missing from what was added.
+    pub fn failed(&self) -> bool {
+        self.input.failed()
+    }
+
     /// Adds the sound from `position` on, counted in samples from where the video begins,
     /// to `out`. Where the file has no sound, `out` stays as it is.
     pub fn add(&mut self, position: i64, out: &mut [f32]) {
