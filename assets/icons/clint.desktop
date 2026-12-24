@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Clint
+GenericName=Video Editor
+GenericName[de]=Videoeditor
+Comment=Clips Lined-up In No Time — a simple video editor
+Comment[de]=Clips Lined-up In No Time — ein einfacher Videoeditor
+Exec=clint %F
+Icon=clint
+Terminal=false
+Categories=AudioVideo;Video;AudioVideoEditing;
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
+StartupNotify=true
+StartupWMClass=clint
