@@ -153,13 +153,14 @@ impl Video {
         let earliest = self.start + (earliest.as_secs_f64() / self.unit) as i64;
         self.seek(wanted);
         self.current = self.next_frame();
+        // Read before anything else: with it, decoding can go on from the key picture.
+        self.ahead = self.next_frame();
         match &self.current {
             Some((_, at)) if (earliest..=wanted).contains(at) => {}
             // Too early, or the seek landed too late: the exact way also searches from the
             // beginning.
             _ => return self.frame_at(time),
         }
-        self.ahead = self.next_frame();
         let (frame, _) = self.current.as_ref()?;
         if frame.on_graphics_card() {
             match frame.downloaded() {
