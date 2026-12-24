@@ -3,6 +3,7 @@
 //! `Project::anchors_mut` and `Project::delete_anchored` are where
 //! a new kind is added, and `Layout::anchored_to`.
 
+use crate::film::last_picture;
 use crate::project::{ClipId, Layout, PlacedClip, microseconds};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -29,6 +30,12 @@ impl Anchor {
             clip: clip.id,
             point: microsecond(point),
         })
+    }
+
+    /// Like `at`, for what is seen: no later than the film's last picture, so that it is
+    /// in the export as in the preview.
+    pub(crate) fn seen_at(layout: &Layout, time: Duration) -> Option<Anchor> {
+        Anchor::at(layout, time.min(last_picture(layout.length)))
     }
 
     pub(crate) fn clip(&self) -> ClipId {

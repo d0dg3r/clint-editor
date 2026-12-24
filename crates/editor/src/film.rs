@@ -160,8 +160,7 @@ impl Film {
 
     /// How many pictures the film has.
     pub fn frames(&self) -> u64 {
-        let nanos = self.length().saturating_sub(SLACK).as_nanos();
-        (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+        frames_in(self.length())
     }
 
     /// The film time of picture number `frame`, counted from zero.
@@ -204,6 +203,17 @@ impl Film {
             .iter()
             .rposition(|clip| time >= clip.start && time < clip.end())
     }
+}
+
+/// How many pictures a film of this length has.
+fn frames_in(length: Duration) -> u64 {
+    let nanos = length.saturating_sub(SLACK).as_nanos();
+    (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+}
+
+/// The film time of the last picture of a film of this length.
+pub(crate) fn last_picture(length: Duration) -> Duration {
+    Film::frame_time(frames_in(length).saturating_sub(1))
 }
 
 /// The number of the sample at a film time.

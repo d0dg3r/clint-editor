@@ -4,14 +4,18 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
 use editor::{
-    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Item,
-    PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard, Transition,
-    TransitionKind,
+    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Film,
+    Item, PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard,
+    Transition, TransitionKind,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+const SMALL: Size = Size {
+    width: 320,
+    height: 180,
+};
 const FULL_HD: Size = Size {
     width: 1920,
     height: 1080,
@@ -851,4 +855,55 @@ fn the_processor_takes_over_when_the_graphics_card_gives_up() {
         shares.windows(2).all(|pair| pair[0] < pair[1]),
         "{shares:?}"
     );
+}
+
+/// What is put at the very end of the film is seen in the last picture, as in the preview.
+#[test]
+fn what_is_added_or_dragged_to_the_end_is_in_the_last_picture_of_the_export() {
+    let dir = common::folder("export_at_the_end");
+    let photo = dir.join("red.png");
+    common::photo(&photo, (320, 180), |_, _| common::RED);
+    let white = dir.join("white.png");
+    common::photo(&white, (320, 180), |_, _| [255; 3]);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(photo)).unwrap();
+    let end = editor.layout().length;
+    let without = editor
+        .picture_at(end - Duration::from_millis(34), SMALL)
+        .unwrap();
+    let added = editor.apply(Edit::AddOverlay {
+        path: white,
+        at: Duration::ZERO,
+    });
+    let Some(editor::Item::Overlay(overlay)) = added.unwrap() else {
+        panic!("no overlay")
+    };
+    editor
+        .apply(Edit::MoveOverlay {
+            overlay,
+            to: end + Duration::from_secs(9),
+        })
+        .unwrap();
+    editor
+        .apply(Edit::AddText {
+            at: end,
+            text: Text {
+                words: "The end".to_owned(),
+                ..Text::default()
+            },
+        })
+        .unwrap();
+
+    // The picture that the export writes last.
+    let film = editor.film();
+    let layout = film.layout();
+    let last = Film::frame_time(film.frames() - 1);
+    assert!(
+        layout.overlays[0].start <= last,
+        "{:?}",
+        layout.overlays[0].start
+    );
+    assert!(layout.texts[0].start <= last, "{:?}", layout.texts[0].start);
+    let picture = film.pictures(SMALL).frame(film.frames() - 1).unwrap();
+    assert_ne!(picture.bgra, without.bgra);
 }

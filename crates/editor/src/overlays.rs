@@ -272,7 +272,7 @@ pub(crate) struct Material {
 impl Project {
     /// `None` if there is no clip it could belong to.
     pub(crate) fn add_overlay(&mut self, at: Duration, material: Material) -> Option<OverlayId> {
-        let anchor = Anchor::at(&self.layout(), at)?;
+        let anchor = Anchor::seen_at(&self.layout(), at)?;
         let id = OverlayId(self.new_number());
         let length = microsecond(material.length);
         let source_length = if material.photo {
@@ -312,7 +312,7 @@ impl Project {
     /// Lets an overlay start at another film time, which gives it another anchor.
     /// `None` if there is no such overlay.
     pub(crate) fn move_overlay(&mut self, id: OverlayId, to: Duration) -> Option<()> {
-        let anchor = Anchor::at(&self.layout(), to)?;
+        let anchor = Anchor::seen_at(&self.layout(), to)?;
         self.overlay_mut(id)?.anchor = anchor;
         Some(())
     }
