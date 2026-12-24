@@ -77,9 +77,9 @@ const TITLE_CARD: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone)]
 pub enum Edit {
     /// Puts a video or photo at the end of the main track.
-    AddVideo(PathBuf),
+    AddMedia(PathBuf),
     /// Puts a video or photo behind the clip shown at the playhead.
-    InsertVideo { path: PathBuf, playhead: Duration },
+    InsertMedia { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
@@ -355,13 +355,13 @@ impl Editor {
 
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
-            Edit::AddVideo(path) => {
+            Edit::AddMedia(path) => {
                 let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.append_clip(kind, length);
                 self.project.set_shape(id, shape);
                 Ok(Some(Item::Clip(id)))
             }
-            Edit::InsertVideo { path, playhead } => {
+            Edit::InsertMedia { path, playhead } => {
                 let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.insert_after(playhead, kind, length);
                 self.project.set_shape(id, shape);

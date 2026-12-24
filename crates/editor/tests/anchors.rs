@@ -44,7 +44,7 @@ fn two_videos(dir: &Path) -> (Editor, ClipId, ClipId) {
     let ids = [("red.mp4", common::RED), ("blue.mp4", common::BLUE)].map(|(name, colour)| {
         let file = dir.join(name);
         common::video(&file, (64, 36), 60, common::H264, |_, _, _| colour);
-        clip(&mut editor, Edit::AddVideo(file))
+        clip(&mut editor, Edit::AddMedia(file))
     });
     (editor, ids[0], ids[1])
 }

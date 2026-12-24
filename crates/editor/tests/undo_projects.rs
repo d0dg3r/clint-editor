@@ -39,8 +39,8 @@ fn undo_and_redo_are_saved() {
     let (file, data) = (dir.join("one.mp4"), dir.join("data"));
     video(&file);
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
 
     editor.undo();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
@@ -57,11 +57,11 @@ fn another_project_starts_without_anything_to_undo() {
     let (file, data) = (dir.join("one.mp4"), dir.join("data"));
     video(&file);
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(file.clone())).unwrap();
+    editor.apply(Edit::AddMedia(file.clone())).unwrap();
     editor.save_as(&dir.join("named.clint")).unwrap();
     // Naming the project keeps what can be undone.
     assert!(editor.can_undo());
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
     editor.undo();
 
     editor.open_unnamed().unwrap();
@@ -77,7 +77,7 @@ fn undo_and_redo_keep_the_new_place_of_a_relocated_file() {
     video(&old);
     let project = dir.join("moved.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(old.clone())).unwrap();
+    editor.apply(Edit::AddMedia(old.clone())).unwrap();
     editor.save_as(&project).unwrap();
     std::fs::rename(&old, &new).unwrap();
     let mut editor = Editor::new().unwrap();

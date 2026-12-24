@@ -29,7 +29,7 @@ fn two_clips(name: &str) -> (Editor, Film) {
             [grey(u64::from(frame)); 3]
         });
         common::sound::add_sound(&silent, &file, 1, sweep, 48_000, &["-c:a", "aac"]);
-        editor.apply(Edit::AddVideo(file)).unwrap();
+        editor.apply(Edit::AddMedia(file)).unwrap();
     }
     let film = editor.film();
     (editor, film)
@@ -267,7 +267,7 @@ fn a_new_film_pauses_and_keeps_the_place() {
     player.seek(Duration::from_millis(500));
     player.play();
     let first = editor.layout().clips[0].source().unwrap().to_owned();
-    editor.apply(Edit::AddVideo(first)).unwrap();
+    editor.apply(Edit::AddMedia(first)).unwrap();
 
     player.set_film(editor.film());
 
@@ -523,7 +523,7 @@ fn long_film(name: &str) -> (Editor, Film) {
     let clips = editor.layout().clips;
     for clip in clips.iter().cycle().take(4) {
         let source = clip.source().unwrap().to_owned();
-        editor.apply(Edit::AddVideo(source)).unwrap();
+        editor.apply(Edit::AddMedia(source)).unwrap();
     }
     let film = editor.film();
     (editor, film)

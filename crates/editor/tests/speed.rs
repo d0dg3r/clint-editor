@@ -38,8 +38,8 @@ fn film(test: &str) -> (Editor, ClipId, ClipId) {
     let red = dir.join("red.mp4");
     common::video(&red, (64, 36), 30, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    let first = added(&mut editor, Edit::AddVideo(counting(&dir)));
-    let second = added(&mut editor, Edit::AddVideo(red));
+    let first = added(&mut editor, Edit::AddMedia(counting(&dir)));
+    let second = added(&mut editor, Edit::AddMedia(red));
     (editor, first, second)
 }
 
@@ -242,7 +242,7 @@ fn tone_then_silence(dir: &Path, tone_ends: u32) -> (Editor, ClipId) {
     let codec = ["-c:a", "pcm_s16le", "-f", "mov"];
     video_with_sound(&file, 4, &both, 48_000, &codec);
     let mut editor = Editor::new().unwrap();
-    let clip = added(&mut editor, Edit::AddVideo(file));
+    let clip = added(&mut editor, Edit::AddMedia(file));
     (editor, clip)
 }
 

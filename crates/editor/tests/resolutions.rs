@@ -91,7 +91,7 @@ fn editor_with_photo(name: &str) -> (Editor, editor::ClipId) {
     editor
         .apply(Edit::SetAspectRatio(editor::AspectRatio::Wide))
         .unwrap();
-    let Some(Item::Clip(clip)) = editor.apply(Edit::AddVideo(photo)).unwrap() else {
+    let Some(Item::Clip(clip)) = editor.apply(Edit::AddMedia(photo)).unwrap() else {
         panic!("no clip was added");
     };
     (editor, clip)

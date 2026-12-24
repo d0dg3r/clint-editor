@@ -207,7 +207,7 @@ fn a_video_is_trimmed_and_sped_up_with_its_transitions_following() {
     let file = common::folder("transition_video").join("video.mp4");
     common::video(&file, (64, 36), 60, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    let video = added(&mut editor, Edit::AddVideo(file));
+    let video = added(&mut editor, Edit::AddMedia(file));
     let card = card(&mut editor, ms(4000));
     fade(&mut editor, video, ms(2000));
     assert_eq!(placed(&editor.layout()), [(0, 1000), (1000, 0)]);
@@ -246,8 +246,8 @@ fn the_sound_of_both_clips_blends() {
     // The loudness in tenths of a second around these times, in percent of the tone.
     let loudness = |first: &Path, second: &Path| {
         let mut editor = Editor::new().unwrap();
-        let clip = added(&mut editor, Edit::AddVideo(first.to_owned()));
-        added(&mut editor, Edit::AddVideo(second.to_owned()));
+        let clip = added(&mut editor, Edit::AddMedia(first.to_owned()));
+        added(&mut editor, Edit::AddMedia(second.to_owned()));
         // From 1 s to 2 s.
         fade(&mut editor, clip, ms(1000));
         let film = editor.film();
@@ -293,8 +293,8 @@ fn two_photos(test: &str) -> (Editor, ClipId) {
         |x, _| if x < 192 { LIGHT } else { DARK },
     );
     let mut editor = Editor::new().unwrap();
-    let clip = added(&mut editor, Edit::AddVideo(first));
-    added(&mut editor, Edit::AddVideo(second));
+    let clip = added(&mut editor, Edit::AddMedia(first));
+    added(&mut editor, Edit::AddMedia(second));
     (editor, clip)
 }
 

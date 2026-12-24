@@ -145,7 +145,7 @@ fn trimming_keeps_a_pinned_sound_on_its_picture() {
     let mut editor = Editor::new().unwrap();
     let file = dir.join("red.mp4");
     common::video(&file, (64, 36), 90, common::H264, |_, _, _| common::RED);
-    let video = clip(&mut editor, Edit::AddVideo(file));
+    let video = clip(&mut editor, Edit::AddMedia(file));
     side_by_side(&mut editor, &dir, 1500);
     let trim = |editor: &mut Editor, to| {
         let edge = Edge::Start;

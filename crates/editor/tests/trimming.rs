@@ -44,8 +44,8 @@ fn film(test: &str) -> (Editor, ClipId, ClipId) {
     let red = dir.join("red.mp4");
     common::video(&red, (64, 36), 30, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    let first = added(&mut editor, Edit::AddVideo(counting(&dir)));
-    let second = added(&mut editor, Edit::AddVideo(red));
+    let first = added(&mut editor, Edit::AddMedia(counting(&dir)));
+    let second = added(&mut editor, Edit::AddMedia(red));
     (editor, first, second)
 }
 
@@ -294,8 +294,8 @@ fn the_films_pictures_and_sound_begin_and_end_at_the_trimmed_edges() {
     let dir = common::folder("trimmed_film");
     let file = counting_with_tones(&dir);
     let mut editor = Editor::new().unwrap();
-    let first = added(&mut editor, Edit::AddVideo(file.clone()));
-    added(&mut editor, Edit::AddVideo(file));
+    let first = added(&mut editor, Edit::AddMedia(file.clone()));
+    added(&mut editor, Edit::AddMedia(file));
 
     editor.apply(trim(first, Edge::Start, ms(1200))).unwrap();
     editor.apply(trim(first, Edge::End, ms(1700))).unwrap();
@@ -319,7 +319,7 @@ fn splitting_changes_nothing_of_what_the_film_shows_and_plays() {
     let dir = common::folder("split_film");
     let mut editor = Editor::new().unwrap();
     editor
-        .apply(Edit::AddVideo(counting_with_tones(&dir)))
+        .apply(Edit::AddMedia(counting_with_tones(&dir)))
         .unwrap();
     let whole = editor.film();
 
@@ -346,7 +346,7 @@ fn splitting_changes_nothing_of_what_the_film_shows_and_plays() {
 fn a_trimmed_film_is_exported_as_it_is_shown() {
     let dir = common::folder("trimmed_export");
     let mut editor = Editor::new().unwrap();
-    let id = added(&mut editor, Edit::AddVideo(counting_with_tones(&dir)));
+    let id = added(&mut editor, Edit::AddMedia(counting_with_tones(&dir)));
     editor.apply(trim(id, Edge::Start, ms(1200))).unwrap();
     let target = dir.join("film.mp4");
 
@@ -360,7 +360,7 @@ fn a_trimmed_film_is_exported_as_it_is_shown() {
         .unwrap();
 
     let mut exported = Editor::new().unwrap();
-    exported.apply(Edit::AddVideo(target)).unwrap();
+    exported.apply(Edit::AddMedia(target)).unwrap();
     let film = exported.film();
     assert_eq!(film.frames(), 24);
     assert_grey(&film.pictures(SMALL).frame(0).unwrap(), 36);

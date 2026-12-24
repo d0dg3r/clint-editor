@@ -66,7 +66,7 @@ fn expected(clips: &[(&str, u64, u64)], length: u64) -> (Vec<(String, u64, u64)>
 
 /// A film of the three videos in order.
 fn three_clips(editor: &mut Editor, test: &str) -> [ClipId; 3] {
-    videos(test).map(|file| added(editor, Edit::AddVideo(file)))
+    videos(test).map(|file| added(editor, Edit::AddMedia(file)))
 }
 
 fn added(editor: &mut Editor, edit: Edit) -> ClipId {
@@ -80,7 +80,7 @@ fn added(editor: &mut Editor, edit: Edit) -> ClipId {
 fn a_new_clip_is_inserted_after_the_clip_at_the_playhead() {
     let [one, two, three] = videos("insert_at_playhead");
     let mut editor = Editor::new().unwrap();
-    let insert = |path: &PathBuf, playhead| Edit::InsertVideo {
+    let insert = |path: &PathBuf, playhead| Edit::InsertMedia {
         path: path.clone(),
         playhead,
     };
@@ -98,19 +98,19 @@ fn a_new_clip_is_inserted_after_the_clip_at_the_playhead() {
 fn at_a_cut_and_past_the_end_the_new_clip_follows_the_clip_at_the_playhead() {
     let [one, two, three] = videos("insert_at_cut");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(one.clone())).unwrap();
-    editor.apply(Edit::AddVideo(two)).unwrap();
+    editor.apply(Edit::AddMedia(one.clone())).unwrap();
+    editor.apply(Edit::AddMedia(two)).unwrap();
 
     // At one second the second clip is shown, so the new one goes behind it.
     let playhead = seconds(1);
     editor
-        .apply(Edit::InsertVideo {
+        .apply(Edit::InsertMedia {
             path: three,
             playhead,
         })
         .unwrap();
     editor
-        .apply(Edit::InsertVideo {
+        .apply(Edit::InsertMedia {
             path: one,
             playhead: seconds(60),
         })
@@ -171,9 +171,9 @@ fn undo_and_redo_go_through_every_change() {
     let [one, two, three] = videos("undo_redo");
     let mut editor = Editor::new().unwrap();
     assert!(!editor.can_undo() && !editor.can_redo());
-    editor.apply(Edit::AddVideo(one)).unwrap();
-    editor.apply(Edit::AddVideo(two)).unwrap();
-    let id = added(&mut editor, Edit::AddVideo(three));
+    editor.apply(Edit::AddMedia(one)).unwrap();
+    editor.apply(Edit::AddMedia(two)).unwrap();
+    let id = added(&mut editor, Edit::AddMedia(three));
     editor.apply(Edit::MoveClip { clip: id, to: 0 }).unwrap();
     editor.apply(Edit::Delete(Item::Clip(id))).unwrap();
 
@@ -228,7 +228,7 @@ fn a_restored_clip_keeps_its_name_and_picture_and_new_clips_get_other_names() {
 
     let source = editor.layout().clips[0].source().unwrap().to_owned();
     editor.undo();
-    let new = added(&mut editor, Edit::AddVideo(source));
+    let new = added(&mut editor, Edit::AddMedia(source));
     assert_ne!(new, three, "an id is never given out twice");
 }
 

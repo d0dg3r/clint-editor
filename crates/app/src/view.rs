@@ -724,9 +724,9 @@ impl MainView {
     /// The actions on top.
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let idle = !self.busy && self.editor.is_some();
-        let add = Button::new("add-video")
+        let add = Button::new("add-media")
             .primary()
-            .label(t!("add_video").into_owned())
+            .label(t!("add_media").into_owned())
             .loading(self.busy)
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));

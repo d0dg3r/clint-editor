@@ -18,10 +18,10 @@ fn a_named_project_is_reopened_as_it_was_left() {
     clip_video(&blue, common::BLUE);
     let project = dir.join("holiday.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.apply(Edit::AddMedia(red)).unwrap();
     editor.save_as(&project).unwrap();
     // A change after naming is saved by itself.
-    editor.apply(Edit::AddVideo(blue)).unwrap();
+    editor.apply(Edit::AddMedia(blue)).unwrap();
     let left = editor.layout();
     drop(editor);
 
@@ -78,7 +78,7 @@ fn a_project_without_a_name_is_found_again_after_a_restart() {
 
     let mut editor = started(&data);
     assert!(editor.layout().clips.is_empty());
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
     drop(editor);
 
@@ -95,7 +95,7 @@ fn naming_a_project_moves_it_and_the_next_start_continues_there() {
     let data = dir.join("data");
     let named = dir.join("elsewhere").join("Summer.clint");
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
 
     editor.save_as(&named).unwrap();
 
@@ -121,11 +121,11 @@ fn opening_another_project_keeps_the_unnamed_one_reachable() {
     clip_video(&blue, common::BLUE);
     let named = dir.join("other.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    editor.apply(Edit::AddMedia(blue.clone())).unwrap();
     editor.save_as(&named).unwrap();
     drop(editor);
     let mut editor = started(&dir.join("data"));
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
 
     editor.open(&named).unwrap();
 
@@ -143,7 +143,7 @@ fn the_project_is_readable_json_that_only_refers_to_the_originals() {
     let original = std::fs::read(&red).unwrap();
     let project = dir.join("film.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
     editor.save_as(&project).unwrap();
 
     let text = std::fs::read_to_string(&project).unwrap();
@@ -163,14 +163,14 @@ fn a_save_replaces_the_file_as_a_whole() {
     clip_video(&red, common::RED);
     let project = dir.join("film.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
     editor.save_as(&project).unwrap();
     let before = std::fs::read(&project).unwrap();
     // A second name for the same data on disk shows whether it was written into.
     let witness = dir.join("witness");
     std::fs::hard_link(&project, &witness).unwrap();
 
-    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.apply(Edit::AddMedia(red)).unwrap();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
 
     assert_eq!(std::fs::read(&witness).unwrap(), before);
@@ -185,7 +185,7 @@ fn a_save_that_does_not_work_leaves_the_previous_version() {
     let project = dir.join("film.clint");
     let other = dir.join("other.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
     editor.save_as(&project).unwrap();
     editor.save_as(&other).unwrap();
     editor.open(&project).unwrap();
@@ -194,7 +194,7 @@ fn a_save_that_does_not_work_leaves_the_previous_version() {
     let in_the_way = dir.join("film.clint.tmp");
     std::fs::create_dir(&in_the_way).unwrap();
 
-    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.apply(Edit::AddMedia(red)).unwrap();
 
     assert_eq!(editor.save_status().wait(), SaveState::Failed);
     assert_eq!(std::fs::read(&project).unwrap(), before);
@@ -216,7 +216,7 @@ fn a_project_from_a_newer_version_is_refused_and_stays_unchanged() {
     let red = dir.join("red.mp4");
     clip_video(&red, common::RED);
     let mut editor = started(&dir.join("data"));
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
 
     let refused = editor.open(&newer);
 
@@ -228,7 +228,7 @@ fn a_project_from_a_newer_version_is_refused_and_stays_unchanged() {
     );
     // The project that was open still is, and changes go there.
     assert_eq!(sources(&editor), std::slice::from_ref(&red));
-    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.apply(Edit::AddMedia(red)).unwrap();
     drop(editor);
     assert_eq!(std::fs::read_to_string(&newer).unwrap(), contents);
     assert_eq!(started(&dir.join("data")).layout().clips.len(), 2);
@@ -241,7 +241,7 @@ fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
     let red = dir.join("red.mp4");
     clip_video(&red, common::RED);
     let mut editor = started(&data);
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
     drop(editor);
     let [unnamed] = files_in(&data).try_into().unwrap();
     let contents = std::fs::read_to_string(&unnamed)
@@ -258,7 +258,7 @@ fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
             path: unnamed.clone()
         })
     );
-    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.apply(Edit::AddMedia(red)).unwrap();
     // There is nowhere to save to, and that shows.
     assert_eq!(editor.save_status().wait(), SaveState::Failed);
     drop(editor);
@@ -324,8 +324,8 @@ fn red_and_blue(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
     clip_video(&blue, common::BLUE);
     let project = dir.join("film.clint");
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
-    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
+    editor.apply(Edit::AddMedia(blue.clone())).unwrap();
     editor.save_as(&project).unwrap();
     (project, red, blue)
 }
@@ -348,7 +348,7 @@ fn a_project_with_a_missing_original_opens_and_can_be_edited() {
         editor.picture_at(Duration::ZERO, PREVIEW).unwrap_err(),
         PictureError::Missing { path: red.clone() }
     );
-    editor.apply(Edit::AddVideo(green.clone())).unwrap();
+    editor.apply(Edit::AddMedia(green.clone())).unwrap();
     common::assert_colour(
         &editor
             .picture_at(Duration::from_millis(2500), PREVIEW)
@@ -457,8 +457,8 @@ fn a_project_is_never_saved_over_a_file_it_uses() {
     clip_video(&red, common::RED);
     clip_video(&blue, common::BLUE);
     let mut editor = started(&dir.join("data"));
-    editor.apply(Edit::AddVideo(red.clone())).unwrap();
-    let second = editor.apply(Edit::AddVideo(blue.clone())).unwrap().unwrap();
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
+    let second = editor.apply(Edit::AddMedia(blue.clone())).unwrap().unwrap();
     // Undo would bring a deleted clip back, so its file counts too.
     editor.apply(Edit::Delete(second)).unwrap();
 

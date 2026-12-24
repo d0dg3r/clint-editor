@@ -25,7 +25,7 @@ fn plain(path: &Path, colour: [u8; 3]) {
 }
 
 fn added(editor: &mut Editor, path: &Path) -> ClipId {
-    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddVideo(path.to_owned())) else {
+    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddMedia(path.to_owned())) else {
         panic!("{path:?} was not added");
     };
     id

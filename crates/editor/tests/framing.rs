@@ -27,7 +27,7 @@ fn photo(dir: &Path, width: u32, height: u32) -> PathBuf {
 }
 
 fn added(editor: &mut Editor, path: &Path) -> ClipId {
-    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddVideo(path.to_owned())) else {
+    let Ok(Some(Item::Clip(id))) = editor.apply(Edit::AddMedia(path.to_owned())) else {
         panic!("{path:?} was not added");
     };
     id
@@ -499,7 +499,7 @@ fn a_clip_that_fills_the_film_still_has_borders_in_a_vertical_export() {
     let file = dir.join("wide.mp4");
     common::video(&file, (320, 180), 5, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    editor.apply(Edit::AddVideo(file)).unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
 
     let layout = editor.layout();
     let id = layout.clips[0].id;
