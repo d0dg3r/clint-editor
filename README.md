@@ -44,6 +44,7 @@ It will run on Linux and Windows, in German and English. macOS is planned for la
 See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents follow [AGENTS.md](AGENTS.md).
 
 How the packages, releases and nightly builds are made: [docs/releasing.md](docs/releasing.md).
+
 ## Maintainers
 
 [@d0dg3r](https://github.com/d0dg3r) and [@G3Rn0t](https://github.com/G3Rn0t)
