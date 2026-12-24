@@ -3,6 +3,7 @@
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 mod about;
+mod close;
 mod edit_menu;
 mod framing;
 mod handles;
@@ -146,13 +147,6 @@ impl MainView {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
-        // The last change must be on disk before the app ends.
-        if let Some(save) = save.clone() {
-            window.on_window_should_close(cx, move |_, _| {
-                save.wait();
-                true
-            });
-        }
         let mut sound_problem = None;
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
@@ -162,8 +156,19 @@ impl MainView {
             }
             transport
         });
+        let editor = editor.map(|editor| Arc::new(Mutex::new(editor)));
+        if let Some(editor) = editor.clone() {
+            // The last change must be on disk before the app ends.
+            window.on_window_should_close(cx, move |window, cx| {
+                let saved = lock(&editor).finish_saving().is_ok();
+                if !saved {
+                    close::ask(window, cx);
+                }
+                saved
+            });
+        }
         let mut this = Self {
-            editor: editor.map(|editor| Arc::new(Mutex::new(editor))),
+            editor,
             layout: Layout::default(),
             can_undo: false,
             can_redo: false,

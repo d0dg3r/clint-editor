@@ -476,3 +476,52 @@ fn a_project_is_never_saved_over_a_file_it_uses() {
     }
     assert_eq!(editor.project_name(), None);
 }
+
+/// Saving fails while a folder stands where the file is written first.
+fn block_saving(data: &Path) -> PathBuf {
+    let blocker = data.join("unnamed.clint.tmp");
+    std::fs::create_dir_all(&blocker).unwrap();
+    blocker
+}
+
+fn title_card() -> Edit {
+    Edit::InsertTitleCard {
+        playhead: Duration::ZERO,
+        card: editor::TitleCard::default(),
+    }
+}
+
+#[test]
+fn work_without_files_is_not_left_behind_after_a_failed_save() {
+    let dir = common::folder("unsaved_titles");
+    let data = dir.join("data");
+    let other = dir.join("other.clint");
+    Editor::new().unwrap().save_as(&other).unwrap();
+    let mut editor = started(&data);
+    let blocker = block_saving(&data);
+    editor.apply(title_card()).unwrap();
+
+    assert_eq!(editor.open(&other), Err(ProjectError::Unsaved));
+    assert_eq!(editor.open_unnamed(), Err(ProjectError::Unsaved));
+    assert_eq!(editor.finish_saving(), Err(ProjectError::Unsaved));
+    assert_eq!(editor.layout().clips.len(), 1);
+
+    // Once it works again, leaving saves what is there.
+    std::fs::remove_dir(blocker).unwrap();
+    assert_eq!(editor.finish_saving(), Ok(()));
+    assert_eq!(editor.save_status().state(), SaveState::Saved);
+    drop(editor);
+    assert_eq!(started(&data).layout().clips.len(), 1);
+}
+
+#[test]
+fn an_empty_film_can_be_left_although_it_was_not_saved() {
+    let dir = common::folder("unsaved_empty");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    block_saving(&data);
+    let card = editor.apply(title_card()).unwrap().unwrap();
+    editor.apply(Edit::Delete(card)).unwrap();
+
+    assert_eq!(editor.finish_saving(), Ok(()));
+}

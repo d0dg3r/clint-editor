@@ -570,6 +570,14 @@ impl Project {
         Some(id)
     }
 
+    /// Whether there is nothing in the film that could be lost.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.main_track.is_empty()
+            && self.texts.is_empty()
+            && self.sounds.is_empty()
+            && self.overlays.is_empty()
+    }
+
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());

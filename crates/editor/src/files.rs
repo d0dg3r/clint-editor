@@ -71,6 +71,19 @@ impl Editor {
         opened
     }
 
+    /// Waits for the open project to be on disk, so that it can be left, and tries once
+    /// more if saving failed. `Unsaved` if there is work that would be lost.
+    pub fn finish_saving(&self) -> Result<(), ProjectError> {
+        let status = self.saver.status();
+        if status.wait() == SaveState::Failed {
+            self.save();
+            if status.wait() == SaveState::Failed && !self.project.is_empty() {
+                return Err(ProjectError::Unsaved);
+            }
+        }
+        Ok(())
+    }
+
     /// Opens another project. Missing originals do not stop this, see `missing`.
     pub fn open(&mut self, path: &Path) -> Result<(), ProjectError> {
         self.finish_saving()?;
@@ -158,6 +171,10 @@ impl Editor {
     /// here.
     pub(crate) fn changed(&mut self) {
         self.pictures.set_film(self.film());
+        self.save();
+    }
+
+    fn save(&self) {
         let Some(file) = &self.file else {
             // Without a data folder the project is not meant to be kept.
             self.saver.set_failed(self.data_folder.is_some());
@@ -174,15 +191,6 @@ impl Editor {
 
     fn unnamed(&self) -> Option<PathBuf> {
         Some(self.data_folder.as_ref()?.join(UNNAMED))
-    }
-
-    /// Waits for the open project to be on disk, so that it can be left.
-    fn finish_saving(&self) -> Result<(), ProjectError> {
-        let failed = self.saver.status().wait() == SaveState::Failed;
-        if failed && self.project.sources().next().is_some() {
-            return Err(ProjectError::Unsaved);
-        }
-        Ok(())
     }
 
     fn load_unnamed(&mut self) -> Result<(), ProjectError> {

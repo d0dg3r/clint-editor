@@ -190,6 +190,18 @@ error_cannot_save:
 error_file_of_the_film:
   en: "\"%{file}\" is used in the film and stays as it is. Choose another name."
   de: "„%{file}“ wird im Film verwendet und bleibt unverändert. Wähle einen anderen Namen."
+close_unsaved_title:
+  en: Your work is not saved
+  de: Deine Arbeit ist nicht gespeichert
+close_unsaved_text:
+  en: The latest changes could not be saved. Stay and use "Save as" to keep them, or close and lose them.
+  de: Die letzten Änderungen konnten nicht gespeichert werden. Bleib hier und sichere sie mit „Speichern unter“, oder schließe und verliere sie.
+close_stay:
+  en: Stay
+  de: Hier bleiben
+close_without_saving:
+  en: Close without saving
+  de: Ohne Speichern schließen
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.
