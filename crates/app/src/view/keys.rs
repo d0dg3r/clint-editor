@@ -17,7 +17,13 @@ gpui_kit::actions!(
         Split,
         ZoomIn,
         ZoomOut,
-        ZoomFit
+        ZoomFit,
+        PreviousFrame,
+        NextFrame,
+        PreviousSecond,
+        NextSecond,
+        ToStart,
+        ToEnd
     ]
 );
 
@@ -29,6 +35,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("backspace", DeleteSelected, OUTSIDE_TEXT),
         KeyBinding::new("ctrl-z", Undo, OUTSIDE_TEXT),
         KeyBinding::new("ctrl-shift-z", Redo, OUTSIDE_TEXT),
+        KeyBinding::new("left", PreviousFrame, OUTSIDE_TEXT),
+        KeyBinding::new("right", NextFrame, OUTSIDE_TEXT),
+        KeyBinding::new("shift-left", PreviousSecond, OUTSIDE_TEXT),
+        KeyBinding::new("shift-right", NextSecond, OUTSIDE_TEXT),
+        KeyBinding::new("home", ToStart, OUTSIDE_TEXT),
+        KeyBinding::new("end", ToEnd, OUTSIDE_TEXT),
         KeyBinding::new("escape", Deselect, OUTSIDE_TEXT),
         // "=" and "+" share a key on some keyboards and not on others.
         KeyBinding::new("ctrl-+", ZoomIn, OUTSIDE_TEXT),
