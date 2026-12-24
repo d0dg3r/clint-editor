@@ -1,0 +1,20 @@
+# PROTOTYPE, throwaway: answers ADR 0002 and ADR 0003, never merged.
+[package]
+name = "playback-prototype"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui-kit = { version = "=0.7.1", default-features = false }
+image = { version = "0.25", default-features = false }
+wgpu = "=29.0.4"
+ffmpeg-sys-next = "9.1"
+pollster = "0.4"
+bytemuck = "1"
+libc = "0.2"
+
+[profile.release]
+debug = "line-tables-only"
+
+[workspace]
