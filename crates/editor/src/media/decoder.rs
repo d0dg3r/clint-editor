@@ -1,6 +1,7 @@
 //! A video decoder, on the graphics card where possible and on the CPU otherwise.
 
 use super::frame::Frame;
+use crate::drivers;
 use ffmpeg_sys_next as ff;
 use std::ffi::{c_char, c_int};
 use std::ptr::{null, null_mut};
@@ -58,6 +59,7 @@ impl Devices {
 
 impl Drop for Devices {
     fn drop(&mut self) {
+        let _one_at_a_time = drivers::lock();
         for device in &mut self.opened {
             unsafe { ff::av_buffer_unref(device) }
         }
@@ -82,6 +84,7 @@ impl Decoder {
     ) -> Option<Decoder> {
         unsafe {
             if decoding == Decoding::Auto {
+                let _one_at_a_time = drivers::lock();
                 for index in 0..KINDS.len() {
                     if let Some(decoder) = Self::on_graphics_card(parameters, index, devices) {
                         return Some(decoder);
@@ -188,6 +191,7 @@ impl Decoder {
 
 impl Drop for Decoder {
     fn drop(&mut self) {
+        let _one_at_a_time = self.hardware.map(|_| drivers::lock());
         unsafe { ff::avcodec_free_context(&mut self.context) }
     }
 }

@@ -1,6 +1,7 @@
 //! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
 //! Preview and export both use it.
 
+use crate::drivers;
 use crate::media::frame::{Frame, Orientation, Plane};
 use wgpu::util::DeviceExt as _;
 
@@ -44,14 +45,27 @@ struct Layer {
 }
 
 pub struct Renderer {
+    /// `None` only while being dropped.
+    gpu: Option<Gpu>,
+}
+
+struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        let _one_at_a_time = drivers::lock();
+        self.gpu = None;
+    }
+}
+
 impl Renderer {
     pub fn new() -> Result<Renderer, RenderError> {
+        let _one_at_a_time = drivers::lock();
         // Vulkan and DirectX 12 first: an OpenGL adapter can be offered and then fail.
         let (device, queue) = open_device(wgpu::Backends::PRIMARY)
             .or_else(|_| open_device(wgpu::Backends::all()))
@@ -87,11 +101,17 @@ impl Renderer {
             ..Default::default()
         });
         Ok(Renderer {
-            device,
-            queue,
-            pipeline,
-            sampler,
+            gpu: Some(Gpu {
+                device,
+                queue,
+                pipeline,
+                sampler,
+            }),
         })
+    }
+
+    fn gpu(&self) -> &Gpu {
+        self.gpu.as_ref().expect("only taken when dropped")
     }
 
     /// The film picture in `size`: the source centred with black bars, or all black.
@@ -100,7 +120,8 @@ impl Renderer {
         source: Option<(&Frame, Orientation)>,
         size: Size,
     ) -> Result<Picture, RenderError> {
-        let limit = self.device.limits().max_texture_dimension_2d;
+        let gpu = self.gpu();
+        let limit = gpu.device.limits().max_texture_dimension_2d;
         let fits = |w: u32, h: u32| w > 0 && h > 0 && w <= limit && h <= limit;
         if !fits(size.width, size.height) {
             return Err(RenderError::UnsupportedSize);
@@ -121,7 +142,7 @@ impl Renderer {
             height: size.height,
             depth_or_array_layers: 1,
         };
-        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: extent,
             mip_level_count: 1,
@@ -133,14 +154,14 @@ impl Renderer {
         });
         let row = size.width * 4;
         let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
             size: u64::from(stride) * u64::from(size.height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
 
-        let mut encoder = self.device.create_command_encoder(&Default::default());
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let view = target.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -156,7 +177,7 @@ impl Renderer {
                 ..Default::default()
             });
             if let Some(bind_group) = &layer {
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(&gpu.pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.draw(0..4, 0..1);
             }
@@ -173,7 +194,7 @@ impl Renderer {
             },
             extent,
         );
-        self.queue.submit([encoder.finish()]);
+        gpu.queue.submit([encoder.finish()]);
 
         let slice = readback.slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -181,7 +202,7 @@ impl Renderer {
             let _ = sender.send(result);
         });
         let lost = |e: &dyn std::fmt::Display| RenderError::NoGraphics(e.to_string());
-        self.device
+        gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| lost(&e))?;
         receiver
@@ -203,6 +224,7 @@ impl Renderer {
 
     /// Uploads a frame and describes where and how to draw it.
     fn layer(&self, frame: &Frame, orientation: Orientation, film: Size) -> wgpu::BindGroup {
+        let gpu = self.gpu();
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
@@ -225,7 +247,7 @@ impl Renderer {
             interleaved: frame.interleaved_chroma().into(),
             pad: [0; 3],
         };
-        let uniform = self
+        let uniform = gpu
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
@@ -234,9 +256,9 @@ impl Renderer {
             });
         // NV12 has no third plane; the shader ignores what is bound there.
         let plane = |i: usize| wgpu::BindingResource::TextureView(&views[i.min(views.len() - 1)]);
-        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: &self.pipeline.get_bind_group_layout(0),
+            layout: &gpu.pipeline.get_bind_group_layout(0),
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -244,7 +266,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
+                    resource: wgpu::BindingResource::Sampler(&gpu.sampler),
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
@@ -263,12 +285,13 @@ impl Renderer {
     }
 
     fn upload(&self, plane: &Plane<'_>) -> wgpu::TextureView {
+        let gpu = self.gpu();
         let size = wgpu::Extent3d {
             width: plane.width,
             height: plane.height,
             depth_or_array_layers: 1,
         };
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+        let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size,
             mip_level_count: 1,
@@ -282,7 +305,7 @@ impl Renderer {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        self.queue.write_texture(
+        gpu.queue.write_texture(
             texture.as_image_copy(),
             plane.data,
             wgpu::TexelCopyBufferLayout {

@@ -1,5 +1,6 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
+mod drivers;
 mod media;
 mod project;
 mod render;

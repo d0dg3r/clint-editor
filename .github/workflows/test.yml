@@ -49,11 +49,16 @@ jobs:
       - name: Install the Rust toolchain of rust-toolchain.toml
         run: rustup toolchain install
 
+      # Both caches are also saved when a later step fails: a failed run must not make
+      # the next one pay for the download and the build again.
       - name: Cache the Rust build
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
 
-      - name: Cache the FFmpeg download
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the FFmpeg download
+        id: ffmpeg
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: third_party/downloads
           # The pinned archive is named in the xtask.
@@ -61,6 +66,13 @@ jobs:
 
       - name: Fetch FFmpeg
         run: cargo xtask fetch-ffmpeg
+
+      - name: Save the FFmpeg download
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/downloads
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
 
       - name: Check the format
         if: runner.os == 'Linux'
