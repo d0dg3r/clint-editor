@@ -3,10 +3,12 @@
 use super::trim::Place;
 use super::{Scale, clip_name};
 use crate::view::MainView;
+use crate::view::transition::incoming;
 use editor::{ClipId, Edge, Item, Layout, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::ops::Range;
 use std::time::Duration;
 
 const HEIGHT: Pixels = px(68.);
@@ -51,10 +53,15 @@ impl Landing {
             .iter()
             .filter(|clip| clip.start + clip.length / 2 < mouse)
             .count();
+        // In the middle of a transition, where the clips meet on the strip.
+        let seam = |id: ClipId| {
+            let i = layout.clips.iter().position(|clip| clip.id == id)?;
+            Some(layout.clips[i].start + incoming(layout, i) / 2)
+        };
         let mark = if index == now {
-            layout.clips[now].start
+            seam(dragged)?
         } else {
-            others.get(index).map_or(layout.length, |clip| clip.start)
+            (others.get(index).and_then(|clip| seam(clip.id))).unwrap_or(layout.length)
         };
         Some(Landing { index, mark })
     }
@@ -73,7 +80,13 @@ impl MainView {
             .clips
             .clone()
             .iter()
-            .map(|clip| self.clip(clip, scale, seen, window, cx))
+            .enumerate()
+            .map(|(index, clip)| {
+                // Overlapping clips share the transition: each is drawn up to its middle.
+                let from = clip.start + incoming(&self.layout, index) / 2;
+                let to = clip.end() - clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
+                self.clip(clip, from..to, scale, seen, window, cx)
+            })
             .collect();
         let mark = self
             .strip
@@ -102,6 +115,8 @@ impl MainView {
     fn clip(
         &mut self,
         clip: &PlacedClip,
+        // The stretch of film time it is drawn over.
+        span: Range<Duration>,
         scale: Scale,
         // The width of the window's part of the strip.
         seen: Pixels,
@@ -111,12 +126,12 @@ impl MainView {
         let id = clip.id;
         let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
-        let width = (scale.x(clip.length) - px(2.)).max(px(2.));
+        let width = (scale.x(span.end - span.start) - px(2.)).max(px(2.));
         // What of the clip is in the window.
-        let from = self.strip.viewport.scroll - scale.x(clip.start);
+        let from = self.strip.viewport.scroll - scale.x(span.start);
         let tiles = self.strip.thumbnails.tiles(
             clip,
-            clip.content.clone(),
+            clip.content_at(span.start)..clip.content_at(span.end),
             (width, HEIGHT),
             from..from + seen,
             scale.of_content(clip),
@@ -162,7 +177,7 @@ impl MainView {
             .group(group)
             .absolute()
             .top_0()
-            .left(scale.x(clip.start))
+            .left(scale.x(span.start))
             .w(width)
             .h_full()
             .overflow_hidden()

@@ -117,7 +117,7 @@ impl MainView {
                     },
                 })
             }
-            Item::Clip(_) | Item::Sound(_) => None,
+            Item::Clip(_) | Item::Sound(_) | Item::Transition(_) => None,
         }
     }
 

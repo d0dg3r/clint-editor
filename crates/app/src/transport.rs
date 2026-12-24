@@ -26,6 +26,8 @@ pub struct Transport {
     pub dragging: Option<bool>,
     /// Whether the film was playing at the last redraw.
     pub was_playing: bool,
+    /// Where playback is to pause by itself, to show a part of the film.
+    pub stop_at: Option<Duration>,
 }
 
 impl Transport {
@@ -39,6 +41,7 @@ impl Transport {
             player,
             dragging: None,
             was_playing: false,
+            stop_at: None,
         };
         (transport, silent_because)
     }
@@ -49,9 +52,14 @@ impl Transport {
         self.player.set_film(film)
     }
 
-    /// The play button and where the playhead stands in the film.
-    pub fn controls(&self, position: Duration, cx: &mut Context<MainView>) -> impl IntoElement {
-        let length = self.player.length();
+    /// The play button and where the playhead stands in the film. The length is told: while
+    /// a clip is trimmed, the player holds a film without transitions, which is longer.
+    pub fn controls(
+        &self,
+        position: Duration,
+        length: Duration,
+        cx: &mut Context<MainView>,
+    ) -> impl IntoElement {
         let playing = self.player.is_playing() || self.dragging == Some(true);
         let (label, hint) = if playing {
             (t!("pause"), t!("pause_keys"))

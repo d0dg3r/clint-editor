@@ -8,6 +8,7 @@ use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
+use crate::transition::{TRANSITION_LENGTH, Transition};
 use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -73,6 +74,9 @@ struct Clip {
     /// `Speed::Normal` for a photo or title card, which have none.
     #[serde(default, skip_serializing_if = "is_default")]
     speed: Speed,
+    /// The change to the clip behind. The last clip has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    transition: Option<Transition>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -225,12 +229,15 @@ pub enum Item {
     Text(TextId),
     Sound(SoundId),
     Overlay(OverlayId),
+    /// The transition from this clip to the next.
+    Transition(ClipId),
 }
 
 /// Where everything lies in film time.
 #[derive(Debug, Clone, Default)]
 pub struct Layout {
-    /// The main track, in order. The clips follow each other without gaps.
+    /// The main track, in order. The clips follow each other without gaps; during a
+    /// transition two of them overlap.
     pub clips: Vec<PlacedClip>,
     /// In the order they were added: a later one is in front.
     pub texts: Vec<PlacedText>,
@@ -269,6 +276,8 @@ pub struct PlacedClip {
     pub look: Look,
     /// How fast a video plays.
     pub speed: Speed,
+    /// The change to the next clip, no longer than the two allow.
+    pub transition: Option<Transition>,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -316,11 +325,20 @@ impl PlacedClip {
 }
 
 impl Layout {
-    /// The clip shown at a film time. At a cut that is the clip which starts there.
+    /// The clip shown at a film time. At a cut that is the clip which starts there, and
+    /// during a transition the one that started later.
     pub fn clip_at(&self, time: Duration) -> Option<&PlacedClip> {
         self.clips
             .iter()
-            .find(|clip| time >= clip.start && time < clip.end())
+            .rfind(|clip| time >= clip.start && time < clip.end())
+    }
+
+    /// The longest transition that fits behind a clip: half of the shorter of it and the
+    /// next one. `None` for the last clip.
+    pub fn longest_transition(&self, clip: ClipId) -> Option<Duration> {
+        let index = self.clips.iter().position(|c| c.id == clip)?;
+        let next = self.clips.get(index + 1)?;
+        Some(longest(self.clips[index].length, next.length))
     }
 
     pub fn clip(&self, id: ClipId) -> Option<&PlacedClip> {
@@ -399,6 +417,7 @@ impl Project {
             levels: Levels::default(),
             look: Look::default(),
             speed: Speed::default(),
+            transition: None,
         };
         self.main_track.insert(at, clip);
         id
@@ -540,6 +559,7 @@ impl Project {
             first.show(shown.content.start..point);
             second.show(point..shown.content.end);
         }
+        first.transition = None;
         // Both are as loud as before; the fades stay at the outer ends.
         first.levels.fade_out = Duration::ZERO;
         second.levels.fade_in = Duration::ZERO;
@@ -583,6 +603,7 @@ impl Project {
         let index = self.index_of(id)?;
         self.main_track.remove(index);
         self.delete_anchored(id);
+        self.end_without_transition();
         Some(())
     }
 
@@ -613,7 +634,46 @@ impl Project {
         let index = self.index_of(id)?;
         let clip = self.main_track.remove(index);
         self.main_track.insert(to.min(self.main_track.len()), clip);
+        self.end_without_transition();
         Some(())
+    }
+
+    /// A clip that has become the last one loses its transition, so that it does not turn
+    /// up again when a clip is added behind.
+    fn end_without_transition(&mut self) {
+        if let Some(last) = self.main_track.last_mut() {
+            last.transition = None;
+        }
+    }
+
+    /// Chooses how a clip changes into the next, or takes that away. The length is kept
+    /// within `TRANSITION_LENGTH`; what the two clips allow is decided by `layout`.
+    pub(crate) fn set_transition(
+        &mut self,
+        id: ClipId,
+        transition: Option<Transition>,
+    ) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        if transition.is_some() && index + 1 == self.main_track.len() {
+            return Err(EditError::NoClip);
+        }
+        self.main_track[index].transition = transition.map(|mut transition| {
+            let (min, max) = (*TRANSITION_LENGTH.start(), *TRANSITION_LENGTH.end());
+            let length = transition.length.clamp(min, max);
+            // The finest the project file holds.
+            transition.length = Duration::from_micros(length.as_micros() as u64);
+            transition
+        });
+        Ok(())
+    }
+
+    /// The same film with a cut wherever it has a transition.
+    pub(crate) fn without_transitions(&self) -> Project {
+        let mut project = self.clone();
+        for clip in &mut project.main_track {
+            clip.transition = None;
+        }
+        project
     }
 
     /// Lets a video play slower or faster. `None` if there is no video with this name.
@@ -657,15 +717,24 @@ impl Project {
             aspect_ratio: self.aspect_ratio(),
             ..Layout::default()
         };
-        for clip in &self.main_track {
+        let length_of = |clip: &Clip| {
             let content = clip.content();
-            let length = clip.speed.film_length(content.end - content.start);
+            clip.speed.film_length(content.end - content.start)
+        };
+        let mut start = Duration::ZERO;
+        for (index, clip) in self.main_track.iter().enumerate() {
+            let length = length_of(clip);
+            let transition = self.main_track.get(index + 1).and_then(|next| {
+                let mut transition = clip.transition?;
+                transition.length = transition.length.min(longest(length, length_of(next)));
+                Some(transition)
+            });
             layout.clips.push(PlacedClip {
                 id: clip.id,
                 kind: clip.kind.clone(),
-                start: layout.length,
+                start,
                 length,
-                content,
+                content: clip.content(),
                 source_length: clip.length,
                 shape: clip.shape,
                 borders: clip.borders,
@@ -673,14 +742,21 @@ impl Project {
                 levels: clip.levels.within(length),
                 look: clip.look,
                 speed: clip.speed,
+                transition,
             });
-            layout.length += length;
+            layout.length = start + length;
+            start = layout.length - transition.map_or(Duration::ZERO, |t| t.length);
         }
         layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds, &layout);
         layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }
+}
+
+/// The longest transition between two clips of these lengths.
+fn longest(before: Duration, after: Duration) -> Duration {
+    before.min(after) / 2
 }
 
 /// Left out of the project file.

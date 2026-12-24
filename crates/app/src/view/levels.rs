@@ -86,7 +86,7 @@ impl MainView {
                 Some(sound.levels)
             }
             // A text has nothing to be heard; an overlay's volume is one of its settings.
-            Item::Text(_) | Item::Overlay(_) => None,
+            Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => None,
         }
     }
 

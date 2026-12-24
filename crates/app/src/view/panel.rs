@@ -114,6 +114,10 @@ impl MainView {
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }
+            Item::Transition(clip) => Some((
+                t!("transition").into_owned(),
+                self.transition_sections(clip, cx),
+            )),
             Item::Overlay(_) => {
                 let overlay = self.selected_overlay()?.clone();
                 let title = file_name(&overlay.source);

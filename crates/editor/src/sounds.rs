@@ -264,7 +264,7 @@ impl Project {
                 sound.levels = levels.within(content.end - content.start);
             }
             // A text has nothing to be heard; an overlay's volume is one of its settings.
-            Item::Text(_) | Item::Overlay(_) => return None,
+            Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => return None,
         }
         Some(())
     }
