@@ -5,7 +5,8 @@ mod common;
 
 use common::{BLUE, GREEN, RED, YELLOW, assert_colour};
 use editor::{
-    ClipId, ClipKind, Edge, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH, Size,
+    Borders, ClipId, ClipKind, Edge, Edit, EditError, Editor, Film, Item, OpenError, SHOWN_LENGTH,
+    Size,
 };
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -28,6 +29,13 @@ fn added(editor: &mut Editor, path: &Path) -> ClipId {
         panic!("{path:?} was not added");
     };
     id
+}
+
+/// Adds a photo with black beside it where it does not fill the film.
+fn added_on_black(editor: &mut Editor, path: &Path) {
+    let clip = added(editor, path);
+    let borders = Borders::Black;
+    editor.apply(Edit::SetBorders { clip, borders }).unwrap();
 }
 
 fn names(editor: &Editor) -> Vec<String> {
@@ -82,7 +90,7 @@ fn a_photo_is_the_right_way_up_however_the_camera_was_held() {
         });
         common::hold_camera(&file, orientation);
         let mut editor = Editor::new().unwrap();
-        added(&mut editor, &file);
+        added_on_black(&mut editor, &file);
 
         let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 
@@ -111,7 +119,7 @@ fn a_large_photo_keeps_its_shape_and_colours() {
         |x, _| if x < 2500 { RED } else { BLUE },
     );
     let mut editor = Editor::new().unwrap();
-    added(&mut editor, &file);
+    added_on_black(&mut editor, &file);
 
     let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 

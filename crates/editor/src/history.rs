@@ -2,6 +2,7 @@
 //!
 //! Every edit is recorded here, so a new one needs nothing of its own to be undone.
 
+use crate::Size;
 use crate::project::Project;
 use std::path::Path;
 
@@ -34,12 +35,12 @@ impl History {
     }
 
     /// Makes every kept state use the original at its new place, see `Project::relocate`.
-    pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Size) {
         for kept in self.past.iter_mut().chain(&mut self.future) {
-            kept.relocate(from, to);
+            kept.relocate(from, to, shape);
         }
         if let Some(kept) = &mut self.open {
-            kept.relocate(from, to);
+            kept.relocate(from, to, shape);
         }
     }
 

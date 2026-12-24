@@ -53,6 +53,17 @@ impl Orientation {
         }
     }
 
+    /// The orientation of the picture once it is shown turned by so many quarters
+    /// clockwise.
+    pub fn turned(self, quarters: u8) -> Orientation {
+        let mut rows = self.0;
+        for _ in 0..quarters % 4 {
+            // A quarter turn clockwise shows at (x, y) what was at (y, -x).
+            rows = rows.map(|[x, y]| [-y, x]);
+        }
+        Orientation(rows)
+    }
+
     /// Whether width and height change places.
     pub fn swaps_sides(&self) -> bool {
         self.0[0][0] == 0.0

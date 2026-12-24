@@ -76,6 +76,7 @@ impl MainView {
         let (scale, width) = scale_of(&clip, window);
         let tiles = self.strip.thumbnails.tiles(
             &clip.kind,
+            clip.rotation,
             Duration::ZERO..clip.source_length,
             (width, HEIGHT),
             scale,

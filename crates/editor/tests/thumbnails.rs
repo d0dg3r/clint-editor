@@ -26,8 +26,8 @@ fn a_thumbnail_shows_the_source_at_its_time_on_another_thread() {
 
     // It does not borrow the editor, so the interface can go on using that.
     let (first, later) = std::thread::spawn(move || {
-        let first = thumbnails.picture(&file, Duration::ZERO, SMALL);
-        let later = thumbnails.picture(&file, Duration::from_millis(1500), SMALL);
+        let first = thumbnails.picture(&file, Duration::ZERO, 0, SMALL);
+        let later = thumbnails.picture(&file, Duration::from_millis(1500), 0, SMALL);
         (first.unwrap(), later.unwrap())
     })
     .join()
@@ -43,7 +43,7 @@ fn a_file_that_is_gone_gives_no_thumbnail() {
     let file = common::folder("thumbnail_gone").join("gone.mp4");
     let mut thumbnails = Editor::new().unwrap().thumbnails();
 
-    let result = thumbnails.picture(&file, Duration::ZERO, SMALL);
+    let result = thumbnails.picture(&file, Duration::ZERO, 0, SMALL);
 
     assert_eq!(
         result.map(|picture| picture.size),

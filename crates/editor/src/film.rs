@@ -2,6 +2,7 @@
 //! Preview and export both read the film through here.
 
 use crate::PictureError;
+use crate::framing::Borders;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
@@ -60,6 +61,7 @@ impl Film {
     pub(crate) fn same_as(&self, other: &Film) -> bool {
         self.same_project(other)
             && self.layout.clips == other.layout.clips
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
             && self.missing == other.missing
     }
 
@@ -220,6 +222,7 @@ impl Pictures {
             });
         }
         let mut hardware_decoder = None;
+        let mut borders = Borders::default();
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => match &clip.kind {
                 ClipKind::Video { source } | ClipKind::Photo { source } => {
@@ -248,7 +251,8 @@ impl Pictures {
                                 path: source.clone(),
                             })?;
                     hardware_decoder = video.hardware();
-                    Some((frame, video.orientation()))
+                    borders = clip.borders;
+                    Some((frame, video.orientation().turned(clip.rotation)))
                 }
             },
             None => None,
@@ -260,7 +264,7 @@ impl Pictures {
             .film
             .machine
             .renderer
-            .compose(source, self.size)
+            .compose(source, borders, self.size)
             .map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder,

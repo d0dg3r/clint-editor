@@ -2,16 +2,30 @@
 //! Preview and export both use it.
 
 use crate::drivers;
+use crate::framing::{Borders, fills};
 use crate::media::frame::{Frame, Orientation, Plane};
+use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt as _;
+
+mod backdrop;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
 
 /// Width and height in pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Size {
     pub width: u32,
     pub height: u32,
+}
+
+impl Size {
+    /// With width and height changing places.
+    pub(crate) fn turned(self) -> Size {
+        Size {
+            width: self.height,
+            height: self.width,
+        }
+    }
 }
 
 /// A finished picture of the film.
@@ -53,6 +67,8 @@ struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    /// Blurs the copy behind a picture.
+    blur: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
 
@@ -100,11 +116,13 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        let blur = backdrop::pipeline(&device);
         Ok(Renderer {
             gpu: Some(Gpu {
                 device,
                 queue,
                 pipeline,
+                blur,
                 sampler,
             }),
         })
@@ -114,10 +132,12 @@ impl Renderer {
         self.gpu.as_ref().expect("only taken when dropped")
     }
 
-    /// The film picture in `size`: the source centred with black bars, or all black.
+    /// The film picture in `size`: the source in its middle, whole or cropped to fill it,
+    /// and `borders` where it leaves room. All black without a source.
     pub fn compose(
         &self,
         source: Option<(&Frame, Orientation)>,
+        borders: Borders,
         size: Size,
     ) -> Result<Picture, RenderError> {
         let gpu = self.gpu();
@@ -126,16 +146,23 @@ impl Renderer {
         if !fits(size.width, size.height) {
             return Err(RenderError::UnsupportedSize);
         }
-        let layer = match source {
-            Some((frame, orientation)) => {
-                let (width, height) = frame.size();
-                if !fits(width, height) {
-                    return Err(RenderError::UnsupportedSize);
-                }
-                Some(self.layer(frame, orientation, size))
+        let mut layer = None;
+        // What the blurred copy behind the picture is made from.
+        let mut behind = None;
+        if let Some((frame, orientation)) = source {
+            let (width, height) = frame.size();
+            if !fits(width, height) {
+                return Err(RenderError::UnsupportedSize);
             }
-            None => None,
-        };
+            let shape = shape(frame, orientation);
+            let filled = fills(shape, size.width as f32 / size.height as f32);
+            let cover = filled || borders == Borders::Crop;
+            layer = Some(self.layer(frame, orientation, place(shape, cover, size)));
+            if !filled && borders == Borders::Blur {
+                let copy = self.layer(frame, orientation, place(shape, true, size));
+                behind = Some(copy);
+            }
+        }
 
         let extent = wgpu::Extent3d {
             width: size.width,
@@ -162,6 +189,7 @@ impl Renderer {
         });
 
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        let backdrop = behind.map(|copy| self.backdrop(&mut encoder, &copy, size));
         {
             let view = target.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -176,6 +204,9 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
+            if let Some(backdrop) = &backdrop {
+                self.draw_backdrop(&mut pass, backdrop);
+            }
             if let Some(bind_group) = &layer {
                 pass.set_pipeline(&gpu.pipeline);
                 pass.set_bind_group(0, bind_group, &[]);
@@ -221,8 +252,8 @@ impl Renderer {
         })
     }
 
-    /// Uploads a frame and describes where and how to draw it.
-    fn layer(&self, frame: &Frame, orientation: Orientation, film: Size) -> wgpu::BindGroup {
+    /// Uploads a frame and describes how to draw it into `rect`, fractions of the target.
+    fn layer(&self, frame: &Frame, orientation: Orientation, rect: [f32; 4]) -> wgpu::BindGroup {
         let gpu = self.gpu();
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
@@ -234,7 +265,7 @@ impl Renderer {
             [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
         };
         let uniform = Layer {
-            rect: fit(frame, orientation, film),
+            rect,
             turn: orientation.0,
             range,
             matrix: [
@@ -337,18 +368,26 @@ fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), 
     .map_err(|e| e.to_string())
 }
 
-/// The rectangle of a picture that fills the film as far as it can without being cut off:
-/// left, top, width, height as fractions of the film.
-fn fit(frame: &Frame, orientation: Orientation, film: Size) -> [f32; 4] {
+/// The width of a picture per height, as it is meant to be seen.
+fn shape(frame: &Frame, orientation: Orientation) -> f32 {
     let (width, height) = frame.size();
-    let (mut width, mut height) = (width as f32 * frame.pixel_aspect(), height as f32);
+    let shape = width as f32 * frame.pixel_aspect() / height as f32;
     if orientation.swaps_sides() {
-        std::mem::swap(&mut width, &mut height);
+        1.0 / shape
+    } else {
+        shape
     }
-    let scale = (film.width as f32 / width).min(film.height as f32 / height);
-    let (w, h) = (
-        width * scale / film.width as f32,
-        height * scale / film.height as f32,
-    );
+}
+
+/// Where a picture of this shape lies in the middle of the film: as large as it can be
+/// while it is whole, or with `cover` as small as it can be while it fills the film. Left,
+/// top, width and height as fractions of the film.
+fn place(shape: f32, cover: bool, film: Size) -> [f32; 4] {
+    let relative = shape / (film.width as f32 / film.height as f32);
+    let (w, h) = if (relative > 1.0) == cover {
+        (relative, 1.0)
+    } else {
+        (1.0, 1.0 / relative)
+    };
     [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
 }

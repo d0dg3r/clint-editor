@@ -4,7 +4,7 @@
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::Renderer;
-use crate::{Picture, PictureError, Size};
+use crate::{Borders, Picture, PictureError, Size};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,11 +23,13 @@ impl Thumbnails {
         }
     }
 
-    /// The picture at a time from the start of the source, fitted into `size`.
+    /// The picture at a time from the start of the source, turned by so many quarters
+    /// clockwise and fitted into `size` with black beside it.
     pub fn picture(
         &mut self,
         source: &Path,
         time: Duration,
+        rotation: u8,
         size: Size,
     ) -> Result<Picture, PictureError> {
         let cannot = || PictureError::CannotDecode {
@@ -44,13 +46,13 @@ impl Thumbnails {
             .frame_at(time)
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
-        let orientation = video.orientation();
+        let orientation = video.orientation().turned(rotation);
         // A photo needs no decoder to be kept, and its picture is large.
         if video.is_photo() {
             self.videos.remove(source);
         }
         self.renderer
-            .compose(Some((&frame, orientation)), size)
+            .compose(Some((&frame, orientation)), Borders::Black, size)
             .map_err(PictureError::Render)
     }
 }

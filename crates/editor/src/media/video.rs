@@ -3,6 +3,7 @@
 use super::Input;
 use super::decoder::{Decoder, Decoding, Devices};
 use super::frame::{Frame, Orientation};
+use crate::render::Size;
 use ffmpeg_sys_next as ff;
 use std::ffi::c_int;
 use std::path::Path;
@@ -161,6 +162,32 @@ impl Video {
 
     pub fn orientation(&self) -> Orientation {
         self.orientation
+    }
+
+    /// The size the picture is meant to be seen in: with square pixels and the right way up.
+    /// For a photo this is known only once it has been decoded.
+    pub fn shape(&self) -> Size {
+        let (width, height, aspect) = unsafe {
+            let format = self.input.0;
+            let stream = *(*format).streams.add(self.stream as usize);
+            let aspect = ff::av_guess_sample_aspect_ratio(format, stream, null_mut());
+            let parameters = &*(*stream).codecpar;
+            (parameters.width, parameters.height, aspect)
+        };
+        let aspect = if aspect.num > 0 && aspect.den > 0 {
+            f64::from(aspect.num) / f64::from(aspect.den)
+        } else {
+            1.0
+        };
+        let size = Size {
+            width: (f64::from(width) * aspect).round().max(1.0) as u32,
+            height: height.max(1) as u32,
+        };
+        if self.orientation.swaps_sides() {
+            size.turned()
+        } else {
+            size
+        }
     }
 
     /// The name of the way to the graphics card, if it decodes this video.

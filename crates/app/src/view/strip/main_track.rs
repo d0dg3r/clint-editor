@@ -111,6 +111,7 @@ impl MainView {
         let width = (scale.x(clip.length) - px(2.)).max(px(2.));
         let tiles = self.strip.thumbnails.tiles(
             &clip.kind,
+            clip.rotation,
             clip.content.clone(),
             (width, HEIGHT),
             scale,

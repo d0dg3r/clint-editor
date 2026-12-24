@@ -21,6 +21,8 @@ const STEP: u64 = 250;
 struct Key {
     source: PathBuf,
     millis: u64,
+    /// Quarter turns of the clip.
+    rotation: u8,
     size: (u32, u32),
 }
 
@@ -57,10 +59,11 @@ impl Cache {
     }
 
     /// The pictures that fill this width with a part of a source, each showing the source
-    /// where it lies.
+    /// where it lies, turned as the clip is.
     pub fn tiles(
         &mut self,
         kind: &ClipKind,
+        rotation: u8,
         content: Range<Duration>,
         (width, height): (Pixels, Pixels),
         scale: Scale,
@@ -82,6 +85,7 @@ impl Cache {
                 let key = Key {
                     source: source.to_owned(),
                     millis: if still { 0 } else { time / STEP * STEP },
+                    rotation,
                     size: (pixels(tile), pixels(height)),
                 };
                 let place = div().absolute().top_0().left(left).w(tile).h(height);
@@ -102,7 +106,9 @@ impl Cache {
         let nearest = self
             .pictures
             .iter()
-            .filter(|(other, picture)| other.source == key.source && picture.is_some())
+            .filter(|(other, picture)| {
+                other.source == key.source && other.rotation == key.rotation && picture.is_some()
+            })
             .min_by_key(|(other, _)| other.millis.abs_diff(key.millis))
             .map(|(other, picture)| (other.clone(), picture.clone()));
         if !self.missing.contains(&key) {
@@ -142,7 +148,7 @@ impl Cache {
                 height: key.size.1,
             };
             let time = Duration::from_millis(key.millis);
-            let picture = lock(&maker).picture(&key.source, time, size);
+            let picture = lock(&maker).picture(&key.source, time, key.rotation, size);
             let picture = picture
                 .map_err(|error| eprintln!("thumbnail: {error}"))
                 .ok()
