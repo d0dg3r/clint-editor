@@ -17,12 +17,21 @@ impl Input {
         let name = std::ffi::CString::new(path.to_str()?).ok()?;
         unsafe {
             let mut format = std::ptr::null_mut();
+            // A "%" in the name of a photo is not the pattern of a picture sequence.
+            let mut options = std::ptr::null_mut();
+            ffmpeg_sys_next::av_dict_set(
+                &mut options,
+                c"pattern_type".as_ptr(),
+                c"none".as_ptr(),
+                0,
+            );
             let opened = ffmpeg_sys_next::avformat_open_input(
                 &mut format,
                 name.as_ptr(),
                 std::ptr::null(),
-                std::ptr::null_mut(),
+                &mut options,
             );
+            ffmpeg_sys_next::av_dict_free(&mut options);
             if opened < 0 {
                 return None;
             }

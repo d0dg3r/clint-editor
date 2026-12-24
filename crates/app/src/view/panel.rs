@@ -2,10 +2,11 @@
 //! It has a heading and sections; `panel_contents` says which for each kind of selection.
 
 use super::MainView;
-use super::strip::{file_name, seconds};
-use editor::Item;
+use super::strip::{clip_name, seconds};
+use editor::{ClipKind, Item};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::slider::Slider;
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -64,9 +65,18 @@ impl MainView {
                 let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
                 let length = Section {
                     title: t!("length").into_owned(),
-                    body: div().child(seconds(clip.length)).into_any_element(),
+                    body: div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(seconds(clip.length))
+                        .children(match clip.kind {
+                            ClipKind::Video { .. } => None,
+                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                        })
+                        .into_any_element(),
                 };
-                Some((file_name(&clip.source), vec![length]))
+                Some((clip_name(clip), vec![length]))
             }
             Item::Sound(_) => None,
         }

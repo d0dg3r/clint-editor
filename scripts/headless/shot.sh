@@ -5,7 +5,7 @@
 # Usage: scripts/headless/shot.sh <output-folder> [command ...]
 #   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
 #                           down X Y, move X Y, up  (drag with the mouse held)
-#                           add  (the "add video" button at the top left)
+#                           add  (the button that adds files, top left)
 #                           sleep N | scheme (flip light and dark)
 #   PORTAL_FILES=/a:/b      what the file dialog returns, one entry per dialog in turn;
 #                           /a,/b chooses several files in one dialog

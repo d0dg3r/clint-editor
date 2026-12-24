@@ -208,7 +208,7 @@ impl Editor {
         self.found.clear();
         let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
         for source in sources {
-            if !self.found.contains(&source) && self.open_original(&source, &source).is_ok() {
+            if !self.found.contains(&source) && self.can_replace(&source, &source).is_ok() {
                 self.found.insert(source);
             }
         }

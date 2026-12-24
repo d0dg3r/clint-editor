@@ -599,3 +599,38 @@ fn a_trimmed_video_is_heard_from_where_it_begins() {
 
     assert_loudness(&whole(&editor), 0.0, 0.6);
 }
+
+#[test]
+fn sound_files_added_with_others_start_at_the_playhead_and_undo_with_them() {
+    let dir = common::folder("mix_add_files");
+    let mut editor = silent_film(&dir, 2);
+    let first = tone(&dir.join("first.wav"), 1, 300, 0.2);
+    let second = tone(&dir.join("second.wav"), 1, 500, 0.2);
+    let video = dir.join("silent.mp4");
+
+    let added = editor.add_files(&[first.clone(), video, second], secs(0.5));
+
+    assert!(added.refused.is_empty(), "{:?}", added.refused);
+    let layout = editor.layout();
+    let starts: Vec<Duration> = layout.sounds.iter().map(|sound| sound.start).collect();
+    assert_eq!(starts, [secs(0.5), secs(0.5)]);
+    assert_eq!(layout.clips.len(), 2);
+    editor.undo();
+    assert!(editor.layout().sounds.is_empty());
+    assert_eq!(editor.layout().clips.len(), 1);
+}
+
+#[test]
+fn the_sound_of_a_video_can_be_added_as_a_sound() {
+    let dir = common::folder("mix_add_sounds");
+    let mut editor = silent_film(&dir, 2);
+    let video = dir.join("video.mp4");
+    loud_video(&video, 1);
+
+    let added = editor.add_sounds(&[video, dir.join("silent.mp4")], secs(0.5));
+
+    assert_eq!(added.items.len(), 1);
+    assert_eq!(added.refused.len(), 1);
+    assert_eq!(editor.layout().clips.len(), 1);
+    assert_loudness(&whole(&editor), 1.0, 0.5);
+}

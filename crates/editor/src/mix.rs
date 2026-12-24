@@ -3,7 +3,7 @@
 
 use crate::film::{Film, sample_of};
 use crate::media::audio::{Audio, CHANNELS};
-use crate::{Item, Levels};
+use crate::{ClipKind, Item, Levels};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
@@ -60,14 +60,22 @@ impl Voice<'_> {
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
-    let clips = film.layout.clips.iter().map(|clip| Voice {
-        item: Item::Clip(clip.id),
-        source: &clip.source,
-        from: sample_of(clip.start),
-        to: sample_of(clip.end()),
-        offset: sample_of(clip.content_at(clip.start)),
-        levels: clip.levels,
-    });
+    // Of the clips only videos bring sound along.
+    let clips = film
+        .layout
+        .clips
+        .iter()
+        .filter_map(|clip| match &clip.kind {
+            ClipKind::Video { source } => Some(Voice {
+                item: Item::Clip(clip.id),
+                source,
+                from: sample_of(clip.start),
+                to: sample_of(clip.end()),
+                offset: sample_of(clip.content_at(clip.start)),
+                levels: clip.levels,
+            }),
+            ClipKind::Photo { .. } => None,
+        });
     let sounds = film.layout.sounds.iter().map(|sound| Voice {
         item: Item::Sound(sound.id),
         source: &sound.source,

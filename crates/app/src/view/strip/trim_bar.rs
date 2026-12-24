@@ -3,9 +3,9 @@
 //! back. It has handles of its own and a playhead, and a click in it seeks.
 
 use super::trim::Place;
-use super::{Scale, file_name, seconds};
+use super::{Scale, clip_name, seconds};
 use crate::view::{MARGIN, MainView};
-use editor::{Edge, Item, PlacedClip};
+use editor::{ClipKind, Edge, Item, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -69,10 +69,13 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        let clip = self.selected_clip()?;
+        // A photo has nothing trimmed away that could be brought back.
+        let clip = self
+            .selected_clip()
+            .filter(|clip| !matches!(clip.kind, ClipKind::Photo { .. }))?;
         let (scale, width) = scale_of(&clip, window);
         let tiles = self.strip.thumbnails.tiles(
-            &clip.source,
+            &clip.kind,
             Duration::ZERO..clip.source_length,
             (width, HEIGHT),
             scale,
@@ -162,7 +165,7 @@ impl MainView {
             .flex()
             .flex_col()
             .text_sm()
-            .child(div().truncate().child(file_name(&clip.source)))
+            .child(div().truncate().child(clip_name(&clip)))
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)

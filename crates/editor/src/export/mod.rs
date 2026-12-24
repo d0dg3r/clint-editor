@@ -108,13 +108,12 @@ impl ExportJob {
         }
         let mut missing = self.missing;
         // Some may have disappeared since.
-        let clips = layout.clips.iter().map(|clip| &clip.source);
-        let sources: Vec<&PathBuf> = clips
-            .chain(layout.sounds.iter().map(|sound| &sound.source))
-            .collect();
+        let clips = layout.clips.iter().filter_map(|clip| clip.source());
+        let sounds = layout.sounds.iter().map(|sound| sound.source.as_path());
+        let sources: Vec<&Path> = clips.chain(sounds).collect();
         for &source in &sources {
-            if !source.is_file() && !missing.contains(source) {
-                missing.push(source.clone());
+            if !source.is_file() && !missing.iter().any(|m| m == source) {
+                missing.push(source.to_owned());
             }
         }
         if !missing.is_empty() {

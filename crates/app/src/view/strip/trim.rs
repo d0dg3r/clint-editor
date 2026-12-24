@@ -4,7 +4,7 @@
 
 use super::Scale;
 use crate::view::{MainView, lock};
-use editor::{ClipId, Edge, Edit, Editor, Item, PlacedClip};
+use editor::{ClipId, ClipKind, Edge, Edit, Editor, Item, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use std::time::Duration;
@@ -29,6 +29,8 @@ pub struct Trimming {
     pressed_at: Pixels,
     /// The point in the content where the end was then.
     from: Duration,
+    /// How long the clip was shown then.
+    shown: Duration,
     /// How the mouse's way is read as time, where the handle is.
     reach: Scale,
     /// The scale of the film strip, held still so that the clips do not move under the mouse.
@@ -58,6 +60,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = clip.id;
+        let shown = clip.length;
         let from = match edge {
             Edge::Start => clip.content.start,
             Edge::End => clip.content.end,
@@ -96,6 +99,7 @@ impl MainView {
                     edge,
                     pressed_at: event.position.x,
                     from,
+                    shown,
                     reach: place.reach,
                     strip: place.strip,
                     moved: false,
@@ -117,10 +121,25 @@ impl MainView {
         };
         let way = mouse - held.pressed_at;
         let time = clip.content_length(held.reach.time(way.abs()));
-        let to = if way < px(0.) {
-            held.from.saturating_sub(time)
-        } else {
-            held.from + time
+        let moved = |from: Duration, later: bool| {
+            if later {
+                from + time
+            } else {
+                from.saturating_sub(time)
+            }
+        };
+        let edit = match clip.kind {
+            ClipKind::Video { .. } => Edit::Trim {
+                clip: held.clip,
+                edge: held.edge,
+                to: moved(held.from, way > px(0.)),
+            },
+            // A photo has no source to stay within: pulling either end away from the other
+            // shows it for longer.
+            ClipKind::Photo { .. } => Edit::SetLength {
+                clip: held.clip,
+                length: moved(held.shown, (way > px(0.)) == (held.edge == Edge::End)),
+            },
         };
         let Some(editor) = self.editor.clone().filter(|_| !self.busy) else {
             return;
@@ -128,11 +147,6 @@ impl MainView {
         {
             let mut editor = lock(&editor);
             editor.begin_step();
-            let edit = Edit::Trim {
-                clip: held.clip,
-                edge: held.edge,
-                to,
-            };
             // The clip may have been deleted with a key in the meantime.
             if editor.apply(edit).is_ok()
                 && let Some(clip) = editor.layout().clip(held.clip)

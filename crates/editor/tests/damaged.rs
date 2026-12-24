@@ -94,30 +94,26 @@ fn a_video_without_a_single_decodable_picture_gives_an_error() {
 }
 
 #[test]
-fn a_file_that_is_no_video_is_refused_and_changes_nothing() {
+fn a_file_that_is_no_video_or_photo_is_refused_and_changes_nothing() {
     let dir = common::folder("no_video");
     let text = dir.join("notes.txt");
     std::fs::write(&text, "not a video\n".repeat(100)).unwrap();
     let junk = dir.join("junk.mp4");
     std::fs::write(&junk, [7u8; 5000]).unwrap();
     let sound = dir.join("sound.wav");
-    let photo = dir.join("photo.png");
-    for (source, output) in [("sine=duration=1", &sound), ("color=duration=0.04", &photo)] {
-        let status = common::tool("ffmpeg")
-            .args(["-f", "lavfi", "-i", source, "-y"])
-            .arg(output)
-            .status()
-            .unwrap();
-        assert!(status.success());
-    }
+    let status = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=duration=1", "-y"])
+        .arg(&sound)
+        .status()
+        .unwrap();
+    assert!(status.success());
     let mut editor = Editor::new().unwrap();
 
     for (path, reason) in [
         (dir.join("missing.mp4"), OpenError::Unreadable),
         (junk, OpenError::Unreadable),
         (text, OpenError::NoVideo),
-        (sound, OpenError::NoVideo),
-        (photo, OpenError::NoVideo),
+        (sound, OpenError::Sound),
     ] {
         let result = editor.apply(Edit::AddVideo(path.clone()));
 

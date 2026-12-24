@@ -5,6 +5,7 @@ mod export;
 mod files;
 mod film;
 mod history;
+mod import;
 mod media;
 mod mix;
 mod playback;
@@ -19,13 +20,14 @@ mod waveforms;
 pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures};
+pub use import::Added;
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, Edge, Item, Layout, PlacedClip, SoundId};
+pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
@@ -37,7 +39,7 @@ use history::History;
 use media::audio::Audio;
 use media::decoder::Devices;
 use media::video::Video;
-use project::Project;
+use project::{PHOTO_LENGTH, Project};
 use render::Renderer;
 use saver::Saver;
 use std::collections::HashSet;
@@ -48,9 +50,9 @@ use std::time::Duration;
 /// One change to the film.
 #[derive(Debug, Clone)]
 pub enum Edit {
-    /// Puts a video at the end of the main track.
+    /// Puts a video or photo at the end of the main track.
     AddVideo(PathBuf),
-    /// Puts a video behind the clip shown at the playhead.
+    /// Puts a video or photo behind the clip shown at the playhead.
     InsertVideo { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
@@ -79,6 +81,8 @@ pub enum Edit {
     Split { at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
+    /// Says how long a photo is shown. The length is kept within `SHOWN_LENGTH`.
+    SetLength { clip: ClipId, length: Duration },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -93,6 +97,12 @@ pub enum EditError {
     },
     /// What the edit was to change is not in the film any more.
     Gone,
+    /// The length of a video follows from the video.
+    FixedLength,
+    /// A photo cannot take the place of a video, nor the other way round.
+    OtherKind {
+        path: PathBuf,
+    },
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
@@ -105,6 +115,10 @@ impl std::fmt::Display for EditError {
                 write!(f, "cannot open {}: {reason:?}", path.display())
             }
             EditError::Gone => write!(f, "no longer part of the film"),
+            EditError::FixedLength => write!(f, "the length of a video cannot be set"),
+            EditError::OtherKind { path } => {
+                write!(f, "{} is another kind of file", path.display())
+            }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
         }
     }
@@ -246,14 +260,18 @@ impl Editor {
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
             Edit::AddVideo(path) => {
-                let (path, length) = self.import(&path)?;
-                let id = self.project.append_clip(path, length);
+                let (kind, length) = self.import(&path)?;
+                let id = self.project.append_clip(kind, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertVideo { path, playhead } => {
-                let (path, length) = self.import(&path)?;
-                let id = self.project.insert_after(playhead, path, length);
+                let (kind, length) = self.import(&path)?;
+                let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
+            }
+            Edit::SetLength { clip, length } => {
+                self.project.set_length(clip, length)?;
+                Ok(None)
             }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
@@ -305,12 +323,32 @@ impl Editor {
         }
     }
 
-    /// Opens a video to be added: its path as it is kept, and its length.
-    fn import(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
-        let path = absolute(path).unwrap_or_else(|_| path.to_owned());
-        let length = self.open_video(&path)?.length();
-        self.found.insert(path.clone());
-        Ok((path, length))
+    /// Opens a file to be added: what clip it becomes, and how long that is at first.
+    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration), EditError> {
+        let source = absolute(path).unwrap_or_else(|_| path.to_owned());
+        let mut video = self.open_video(&source)?;
+        let added = if video.is_photo() {
+            // A video is found out to be broken when it is shown; a photo has one chance.
+            if video.frame_at(Duration::ZERO).is_none() {
+                return Err(EditError::CannotOpen {
+                    path: source,
+                    reason: OpenError::Unreadable,
+                });
+            }
+            (
+                ClipKind::Photo {
+                    source: source.clone(),
+                },
+                PHOTO_LENGTH,
+            )
+        } else {
+            let kind = ClipKind::Video {
+                source: source.clone(),
+            };
+            (kind, video.length())
+        };
+        self.found.insert(source);
+        Ok(added)
     }
 
     /// Opens a file for its sound: its path as it is kept, and how long it sounds.
@@ -333,12 +371,18 @@ impl Editor {
         })
     }
 
-    /// Opens an original as what it is used as in the film, `like` naming that use.
-    fn open_original(&self, path: &Path, like: &Path) -> Result<(), EditError> {
-        if self.project.has_clip_of(like) {
-            self.open_video(path).map(drop)
+    /// Whether `by` can be used for the original `original`: opened as what that is used
+    /// as in the film.
+    fn can_replace(&self, original: &Path, by: &Path) -> Result<(), EditError> {
+        if !self.project.has_clip_of(original) {
+            return self.open_sound(by).map(drop);
+        }
+        if self.same_kind(original, &self.open_video(by)?) {
+            Ok(())
         } else {
-            self.open_sound(path).map(drop)
+            Err(EditError::OtherKind {
+                path: by.to_owned(),
+            })
         }
     }
 
@@ -369,7 +413,7 @@ impl Editor {
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
-        self.open_original(&to, from)?;
+        self.can_replace(from, &to)?;
         let others = self.missing();
         self.moved(from, &to);
         self.found.insert(to.clone());
@@ -383,13 +427,19 @@ impl Editor {
                 && let Some(name) = other.file_name()
             {
                 let found = new.join(name);
-                if self.open_original(&found, &other).is_ok() {
+                if self.can_replace(&other, &found).is_ok() {
                     self.moved(&other, &found);
                     self.found.insert(found);
                 }
             }
         }
         Ok(())
+    }
+
+    /// Whether `video` can stand in for the original `source`.
+    fn same_kind(&self, source: &Path, video: &Video) -> bool {
+        let kind = self.project.kind_of(source);
+        kind.is_none_or(|kind| matches!(kind, ClipKind::Photo { .. }) == video.is_photo())
     }
 
     /// A maker of small pictures of sources, to be used on another thread.

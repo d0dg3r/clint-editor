@@ -11,7 +11,11 @@ fn video(path: &Path) {
 
 fn sources(editor: &Editor) -> Vec<PathBuf> {
     let layout = editor.layout();
-    layout.clips.into_iter().map(|clip| clip.source).collect()
+    layout
+        .clips
+        .iter()
+        .filter_map(|clip| clip.source().map(Into::into))
+        .collect()
 }
 
 /// An editor as the app starts it, with all it saved on disk.

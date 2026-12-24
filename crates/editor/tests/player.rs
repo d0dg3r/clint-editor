@@ -237,7 +237,7 @@ fn a_new_film_pauses_and_keeps_the_place() {
     let mut player = Player::new(film, SMALL);
     player.seek(Duration::from_millis(500));
     player.play();
-    let first = editor.layout().clips[0].source.clone();
+    let first = editor.layout().clips[0].source().unwrap().to_owned();
     editor.apply(Edit::AddVideo(first)).unwrap();
 
     player.set_film(editor.film());
@@ -263,7 +263,7 @@ fn a_missing_original_is_shown_as_missing_and_stays_silent() {
     let data = common::folder("missing_original_data");
     let project = data.join("film.clint");
     editor.save_as(&project).unwrap();
-    let second = editor.layout().clips[1].source.clone();
+    let second = editor.layout().clips[1].source().unwrap().to_owned();
     std::fs::remove_file(&second).unwrap();
     editor.open(&project).unwrap();
     let film = editor.film();
@@ -311,6 +311,29 @@ fn another_project_starts_at_its_beginning() {
     next_picture(&mut player);
     let exact = next_picture(&mut player);
     assert_eq!(source_frame(&exact), 15);
+}
+
+#[test]
+fn no_picture_of_the_old_film_appears_after_a_change() {
+    let (mut editor, old) = two_clips("late_picture");
+    let first = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    let new = editor.film();
+    let mut player = Player::new(old.clone(), SMALL);
+
+    // The change arrives at different moments while the old picture is being made.
+    for step in 0..40 {
+        player.set_film(old.clone());
+        player.show(Film::frame_time(1 + step % 25));
+        std::thread::sleep(Duration::from_micros(250 * step));
+        player.set_film(new.clone());
+
+        while player.is_busy() {
+            let late = player.take_picture();
+            assert!(late.is_none(), "a picture of the old film at step {step}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 #[test]

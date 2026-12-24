@@ -43,7 +43,13 @@ fn track(editor: &Editor) -> (Vec<(String, u64, u64)>, u64) {
         .clips
         .iter()
         .map(|clip| {
-            let name = clip.source.file_stem().unwrap().to_str().unwrap();
+            let name = clip
+                .source()
+                .unwrap()
+                .file_stem()
+                .unwrap()
+                .to_str()
+                .unwrap();
             (name.to_owned(), clip.start.as_secs(), clip.length.as_secs())
         })
         .collect();
@@ -220,7 +226,7 @@ fn a_restored_clip_keeps_its_name_and_picture_and_new_clips_get_other_names() {
     let picture = editor.picture_at(seconds(1), SMALL).unwrap();
     common::assert_colour(&picture, 32, 18, common::GREEN);
 
-    let source = editor.layout().clips[0].source.clone();
+    let source = editor.layout().clips[0].source().unwrap().to_owned();
     editor.undo();
     let new = added(&mut editor, Edit::AddVideo(source));
     assert_ne!(new, three, "an id is never given out twice");

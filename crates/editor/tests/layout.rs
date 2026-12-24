@@ -20,7 +20,7 @@ fn an_added_video_becomes_a_clip_on_the_main_track() {
 
     let layout = editor.layout();
     assert_eq!(layout.clips.len(), 1);
-    assert_eq!(layout.clips[0].source, file);
+    assert_eq!(layout.clips[0].source(), Some(file.as_path()));
     assert_eq!(layout.clips[0].start, Duration::ZERO);
     assert_eq!(layout.clips[0].length, Duration::from_secs(2));
     assert_eq!(layout.length, Duration::from_secs(2));

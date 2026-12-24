@@ -179,3 +179,43 @@ pub fn assert_matches_reference(picture: &editor::Picture, name: &str) {
 }
 
 pub mod sound;
+
+/// Writes a picture file; its type follows from the name. `pixel(x, y)` gives the colour.
+pub fn photo(path: &Path, (width, height): (u32, u32), pixel: impl Fn(u32, u32) -> [u8; 3]) {
+    let mut child = tool("ffmpeg")
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24"])
+        .args(["-s", &format!("{width}x{height}"), "-i", "-"])
+        .args(["-frames:v", "1", "-update", "1", "-q:v", "2", "-y"])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("cannot run ffmpeg");
+    let mut picture = Vec::with_capacity((width * height * 3) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            picture.extend(pixel(x, y));
+        }
+    }
+    child.stdin.take().unwrap().write_all(&picture).unwrap();
+    assert!(
+        child.wait().unwrap().success(),
+        "ffmpeg failed for {path:?}"
+    );
+}
+
+/// Adds to a JPEG the note a camera writes about how it was held (EXIF orientation 1 to 8).
+pub fn hold_camera(path: &Path, orientation: u16) {
+    let mut exif = b"Exif\0\0II*\0\x08\0\0\0".to_vec();
+    // One entry: tag 0x0112, a 16-bit number, one of it.
+    exif.extend([1, 0, 0x12, 0x01, 3, 0, 1, 0, 0, 0]);
+    exif.extend(orientation.to_le_bytes());
+    exif.extend([0, 0, 0, 0, 0, 0]);
+    let jpeg = std::fs::read(path).unwrap();
+    let length = u16::try_from(exif.len() + 2).unwrap();
+    let mut with = jpeg[..2].to_vec();
+    with.extend([0xff, 0xe1]);
+    with.extend(length.to_be_bytes());
+    with.extend(exif);
+    with.extend(&jpeg[2..]);
+    std::fs::write(path, with).unwrap();
+}
