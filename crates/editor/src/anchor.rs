@@ -1,6 +1,6 @@
 //! Anchors (ADR 0001): what lies above the main track belongs to a point in one clip's
-//! content, so it moves with that picture. Texts and pinned sounds use this; overlays are
-//! to use it the same way. `Project::anchors_mut` and `Project::delete_anchored` are where
+//! content, so it moves with that picture. Texts, overlays and pinned sounds use this.
+//! `Project::anchors_mut` and `Project::delete_anchored` are where
 //! a new kind is added, and `Layout::anchored_to`.
 
 use crate::project::{ClipId, Layout, PlacedClip, microseconds};

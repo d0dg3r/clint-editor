@@ -391,3 +391,21 @@ style_big:
 background:
   en: Background
   de: Hintergrund
+overlay:
+  en: Overlay
+  de: Overlay
+corner:
+  en: Corner
+  de: Ecke
+corner_top_left:
+  en: Top left
+  de: Oben links
+corner_top_right:
+  en: Top right
+  de: Oben rechts
+corner_bottom_left:
+  en: Bottom left
+  de: Unten links
+corner_bottom_right:
+  en: Bottom right
+  de: Unten rechts

@@ -5,7 +5,7 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 use common::{BLUE, RED};
 use editor::{
     Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Item,
-    PictureError, Preset, SAMPLE_RATE, Size, TextStyle, TitleCard,
+    PictureError, Place, Preset, SAMPLE_RATE, Size, Text, TextStyle, TitleCard,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -567,6 +567,65 @@ fn photos_are_exported_like_videos() {
         .run(&AtomicBool::new(false), |_| {});
     let paths = vec![photo];
     assert_eq!(without, Err(ExportError::Missing { paths }));
+}
+
+#[test]
+fn overlays_are_exported_as_the_preview_shows_and_sounds_them() {
+    let dir = common::folder("export_overlays");
+    let mut editor = film(&dir);
+    let (logo, tone) = (dir.join("logo.png"), dir.join("tone.mp4"));
+    common::photo(&logo, (160, 90), |_, _| RED);
+    tone_video(&tone, 1, 440, SAMPLE_RATE, common::H264);
+    for (path, at) in [(logo, 0), (tone, 1)] {
+        let at = Duration::from_secs(at);
+        editor.apply(Edit::AddOverlay { path, at }).unwrap();
+    }
+    // The second one lies over the first.
+    let mut to = editor.layout().overlays[1].settings.clone();
+    to.place = Place::Middle([0.7, 0.25]);
+    to.opacity = 70;
+    let overlay = editor.layout().overlays[1].id;
+    editor.apply(Edit::SetOverlay { overlay, to }).unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[0, 45, 75]);
+    let output = common::tool("ffmpeg")
+        .arg("-i")
+        .arg(&target)
+        .args(["-map", "0:a", "-ac", "1", "-f", "f32le", "-"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let samples: Vec<f32> = (output.stdout.as_chunks::<4>().0.iter())
+        .map(|&sample| f32::from_le_bytes(sample))
+        .collect();
+    let half = SAMPLE_RATE as usize / 2;
+    assert!(peak(&samples[..half]) < 0.01);
+    assert!(peak(&samples[half * 5 / 2..][..half]) > 0.2);
+}
+
+#[test]
+fn a_text_is_exported_as_the_preview_shows_it() {
+    let dir = common::folder("export_text");
+    let mut editor = film(&dir);
+    let text = Text {
+        words: "Grüße aus Zürich".into(),
+        style: TextStyle::Box,
+        scale: 2.0,
+        ..Text::default()
+    };
+    let without = editor.picture_at(Duration::from_secs(1), FULL_HD).unwrap();
+    let at = Duration::ZERO;
+    editor.apply(Edit::AddText { at, text }).unwrap();
+    let with = editor.picture_at(Duration::from_secs(1), FULL_HD).unwrap();
+    assert!(with.bgra != without.bgra, "the text is in the preview");
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[30, 75]);
 }
 
 fn export_as(editor: &Editor, target: &Path, preset: Preset) {

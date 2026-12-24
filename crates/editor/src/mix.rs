@@ -89,8 +89,23 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         offset: sample_of(sound.content.start),
         levels: sound.levels,
     });
+    // Videos laid over the film are heard too.
+    let overlays = film.layout.overlays.iter().filter_map(|overlay| {
+        let levels = overlay.levels()?;
+        let end = overlay.end().min(overlay.start + overlay.source_length);
+        Some(Voice {
+            item: Item::Overlay(overlay.id),
+            source: &overlay.source,
+            from: sample_of(overlay.start),
+            to: sample_of(end),
+            speed: Speed::Normal,
+            offset: 0,
+            levels,
+        })
+    });
     clips
         .chain(sounds)
+        .chain(overlays)
         // What lies past the film's end is not heard, and fades end where it does.
         .map(|voice| Voice {
             to: voice.to.min(end),

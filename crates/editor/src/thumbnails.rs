@@ -36,7 +36,7 @@ impl Thumbnails {
         let words = self.renderer.text(&setting, size);
         let words = words.as_ref().map(|layer| (layer, 1.0));
         self.renderer
-            .compose(card.background, None, words.as_slice(), size)
+            .compose(card.background, None, &[], words.as_slice(), size)
             .map_err(PictureError::Render)
     }
 
@@ -94,7 +94,7 @@ impl Thumbnails {
                     number,
                 };
                 self.renderer
-                    .compose([0, 0, 0], Some(source), &[], size)
+                    .compose([0, 0, 0], Some(source), &[], &[], size)
                     .map_err(PictureError::Render)
             })
             .collect()
