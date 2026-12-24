@@ -172,7 +172,7 @@ impl Frame {
     }
 
     /// A yuv420p copy of a Display P3 picture in the colours the renderer works with.
-    pub(super) fn from_display_p3(self) -> Option<Frame> {
+    pub(super) fn converted_from_display_p3(self) -> Option<Frame> {
         unsafe {
             (*self.0).color_primaries = ff::AVColorPrimaries::AVCOL_PRI_SMPTE432;
             (*self.0).color_trc = ff::AVColorTransferCharacteristic::AVCOL_TRC_IEC61966_2_1;

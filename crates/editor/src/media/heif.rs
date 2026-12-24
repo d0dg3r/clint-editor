@@ -58,7 +58,9 @@ pub(super) fn read(input: &Input) -> Result<Photo, OpenError> {
             .fitted(super::video::LARGEST_PHOTO)
             .ok_or(OpenError::Unreadable)?;
         if is_display_p3(notes) || frame.in_display_p3() {
-            frame = frame.from_display_p3().ok_or(OpenError::Unreadable)?;
+            frame = frame
+                .converted_from_display_p3()
+                .ok_or(OpenError::Unreadable)?;
         }
         Ok(Photo {
             frame,
