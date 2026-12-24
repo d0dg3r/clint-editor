@@ -58,8 +58,7 @@ impl Preview {
 
 /// GPUI takes the bytes in the order the editor delivers them: blue, green, red.
 pub fn render_image(picture: Picture) -> Option<Arc<RenderImage>> {
-    let buffer =
-        image::RgbaImage::from_raw(picture.size.width, picture.size.height, picture.bgra)?;
+    let buffer = image::RgbaImage::from_raw(picture.size.width, picture.size.height, picture.bgra)?;
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(buffer)])))
 }
 

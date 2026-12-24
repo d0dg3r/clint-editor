@@ -259,9 +259,11 @@ impl Render for MainView {
         div()
             .key_context(keys::CONTEXT)
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &DeleteSelected, window, cx| {
-                this.delete_selected(window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &DeleteSelected, window, cx| {
+                    this.delete_selected(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))

@@ -15,7 +15,11 @@ fn a_thumbnail_shows_the_source_at_its_time_on_another_thread() {
     let dir = common::folder("thumbnail");
     let file = dir.join("red_then_green.mp4");
     common::video(&file, (64, 36), 60, common::H264, |frame, _, _| {
-        if frame < 30 { common::RED } else { common::GREEN }
+        if frame < 30 {
+            common::RED
+        } else {
+            common::GREEN
+        }
     });
     let editor = Editor::new().unwrap();
     let mut thumbnails = editor.thumbnails();

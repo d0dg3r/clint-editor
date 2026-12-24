@@ -99,10 +99,12 @@ impl MainView {
             .overflow_hidden()
             // A click beside the clips ends the selection.
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
-            .on_drag_move(cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
-                let time = scale.time(event.event.position.x - event.bounds.left());
-                this.set_playhead(time, window, cx);
-            }))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
+                    let time = scale.time(event.event.position.x - event.bounds.left());
+                    this.set_playhead(time, window, cx);
+                }),
+            )
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DragClip>, _, cx| {
                     let inside = event.bounds.contains(&event.event.position);

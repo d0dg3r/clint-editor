@@ -40,7 +40,10 @@ pub enum Edit {
 /// Why an edit was not carried out. The project is unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
-    CannotOpen { path: PathBuf, reason: OpenError },
+    CannotOpen {
+        path: PathBuf,
+        reason: OpenError,
+    },
     /// What the edit was to change is not in the film any more.
     Gone,
 }

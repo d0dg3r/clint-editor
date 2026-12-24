@@ -25,9 +25,13 @@ fn videos(test: &str) -> [PathBuf; 3] {
     ]
     .map(|(name, length, colour)| {
         let file = dir.join(name);
-        common::video(&file, (64, 36), 30 * length, common::H264, move |_, _, _| {
-            colour
-        });
+        common::video(
+            &file,
+            (64, 36),
+            30 * length,
+            common::H264,
+            move |_, _, _| colour,
+        );
         file
     })
 }
@@ -94,10 +98,16 @@ fn at_a_cut_and_past_the_end_the_new_clip_follows_the_clip_at_the_playhead() {
     // At one second the second clip is shown, so the new one goes behind it.
     let playhead = seconds(1);
     editor
-        .apply(Edit::InsertVideo { path: three, playhead })
+        .apply(Edit::InsertVideo {
+            path: three,
+            playhead,
+        })
         .unwrap();
     editor
-        .apply(Edit::InsertVideo { path: one, playhead: seconds(60) })
+        .apply(Edit::InsertVideo {
+            path: one,
+            playhead: seconds(60),
+        })
         .unwrap();
 
     let order = [("one", 0, 1), ("two", 1, 2), ("three", 3, 3), ("one", 6, 1)];
@@ -111,7 +121,10 @@ fn deleting_a_clip_closes_the_gap() {
 
     editor.apply(Edit::Delete(Item::Clip(two))).unwrap();
 
-    assert_eq!(track(&editor), expected(&[("one", 0, 1), ("three", 1, 3)], 4));
+    assert_eq!(
+        track(&editor),
+        expected(&[("one", 0, 1), ("three", 1, 3)], 4)
+    );
 }
 
 #[test]
@@ -141,7 +154,10 @@ fn a_clip_that_is_no_longer_there_cannot_be_changed() {
 
     assert_eq!(again, Err(EditError::Gone));
     assert_eq!(moved, Err(EditError::Gone));
-    assert_eq!(track(&editor), expected(&[("two", 0, 2), ("three", 2, 3)], 5));
+    assert_eq!(
+        track(&editor),
+        expected(&[("two", 0, 2), ("three", 2, 3)], 5)
+    );
 }
 
 #[test]
