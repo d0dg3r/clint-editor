@@ -273,7 +273,11 @@ impl Pictures {
                 continue;
             }
             let setting = text.text.setting();
-            if !self.texts.get(&text.id).is_some_and(|t| t.shows(&setting, size)) {
+            if !self
+                .texts
+                .get(&text.id)
+                .is_some_and(|t| t.shows(&setting, size))
+            {
                 let renderer = &self.film.machine.renderer;
                 self.texts
                     .insert(text.id, Drawn::new(renderer, &setting, size));

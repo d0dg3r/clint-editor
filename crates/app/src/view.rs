@@ -9,6 +9,7 @@ mod panel;
 mod preview;
 mod project;
 mod strip;
+mod text;
 mod title_card;
 
 use crate::export::{self, ExportBar};
@@ -49,8 +50,11 @@ pub struct MainView {
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
+    texts: text::TextControls,
     length_slider: media::LengthSlider,
     message: Option<String>,
+    /// How many items went with the clip deleted last, while undo is offered for it.
+    deleted_with_clip: Option<usize>,
     /// An action is being carried out.
     busy: bool,
     /// The export that runs or has just ended.
@@ -136,8 +140,10 @@ impl MainView {
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
+            texts: text::TextControls::new(window, cx),
             length_slider: media::LengthSlider::new(window, cx),
             message,
+            deleted_with_clip: None,
             busy: false,
             export: None,
             project: ProjectInfo::default(),
@@ -211,6 +217,8 @@ impl MainView {
             (project, editor.film())
         };
         self.show_project(project, window);
+        // Whatever changed, undo would now take back something else.
+        self.deleted_with_clip = None;
         self.strip.hold_thumbnails(self.look.dragging);
         self.watch_saving(cx);
         let gone = match self.selection {
@@ -383,7 +391,14 @@ impl MainView {
 
     fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(item) = self.selection {
+            let attached = match item {
+                Item::Clip(id) => self.layout.anchored_to(id).len(),
+                Item::Text(_) => 0,
+            };
             self.apply(Edit::Delete(item), window, cx);
+            if attached > 0 && self.message.is_none() && !self.busy {
+                self.deleted_with_clip = Some(attached);
+            }
         }
     }
 
@@ -571,6 +586,10 @@ impl MainView {
             .label(t!("add_title_card").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
+        let text = Button::new("add-text")
+            .label(t!("text").into_owned())
+            .disabled(!idle || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.add_text(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -595,11 +614,33 @@ impl MainView {
             .gap_2()
             .child(add)
             .child(title_card)
+            .child(text)
             .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
             .child(redo)
             .child(export)
+    }
+
+    /// Says what went with a deleted clip, and offers to bring it back.
+    fn deleted_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let count = self.deleted_with_clip?;
+        let said = if count == 1 {
+            t!("deleted_with_one")
+        } else {
+            t!("deleted_with_many", count = count)
+        };
+        let undo = Button::new("undo-delete")
+            .label(t!("undo").into_owned())
+            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(said.into_owned())
+                .child(undo),
+        )
     }
 
     /// The actions between the preview and the film strip.
@@ -690,13 +731,14 @@ impl Render for MainView {
             self.focus.focus(window, cx);
         }
         self.sync_title_card(window, cx);
+        self.sync_text(window, cx);
         self.sync_length_slider(window, cx);
         let middle = div()
             .flex_1()
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.preview.element(self.layout.clips.is_empty(), cx))
+            .child(self.preview_with_text(cx))
             .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
@@ -711,6 +753,11 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_text(window, cx)))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.release_text(window, cx)),
+            )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))
             // Files from the file manager, wherever they are let go.
@@ -730,6 +777,7 @@ impl Render for MainView {
             .child(middle)
             .child(self.controls(cx))
             .child(self.film_area(window, cx))
+            .children(self.deleted_notice(cx))
             .children(
                 self.message
                     .clone()

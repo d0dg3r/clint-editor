@@ -157,6 +157,24 @@ split_keys:
 error_no_room_to_split:
   en: There is no room to split here. Move the playhead into the middle of a clip.
   de: Hier ist kein Platz zum Teilen. Setz die Abspielposition mitten in einen Clip.
+new_text:
+  en: Your text
+  de: Dein Text
+opacity:
+  en: Opacity
+  de: Deckkraft
+fade_in:
+  en: Fade in
+  de: Einblenden
+fade_out:
+  en: Fade out
+  de: Ausblenden
+deleted_with_one:
+  en: Clip and 1 attached item deleted.
+  de: Clip und 1 angeheftetes Element gelöscht.
+deleted_with_many:
+  en: "Clip and %{count} attached items deleted."
+  de: "Clip und %{count} angeheftete Elemente gelöscht."
 error_no_clip:
   en: There is nothing to write on yet. Add a video, a photo or a title card first.
   de: Es gibt noch nichts zum Beschriften. Füge zuerst ein Video, ein Foto oder eine Titelkarte hinzu.

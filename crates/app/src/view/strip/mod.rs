@@ -4,6 +4,7 @@
 
 mod main_track;
 mod ruler;
+mod text_lane;
 mod thumbnails;
 mod trim;
 mod trim_bar;
@@ -16,6 +17,7 @@ use main_track::{DragClip, Landing};
 use ruler::Scrub;
 use rust_i18n::t;
 use std::time::Duration;
+use text_lane::{DragText, HeldText};
 use trim::{DragTrim, Trimming};
 use trim_bar::ScrubSource;
 
@@ -29,6 +31,8 @@ pub struct Strip {
     landing: Option<Landing>,
     /// The handle held to trim a clip.
     trimming: Option<Trimming>,
+    /// The text held in its lane.
+    held_text: Option<HeldText>,
 }
 
 impl Strip {
@@ -37,6 +41,7 @@ impl Strip {
             thumbnails: thumbnails::Cache::new(maker),
             landing: None,
             trimming: None,
+            held_text: None,
         }
     }
 
@@ -144,6 +149,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ruler = self.ruler(scale, cx);
+        let text_lane = self.text_lane(scale, cx);
         let main_track = self.main_track(scale, window, cx);
         let playhead = div()
             .absolute()
@@ -181,6 +187,11 @@ impl MainView {
                     cx.notify();
                 }),
             )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DragText>, window, cx| {
+                    this.drag_text(event.event.position.x, scale, window, cx);
+                }),
+            )
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
                 if let Some(landing) = this.strip.landing.take() {
                     this.selection = Some(Item::Clip(dragged.id));
@@ -196,6 +207,7 @@ impl MainView {
                 }
             }))
             .child(ruler)
+            .children(text_lane)
             .child(main_track)
             .child(playhead)
     }

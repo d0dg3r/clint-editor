@@ -1,11 +1,11 @@
 //! Small pictures of sources, for the film strip. They are made apart from the editor, with
 //! decoders of their own, so that the interface can have them made while it goes on working.
 
-use crate::text::Setting;
 use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::Renderer;
+use crate::text::Setting;
 use crate::{Film, Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

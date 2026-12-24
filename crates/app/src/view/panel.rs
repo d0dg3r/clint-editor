@@ -98,7 +98,10 @@ impl MainView {
                 sections.push(length);
                 Some((t!("title_card").into_owned(), sections))
             }
-            Item::Text(_) => None,
+            Item::Text(_) => {
+                let text = self.selected_text()?.text.clone();
+                Some((t!("text").into_owned(), self.text_sections(&text, cx)))
+            }
         }
     }
 }

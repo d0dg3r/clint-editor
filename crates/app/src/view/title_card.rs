@@ -19,6 +19,16 @@ const BACKGROUNDS: [[u8; 3]; 6] = [
     [0xc7, 0x9a, 0x3b],
     [0x16, 0x1a, 0x1d],
 ];
+pub(super) fn style_name(style: TextStyle) -> String {
+    match style {
+        TextStyle::Plain => t!("style_plain"),
+        TextStyle::Box => t!("style_box"),
+        TextStyle::LowerThird => t!("style_lower_third"),
+        TextStyle::Big => t!("style_big"),
+    }
+    .into_owned()
+}
+
 /// The controls of the panel that keep a state of their own.
 pub struct TitleCardControls {
     text: Entity<TextareaState>,
@@ -68,7 +78,9 @@ impl MainView {
     }
 
     fn selected_card(&self) -> Option<(&PlacedClip, &TitleCard)> {
-        let editor::Item::Clip(id) = self.selection?;
+        let Some(editor::Item::Clip(id)) = self.selection else {
+            return None;
+        };
         let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
         match &clip.kind {
             ClipKind::TitleCard(card) => Some((clip, card)),
@@ -77,7 +89,7 @@ impl MainView {
     }
 
     /// Applies an edit that belongs to the typing under way.
-    fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         if self.busy {
             return;
         }
@@ -93,6 +105,7 @@ impl MainView {
         self.message = result.err().map(|error| messages::edit(&error));
         self.film_changed(window, cx);
         // What is being changed should be seen.
+        self.show_selected_text(window, cx);
         if let Some((clip, _)) = self.selected_card() {
             let (start, end) = (clip.start, clip.start + clip.length);
             if self.playhead < start || self.playhead >= end {
@@ -169,13 +182,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
-            let name = match style {
-                TextStyle::Plain => t!("style_plain"),
-                TextStyle::Box => t!("style_box"),
-                TextStyle::LowerThird => t!("style_lower_third"),
-                TextStyle::Big => t!("style_big"),
-            };
-            let button = Button::new(("style", i)).label(name.into_owned());
+            let button = Button::new(("style", i)).label(style_name(style));
             let button = if card.style == style {
                 button.primary()
             } else {

@@ -115,12 +115,7 @@ fn texts_move_with_their_anchor_clip() {
     assert_eq!(placed(&editor), [(second, 1000)]);
 
     // Also when a clip before it gets longer or shorter.
-    editor
-        .apply(Edit::MoveClip {
-            clip: first,
-            to: 0,
-        })
-        .unwrap();
+    editor.apply(Edit::MoveClip { clip: first, to: 0 }).unwrap();
     editor
         .apply(Edit::SetLength {
             clip: first,
@@ -224,12 +219,7 @@ fn a_moved_text_belongs_to_the_clip_it_now_starts_over() {
         .unwrap();
     assert_eq!(placed(&editor), [(second, 3500)]);
 
-    editor
-        .apply(Edit::MoveClip {
-            clip: first,
-            to: 1,
-        })
-        .unwrap();
+    editor.apply(Edit::MoveClip { clip: first, to: 1 }).unwrap();
     assert_eq!(placed(&editor), [(second, 500)]);
 }
 
