@@ -96,7 +96,8 @@ impl MainView {
 
         let kept_width = (to - from).max(NARROWEST);
         let place = Place {
-            reach: scale,
+            // The bar is laid out in the source's time, and a drag is read as film time.
+            reach: scale.of_film(&clip),
             strip,
             width: kept_width,
         };

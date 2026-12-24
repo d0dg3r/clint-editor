@@ -94,6 +94,9 @@ close:
 length:
   en: Length
   de: Dauer
+speed:
+  en: Speed
+  de: Tempo
 seconds:
   en: "%{number} s"
   de: "%{number} s"

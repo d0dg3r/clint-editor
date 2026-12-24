@@ -76,6 +76,20 @@ impl Scale {
         }
     }
 
+    /// From a scale of film time to the one of a clip's content lying in the same place.
+    fn of_content(self, clip: &PlacedClip) -> Scale {
+        Scale {
+            pixels_per_second: self.pixels_per_second / clip.speed.factor() as f32,
+        }
+    }
+
+    /// And back: from a scale of a clip's content to the one of film time.
+    fn of_film(self, clip: &PlacedClip) -> Scale {
+        Scale {
+            pixels_per_second: self.pixels_per_second * clip.speed.factor() as f32,
+        }
+    }
+
     fn x(&self, time: Duration) -> Pixels {
         px(time.as_secs_f32() * self.pixels_per_second)
     }

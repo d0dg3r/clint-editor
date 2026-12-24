@@ -10,6 +10,7 @@ mod media;
 mod panel;
 mod preview;
 mod project;
+mod speed;
 mod strip;
 mod text;
 mod title_card;
