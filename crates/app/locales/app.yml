@@ -5,8 +5,14 @@ window_title:
   en: Clint
   de: Clint
 add_video:
-  en: Add video
-  de: Video hinzufügen
+  en: Add videos
+  de: Videos hinzufügen
+play:
+  en: Play
+  de: Abspielen
+pause:
+  en: Pause
+  de: Pause
 empty_preview:
   en: Add a video to start your film.
   de: Füge ein Video hinzu, um deinen Film zu beginnen.
@@ -34,3 +40,9 @@ error_picture_size:
 error_dialog:
   en: The file dialog cannot be opened.
   de: Der Dateidialog kann nicht geöffnet werden.
+error_sound:
+  en: "The sound of \"%{file}\" cannot be read."
+  de: "Der Ton von „%{file}“ kann nicht gelesen werden."
+error_no_sound:
+  en: There is no sound output. The film plays without sound.
+  de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.

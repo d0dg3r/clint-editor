@@ -3,8 +3,11 @@
 // No console window behind the app in release builds on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod measure;
 mod messages;
+mod sound;
 mod theme;
+mod transport;
 mod view;
 
 use gpui_kit::*;
@@ -20,6 +23,7 @@ fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale(language);
+        transport::bind_keys(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
             window_min_size: Some(size(px(640.), px(480.))),

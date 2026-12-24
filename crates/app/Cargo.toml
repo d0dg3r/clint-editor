@@ -9,6 +9,8 @@ publish.workspace = true
 editor = { path = "../editor" }
 # GPUI and its components. Pinned: it is a third-party publication of GPUI, still 0.x.
 gpui-kit = "=0.7.1"
+# Sound output: ALSA on Linux (PipeWire and PulseAudio answer to it), WASAPI on Windows.
+cpal = "0.18"
 image = { version = "0.25", default-features = false }
 rust-i18n = "4"
 sys-locale = "0.3"

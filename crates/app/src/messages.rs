@@ -1,6 +1,6 @@
 //! Turns the editor's errors into sentences for the user.
 
-use editor::{EditError, OpenError, PictureError, RenderError};
+use editor::{EditError, OpenError, PictureError, RenderError, SoundError};
 use rust_i18n::t;
 use std::path::Path;
 
@@ -42,4 +42,8 @@ pub fn render(error: &RenderError) -> String {
         }
         RenderError::UnsupportedSize => t!("error_picture_size").into_owned(),
     }
+}
+
+pub fn sound(error: &SoundError) -> String {
+    t!("error_sound", file = file_name(&error.path)).into_owned()
 }

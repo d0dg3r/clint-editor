@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs the built app on a private X server with a private D-Bus session and takes pictures
-# of its window, without touching the real desktop. Linux only.
+# of its window, without touching the real desktop and without sound. Linux only.
 #
 # Usage: scripts/headless/shot.sh <output-folder> [command ...]
 #   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
@@ -8,11 +8,13 @@
 #   PORTAL_FILES=/a.mp4     what the file dialog returns
 #   PORTAL_SCHEME=1|2       dark (default) or light
 #   APP_LANG=de_DE.UTF-8    system language of the app
+#   APP_BIN=path            another build than target/debug/clint
+#   APP_ARGS="--measure a"  arguments for the app
 # Needs Xvfb, xdotool, ImageMagick, dbus-daemon, python-dbus and python-gobject.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
-app=$here/../../target/debug/clint
+app=${APP_BIN:-$here/../../target/debug/clint}
 out=$(mkdir -p "$1" && cd "$1" && pwd)
 shift
 
@@ -47,8 +49,8 @@ sleep 1
 
 language=${APP_LANG:-de_DE.UTF-8}
 env -u WAYLAND_DISPLAY DISPLAY="$display" XDG_RUNTIME_DIR="$runtime" \
-  DBUS_SESSION_BUS_ADDRESS="$bus" LANG="$language" LC_ALL="$language" \
-  "$app" >"$out/app.log" 2>&1 &
+  DBUS_SESSION_BUS_ADDRESS="$bus" LANG="$language" LC_ALL="$language" CLINT_SOUND=off \
+  "$app" ${APP_ARGS:-} >"$out/app.log" 2>&1 &
 application=$!
 pids+=("$application")
 
