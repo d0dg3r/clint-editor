@@ -5,6 +5,7 @@ use super::trim::{Held, Place};
 use super::{Scale, waveforms};
 use crate::messages::file_name;
 use crate::view::MainView;
+use crate::view::pin::pin_mark;
 use editor::{Edge, Item, PlacedSound};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -95,8 +96,11 @@ impl MainView {
             .rounded_sm()
             .bg(cx.theme().background.opacity(0.75))
             .text_xs()
-            .truncate()
-            .child(file_name(&sound.source));
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(sound.clip.map(|_| pin_mark(color)))
+            .child(div().min_w_0().truncate().child(file_name(&sound.source)));
         let group = SharedString::from(format!("sound-{}", id.number()));
         let place = Place {
             reach: scale,
