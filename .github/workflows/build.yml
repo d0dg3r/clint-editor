@@ -26,6 +26,12 @@ env:
   CLINT_VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
+  # The full tests on Linux and Windows; pull requests run only those on Linux.
+  test:
+    name: Test
+    if: github.ref_type == 'tag' && !inputs.version
+    uses: ./.github/workflows/test.yml
+
   linux:
     name: Linux ${{ matrix.arch }}
     strategy:
@@ -156,7 +162,7 @@ jobs:
   release:
     name: Release
     # All packages or none: a release never appears with a part missing.
-    needs: [linux, test-linux, windows]
+    needs: [test, linux, test-linux, windows]
     if: github.ref_type == 'tag' && !inputs.version
     runs-on: ubuntu-24.04
     permissions:

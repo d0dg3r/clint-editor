@@ -84,7 +84,7 @@ install -Dm755 "$binary" "$lib/$PACKAGE"
 strip "$lib/$PACKAGE"
 # RPATH, not RUNPATH: it also applies to what the FFmpeg libraries load themselves.
 patchelf --force-rpath --set-rpath "\$ORIGIN" "$lib/$PACKAGE"
-libraries "$lib" avcodec avformat avutil swresample swscale
+libraries "$lib" avcodec avfilter avformat avutil swresample swscale
 mkdir -p "$root/usr/bin"
 ln -s "../lib/$PACKAGE/$PACKAGE" "$root/usr/bin/$PACKAGE"
 
@@ -105,7 +105,7 @@ mkdir -p "$work/with-program"
 cp -a "$root" "$full"
 install -m755 "$ffmpeg/bin/ffmpeg" "$full/usr/lib/$PACKAGE/ffmpeg"
 patchelf --force-rpath --set-rpath "\$ORIGIN" "$full/usr/lib/$PACKAGE/ffmpeg"
-libraries "$full/usr/lib/$PACKAGE" avdevice avfilter
+libraries "$full/usr/lib/$PACKAGE" avdevice
 
 for format in "${formats[@]}"; do
   case $format in
