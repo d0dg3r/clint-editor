@@ -1,0 +1,51 @@
+//! Small pictures of sources, for the film strip. They are made apart from the editor, with
+//! decoders of their own, so that the interface can have them made while it goes on working.
+
+use crate::media::decoder::{Decoding, Devices};
+use crate::media::video::Video;
+use crate::render::Renderer;
+use crate::{Picture, PictureError, Size};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub struct Thumbnails {
+    renderer: Arc<Renderer>,
+    videos: HashMap<PathBuf, Video>,
+}
+
+impl Thumbnails {
+    pub(crate) fn new(renderer: Arc<Renderer>) -> Thumbnails {
+        Thumbnails {
+            renderer,
+            videos: HashMap::new(),
+        }
+    }
+
+    /// The picture at a time from the start of the source, fitted into `size`.
+    pub fn picture(
+        &mut self,
+        source: &Path,
+        time: Duration,
+        size: Size,
+    ) -> Result<Picture, PictureError> {
+        let cannot = || PictureError::CannotDecode {
+            path: source.to_owned(),
+        };
+        if !self.videos.contains_key(source) {
+            // The CPU does: the graphics card is left to the preview.
+            let video = Video::open(source, Decoding::CpuOnly, &mut Devices::default())
+                .map_err(|_| cannot())?;
+            self.videos.insert(source.to_owned(), video);
+        }
+        let video = self.videos.get_mut(source).expect("just opened");
+        let frame = video
+            .frame_at(time)
+            .and_then(|frame| frame.into_renderable())
+            .ok_or_else(cannot)?;
+        self.renderer
+            .compose(Some((&frame, video.orientation())), size)
+            .map_err(PictureError::Render)
+    }
+}

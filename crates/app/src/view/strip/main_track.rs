@@ -1,0 +1,158 @@
+//! The main track: the clips as wide as they are long, with thumbnails and names.
+
+use super::{Scale, file_name};
+use crate::view::MainView;
+use editor::{ClipId, Item, Layout, PlacedClip};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::*;
+use std::time::Duration;
+
+const HEIGHT: Pixels = px(68.);
+
+/// A clip being dragged to another place.
+pub struct DragClip {
+    pub id: ClipId,
+    name: String,
+}
+
+/// What follows the mouse while a clip is dragged.
+struct Ghost(String);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
+            .text_sm()
+            .child(self.0.clone())
+    }
+}
+
+/// Where a dragged clip would go.
+#[derive(Clone, Copy)]
+pub struct Landing {
+    /// The index the clip will have.
+    pub index: usize,
+    /// The place of the mark, in the film as it is now.
+    mark: Duration,
+}
+
+impl Landing {
+    /// Behind all the other clips whose middle lies left of the mouse.
+    pub fn at(layout: &Layout, dragged: ClipId, mouse: Duration) -> Option<Landing> {
+        let now = layout.clips.iter().position(|clip| clip.id == dragged)?;
+        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| c.id != dragged).collect();
+        let index = others
+            .iter()
+            .filter(|clip| clip.start + clip.length / 2 < mouse)
+            .count();
+        let mark = if index == now {
+            layout.clips[now].start
+        } else {
+            others.get(index).map_or(layout.length, |clip| clip.start)
+        };
+        Some(Landing { index, mark })
+    }
+}
+
+impl MainView {
+    pub(super) fn main_track(
+        &mut self,
+        scale: Scale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        self.strip.thumbnails.begin();
+        let clips: Vec<AnyElement> = self
+            .layout
+            .clips
+            .clone()
+            .iter()
+            .map(|clip| self.clip(clip, scale, window, cx))
+            .collect();
+        self.strip.thumbnails.finish(window, cx);
+        let mark = self
+            .strip
+            .landing
+            .filter(|_| cx.has_active_drag())
+            .map(|landing| {
+                div()
+                    .absolute()
+                    // A little taller than the clips, so that it stands out from their pictures.
+                    .top(px(-4.))
+                    .bottom(px(-4.))
+                    .left((scale.x(landing.mark) - px(3.)).max(px(0.)))
+                    .w(px(6.))
+                    .rounded_sm()
+                    .bg(cx.theme().primary)
+            });
+        div()
+            .relative()
+            .h(HEIGHT)
+            .w_full()
+            .bg(cx.theme().muted)
+            .children(clips)
+            .children(mark)
+    }
+
+    fn clip(
+        &mut self,
+        clip: &PlacedClip,
+        scale: Scale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = clip.id;
+        let name = file_name(&clip.source);
+        // A gap of two pixels tells neighbours apart.
+        let width = (scale.x(clip.length) - px(2.)).max(px(2.));
+        let tiles = self
+            .strip
+            .thumbnails
+            .tiles(clip, width, HEIGHT, scale, window);
+        let selected = self.selection == Some(Item::Clip(id));
+        let caption = div()
+            .absolute()
+            .left(px(4.))
+            .bottom(px(4.))
+            .max_w(width - px(8.))
+            .px_1()
+            .rounded_sm()
+            .bg(hsla(0., 0., 0., 0.65))
+            .text_color(white())
+            .text_xs()
+            .truncate()
+            .child(name.clone());
+        let frame = div()
+            .absolute()
+            .size_full()
+            .rounded_md()
+            .border_color(cx.theme().primary)
+            .border_3();
+        div()
+            .id(("clip", id.number()))
+            .absolute()
+            .top_0()
+            .left(scale.x(clip.start))
+            .w(width)
+            .h_full()
+            .overflow_hidden()
+            .rounded_md()
+            .bg(black())
+            .cursor_grab()
+            .children(tiles)
+            .child(caption)
+            .children(selected.then_some(frame))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.select(Some(Item::Clip(id)), cx);
+            }))
+            .on_drag(DragClip { id, name }, |dragged, _, _, cx| {
+                cx.new(|_| Ghost(dragged.name.clone()))
+            })
+            .into_any_element()
+    }
+}

@@ -42,10 +42,18 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 
 ## Layout
 
-- `crates/editor`: headless. The only way the interface reads or changes a film; no GPUI. Private modules: `project` (pure data), `media` (FFmpeg), `render` (wgpu). Every change is a variant of `Edit`, carried out in `Editor::apply`.
+- `crates/editor`: headless. The only way the interface reads or changes a film; no GPUI. Private modules: `project` (pure data), `history` (undo), `media` (FFmpeg), `render` (wgpu). Every change is a variant of `Edit`, carried out in `Editor::apply`. `Thumbnails` works apart from the editor, so that it can run on another thread.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
 - `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English; editor errors become sentences in `messages.rs`.
 - `xtask`: the FFmpeg pin.
+
+## Adding to the editor
+
+- **An edit:** a variant of `Edit`, carried out in `Editor::carry_out` by a method of `Project` that changes nothing when it fails. Undo and redo then work by themselves. Anything a user can select is a variant of `Item`; `apply` returns what it added.
+- **One drag or slider movement is one undo step:** call `begin_step` before each of its edits (repeating it is harmless) and `end_step` on release. An edit on release, such as dropping a clip, needs neither.
+- **In the window:** change the film only through `MainView::edit` or `apply` (`view.rs`), which refresh layout, selection and preview.
+- **A lane:** a module in `view/strip/` with a method that returns the lane on the given `Scale`, added as a child in `film_strip`. A kind of drag gets its `on_drag_move` there.
+- **A panel section:** an arm per `Item` in `panel_contents` (`view/panel.rs`) returns the heading and the `Section`s.
 
 ## Tests
 

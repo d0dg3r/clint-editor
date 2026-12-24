@@ -22,6 +22,7 @@ pub fn edit(error: &EditError) -> String {
             }
             .into_owned()
         }
+        EditError::Gone => t!("error_gone").into_owned(),
     }
 }
 

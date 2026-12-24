@@ -20,6 +20,7 @@ fn main() {
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         gpui_kit::component::set_locale(language);
+        view::keys::bind(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::centered(size(px(1100.), px(760.)), cx)),
             window_min_size: Some(size(px(640.), px(480.))),
