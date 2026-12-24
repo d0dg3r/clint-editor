@@ -49,7 +49,7 @@ fn another_project_starts_without_anything_to_undo() {
     editor.apply(Edit::AddMedia(file)).unwrap();
     editor.undo();
 
-    editor.open_unnamed().unwrap();
+    editor.new_project().unwrap();
 
     assert!(!editor.can_undo() && !editor.can_redo() && !editor.undo());
     assert!(editor.layout().clips.is_empty());

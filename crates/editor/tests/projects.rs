@@ -85,13 +85,18 @@ fn naming_a_project_moves_it_and_the_next_start_continues_there() {
     editor.save_as(&named).unwrap();
 
     assert!(named.exists());
-    assert!(!editor.has_unnamed_project());
+    assert_eq!(
+        files_in(&data)
+            .iter()
+            .filter(|f| f.ends_with("unnamed.clint"))
+            .count(),
+        0
+    );
     drop(editor);
     let mut editor = started(&data);
     assert_eq!(editor.project_name().as_deref(), Some("Summer"));
     assert_eq!(sources(&editor), std::slice::from_ref(&red));
-    // The unnamed project is a fresh one again.
-    editor.open_unnamed().unwrap();
+    editor.new_project().unwrap();
     assert!(editor.layout().clips.is_empty());
     assert_eq!(editor.project_name(), None);
     drop(editor);
@@ -99,7 +104,7 @@ fn naming_a_project_moves_it_and_the_next_start_continues_there() {
 }
 
 #[test]
-fn opening_another_project_keeps_the_unnamed_one_reachable() {
+fn opening_another_project_keeps_the_draft_reachable() {
     let dir = common::folder("left_behind");
     let (red, blue) = (dir.join("red.mp4"), dir.join("blue.mp4"));
     clip_video(&red, common::RED);
@@ -115,9 +120,94 @@ fn opening_another_project_keeps_the_unnamed_one_reachable() {
     editor.open(&named).unwrap();
 
     assert_eq!(sources(&editor), [blue]);
-    assert!(editor.has_unnamed_project());
-    editor.open_unnamed().unwrap();
+    let recent = editor.recent_projects();
+    assert_eq!(recent.len(), 1);
+    assert_eq!(recent[0].name, None);
+    let begin = editor::ClipKind::Video {
+        source: red.clone(),
+    };
+    assert_eq!(recent[0].begins_with, Some(begin));
+    editor.open(&recent[0].path).unwrap();
     assert_eq!(sources(&editor), [red]);
+    assert_eq!(editor.project_name(), None);
+    // Now the other one is there to go back to.
+    let names: Vec<_> = editor
+        .recent_projects()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, [Some("other".to_owned())]);
+}
+
+#[test]
+fn a_new_project_leaves_the_drafts_before_it_alone() {
+    let dir = common::folder("drafts");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    for number in 1..=3 {
+        for _ in 0..number {
+            editor.apply(title_card()).unwrap();
+        }
+        editor.new_project().unwrap();
+        assert!(editor.layout().clips.is_empty());
+        assert_eq!(editor.recent_projects().len(), number);
+    }
+    // One without anything in it is not kept.
+    editor.new_project().unwrap();
+    assert_eq!(editor.recent_projects().len(), 3);
+
+    let mut clips: Vec<usize> = Vec::new();
+    for draft in editor.recent_projects() {
+        editor.open(&draft.path).unwrap();
+        clips.push(editor.layout().clips.len());
+    }
+    clips.sort();
+    assert_eq!(clips, [1, 2, 3]);
+
+    // The next start continues with the one that was open last.
+    let last = editor.layout().clips;
+    drop(editor);
+    assert_eq!(started(&data).layout().clips, last);
+
+    // Also from a data folder that was moved.
+    let moved = dir.join("moved");
+    std::fs::rename(&data, &moved).unwrap();
+    assert_eq!(started(&moved).layout().clips, last);
+}
+
+#[test]
+fn a_new_project_is_still_open_after_a_restart() {
+    let dir = common::folder("new_restart");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    editor.apply(title_card()).unwrap();
+    editor.new_project().unwrap();
+    drop(editor);
+
+    let editor = started(&data);
+
+    assert!(editor.layout().clips.is_empty());
+    assert_eq!(editor.recent_projects().len(), 1);
+}
+
+#[test]
+fn projects_that_are_gone_are_not_offered() {
+    let dir = common::folder("recent_gone");
+    let (one, two) = (dir.join("one.clint"), dir.join("two.clint"));
+    let mut editor = started(&dir.join("data"));
+    editor.save_as(&one).unwrap();
+    editor.save_as(&two).unwrap();
+    editor.new_project().unwrap();
+    assert_eq!(editor.recent_projects().len(), 2);
+
+    std::fs::remove_file(&one).unwrap();
+
+    let paths: Vec<_> = editor
+        .recent_projects()
+        .into_iter()
+        .map(|p| p.path)
+        .collect();
+    assert_eq!(paths, [two]);
 }
 
 #[test]
@@ -244,8 +334,8 @@ fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
         })
     );
     editor.apply(Edit::AddMedia(red)).unwrap();
-    // There is nowhere to save to, and that shows.
-    assert_eq!(editor.save_status().wait(), SaveState::Failed);
+    // It goes to a draft of its own.
+    assert_eq!(editor.save_status().wait(), SaveState::Saved);
     drop(editor);
     assert_eq!(std::fs::read_to_string(&unnamed).unwrap(), contents);
 }
@@ -488,7 +578,7 @@ fn work_without_files_is_not_left_behind_after_a_failed_save() {
     editor.apply(title_card()).unwrap();
 
     assert_eq!(editor.open(&other), Err(ProjectError::Unsaved));
-    assert_eq!(editor.open_unnamed(), Err(ProjectError::Unsaved));
+    assert_eq!(editor.new_project(), Err(ProjectError::Unsaved));
     assert_eq!(editor.finish_saving(), Err(ProjectError::Unsaved));
     assert_eq!(editor.layout().clips.len(), 1);
 
@@ -543,17 +633,15 @@ fn a_second_app_does_not_take_over_the_open_project() {
         Err(ProjectError::InUse { path: None })
     );
 
-    // It has an empty film of its own, which has no file yet.
+    // It has a draft of its own.
     assert!(second.layout().clips.is_empty());
-    assert_eq!(second.save_status().state(), SaveState::Failed);
     second.apply(title_card()).unwrap();
     second.apply(title_card()).unwrap();
-    assert_eq!(second.finish_saving(), Err(ProjectError::Unsaved));
+    assert_eq!(second.finish_saving(), Ok(()));
     assert_eq!(first.save_status().wait(), SaveState::Saved);
     let saved = std::fs::read_to_string(data.join("unnamed.clint")).unwrap();
     assert_eq!(saved.matches("title_card").count(), 1, "{saved}");
 
-    // Under a name it is kept.
     let own = dir.join("own.clint");
     second.save_as(&own).unwrap();
     assert_eq!(

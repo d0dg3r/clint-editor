@@ -151,9 +151,6 @@ new_project:
 unnamed_project:
   en: Unnamed project
   de: Unbenanntes Projekt
-unnamed_project_back:
-  en: Back to unnamed project
-  de: Zum unbenannten Projekt
 suggested_name:
   en: My film
   de: Mein Film
@@ -209,17 +206,17 @@ close_without_saving:
   en: Close without saving
   de: Ohne Speichern schließen
 error_project_damaged:
-  en: "The last project without a name was damaged, so this one starts empty. The damaged file is kept as %{file}"
-  de: "Das letzte Projekt ohne Namen war beschädigt, deshalb ist dieses leer. Die beschädigte Datei liegt unter %{file}"
+  en: "The project without a name was damaged, so this one starts empty. The damaged file is kept as %{file}"
+  de: "Das Projekt ohne Namen war beschädigt, deshalb ist dieses leer. Die beschädigte Datei liegt unter %{file}"
 error_already_open:
-  en: Clint is already open. This window starts with an empty film. Use "Save as" to keep it.
-  de: Clint ist bereits geöffnet. Dieses Fenster beginnt mit einem leeren Film. Sichere ihn mit „Speichern unter“.
+  en: Clint is already open, so this window starts a new project.
+  de: Clint ist bereits geöffnet, deshalb beginnt dieses Fenster ein neues Projekt.
 error_in_use:
   en: "\"%{file}\" is open in another Clint window. Close it there first."
   de: "„%{file}“ ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort."
 error_unnamed_in_use:
-  en: The project without a name is open in another Clint window. Close it there first.
-  de: Das Projekt ohne Namen ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort.
+  en: This project is open in another Clint window. Close it there first.
+  de: Dieses Projekt ist in einem anderen Clint-Fenster geöffnet. Schließe es zuerst dort.
 error_unsaved:
   en: The latest changes are not saved. Save the project elsewhere first.
   de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.
@@ -565,3 +562,21 @@ select_all:
 to_start_keys:
   en: To the start (Home)
   de: Zum Anfang (Pos1)
+recent_projects:
+  en: Recent projects
+  de: Zuletzt bearbeitet
+draft_with:
+  en: "Unnamed: %{clip}"
+  de: "Unbenannt: %{clip}"
+ago_now:
+  en: just now
+  de: gerade eben
+ago_minutes:
+  en: "%{count} min ago"
+  de: "vor %{count} Min."
+ago_hours:
+  en: "%{count} h ago"
+  de: "vor %{count} Std."
+ago_days:
+  en: "%{count} d ago"
+  de: "vor %{count} Tg."

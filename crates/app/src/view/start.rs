@@ -1,7 +1,8 @@
 //! What an empty project shows in place of the preview: the question what the film starts
 //! with. Files can be dropped here as anywhere in the window.
 
-use super::{Action, MainView};
+use super::MainView;
+use super::project::{RECENT, recent_age, recent_label};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -50,14 +51,55 @@ impl MainView {
             .label(t!("start_open").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx)));
-        // Where the app has only one project without a name, the way back to it.
-        let back = (self.project.name.is_some() && self.project.has_unnamed).then(|| {
-            Button::new("start-unnamed")
-                .label(t!("unnamed_project_back").into_owned())
-                .disabled(!idle)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.perform(async { Ok(Some(Action::OpenUnnamed)) }, window, cx)
-                }))
+        let recent = self
+            .recent
+            .iter()
+            .take(RECENT)
+            .enumerate()
+            .map(|(index, project)| {
+                let path = project.path.clone();
+                Button::new(("recent", index))
+                    .ghost()
+                    .w_full()
+                    .disabled(!idle)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(recent_label(project)),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(recent_age(project)),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_recent(path.clone(), window, cx)
+                    }))
+            });
+        let recent = (!self.recent.is_empty()).then(|| {
+            div()
+                .w_full()
+                .max_w(px(440.))
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pt_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t!("recent_projects").into_owned()),
+                )
+                .children(recent)
         });
         div()
             .id("start")
@@ -83,13 +125,13 @@ impl MainView {
                     .gap_2()
                     .child(files)
                     .child(card)
-                    .child(open)
-                    .children(back),
+                    .child(open),
             )
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
                     .child(t!("start_drop").into_owned()),
             )
+            .children(recent)
     }
 }
