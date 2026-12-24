@@ -4,6 +4,7 @@
 mod common;
 
 use editor::{Adjustments, Edit, Editor, Effect, Item, Picture, Size, Text, TextStyle, TitleCard};
+use editor::{Transition, TransitionKind};
 use std::time::Duration;
 
 const FULL: Size = Size {
@@ -156,5 +157,28 @@ fn texts_and_overlays_lie_in_the_same_places_in_a_smaller_picture() {
             &format!("{style:?}"),
         );
         editor.apply(Edit::Delete(added)).unwrap();
+    }
+}
+
+#[test]
+fn every_transition_looks_the_same_in_a_smaller_picture() {
+    let (mut editor, _) = editor_with_photo("resolutions_transitions");
+    let card = editor.layout().clips[0].id;
+    for kind in TransitionKind::ALL {
+        let transition = Some(Transition {
+            kind,
+            length: Duration::from_secs(1),
+        });
+        let edit = Edit::SetTransition {
+            clip: card,
+            transition,
+        };
+        editor.apply(edit).unwrap();
+        // A third into the change from the card of three seconds to the photo.
+        assert_look_alike(
+            &mut editor,
+            Duration::from_millis(2330),
+            &format!("{kind:?}"),
+        );
     }
 }
