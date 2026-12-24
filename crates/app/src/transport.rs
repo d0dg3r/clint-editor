@@ -1,6 +1,7 @@
 //! Playback in the window: the player with its sound output, and play and pause with the
 //! film time between the preview and the film strip.
 
+use crate::messages::decimal;
 use crate::sound::Output;
 use crate::view::MainView;
 use editor::{Film, Player, Size};
@@ -100,11 +101,12 @@ fn clock(time: Duration) -> String {
     let tenths = (time.as_millis() + 50) / 100;
     let (seconds, tenth) = (tenths / 10, tenths % 10);
     let (minutes, seconds) = (seconds / 60, seconds % 60);
-    if minutes >= 60 {
+    let clock = if minutes >= 60 {
         format!("{}:{:02}:{seconds:02}.{tenth}", minutes / 60, minutes % 60)
     } else {
         format!("{minutes}:{seconds:02}.{tenth}")
-    }
+    };
+    decimal(&clock)
 }
 
 #[cfg(test)]

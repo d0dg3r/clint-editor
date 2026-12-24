@@ -52,7 +52,10 @@ impl Setting {
     fn title(self, text: &Text) -> String {
         let (name, value) = match self {
             Self::Length => (t!("length"), seconds(text.length)),
-            Self::Opacity => (t!("opacity"), format!("{} %", text.opacity)),
+            Self::Opacity => {
+                let percent = t!("percent", number = text.opacity).into_owned();
+                (t!("opacity"), percent)
+            }
             Self::FadeIn => (t!("fade_in"), seconds(text.fade_in)),
             Self::FadeOut => (t!("fade_out"), seconds(text.fade_out)),
         };
