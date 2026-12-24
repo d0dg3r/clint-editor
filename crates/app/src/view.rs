@@ -404,7 +404,9 @@ impl MainView {
                 player.play();
             }
             Next::Quit => {
-                println!("{}", measure.report(player.length(), player.statistics()));
+                let report =
+                    measure.report(player.length(), player.statistics(), player.playback_size());
+                println!("{report}");
                 player.pause();
                 cx.quit();
             }

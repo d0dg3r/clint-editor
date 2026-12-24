@@ -5,7 +5,7 @@
 use crate::film::{Film, Pictures, sample_of};
 use crate::media::audio::{CHANNELS, SAMPLE_RATE};
 use crate::render::{Picture, Size};
-use crate::{PictureError, SoundError, SoundMix};
+use crate::{PictureError, PreviewQuality, SoundError, SoundMix};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -74,8 +74,13 @@ impl Shared {
 
 struct State {
     film: Film,
-    /// The size pictures are composed in.
+    /// The size of a picture in full quality. Stills are composed in it, and pictures of
+    /// playback unless `quality` reduces it.
     size: Size,
+    /// `None` while playback keeps to full quality.
+    quality: Option<PreviewQuality>,
+    /// Whether the last picture handed out was smaller than full quality.
+    reduced: bool,
     /// Counts changes of the film. Threads drop what they made for an older one.
     version: u64,
     /// Counts changes that are only heard.
@@ -147,10 +152,27 @@ impl State {
     /// Stops at the end of the film.
     fn stop_at_end(&mut self) {
         if self.playing && self.clock() >= time_of(self.film.samples()) {
-            self.playing = false;
             self.position = self.film.length();
             // No picture follows that would count the ones missed at the end.
             self.statistics.dropped += self.film.frames().saturating_sub(self.uncounted);
+            self.stop_playing();
+        }
+    }
+
+    /// Ends playback at `position`. A picture that was composed smaller gives way to one
+    /// in full quality.
+    fn stop_playing(&mut self) {
+        self.playing = false;
+        if std::mem::take(&mut self.reduced) {
+            self.wanted = Some(self.still_at(false, true));
+        }
+    }
+
+    /// The size pictures of playback are composed in.
+    fn playback_size(&self) -> Size {
+        match &self.quality {
+            Some(quality) => quality.reduce(self.size),
+            None => self.size,
         }
     }
 
@@ -166,6 +188,10 @@ impl State {
         self.next_frame = Film::frame_of(self.position);
         self.uncounted = self.next_frame;
         self.last_shown = None;
+        self.reduced = false;
+        if let Some(quality) = &mut self.quality {
+            quality.start();
+        }
     }
 
     /// Whether enough is made ahead for playback to begin or go on.
@@ -190,6 +216,8 @@ impl Player {
             state: Mutex::new(State {
                 film,
                 size,
+                quality: None,
+                reduced: false,
                 version: 0,
                 sound_version: 0,
                 looks: 0,
@@ -280,19 +308,32 @@ impl Player {
         })
     }
 
+    /// Lets the pictures of playback get smaller while pictures are dropped, and larger
+    /// again when there is room, see `PreviewQuality`. Stills stay in full quality.
+    pub fn adapt_quality(&mut self) {
+        self.shared.lock().quality = Some(PreviewQuality::default());
+    }
+
+    /// The size playback composes its pictures in at the moment.
+    pub fn playback_size(&self) -> Size {
+        self.shared.lock().playback_size()
+    }
+
     /// Composes pictures in another size from now on, for a film of another aspect ratio.
-    /// Playback goes on; while paused, `show` asks for the picture anew.
+    /// Playback and its sound go on; while paused, `show` asks for the picture anew.
     pub fn set_size(&mut self, size: Size) {
         self.change(|state| {
             if size == state.size {
                 return;
             }
-            state.position = state.clock();
             state.size = size;
             state.version += 1;
             state.still = None;
             if state.playing {
-                state.restart();
+                // The pictures made ahead have the old shape.
+                state.ahead.clear();
+                state.next_frame = Film::frame_of(state.clock());
+                state.uncounted = state.next_frame;
             }
         });
     }
@@ -333,8 +374,10 @@ impl Player {
     pub fn pause(&mut self) {
         self.change(|state| {
             state.stop_at_end();
-            state.position = state.clock();
-            state.playing = false;
+            if state.playing {
+                state.position = state.clock();
+                state.stop_playing();
+            }
         });
     }
 
@@ -387,9 +430,15 @@ impl Player {
             }
             let (frame, picture) = newest?;
             let now = Instant::now();
+            let dropped = frame.saturating_sub(state.uncounted);
+            let full = state.size;
+            state.reduced = picture.as_ref().is_ok_and(|picture| picture.size != full);
+            if let Some(quality) = &mut state.quality {
+                quality.picture(dropped);
+            }
             let statistics = &mut state.statistics;
             statistics.shown += 1;
-            statistics.dropped += frame.saturating_sub(state.uncounted);
+            statistics.dropped += dropped;
             if let Some(last) = state.last_shown {
                 statistics.longest_gap = statistics.longest_gap.max(now - last);
             }
@@ -486,9 +535,9 @@ fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
         if (state.version, state.looks) != version {
             version = (state.version, state.looks);
             pictures.set_film(state.film.clone());
-            pictures.set_size(state.size);
         }
         if let Some(wanted) = state.wanted.take() {
+            pictures.set_size(state.size);
             state.composing_still = true;
             drop(state);
             state = compose_still(shared, &mut pictures, wanted, version.0);
@@ -505,6 +554,9 @@ fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
             };
             let frame = frame.min(state.film.frames() - 1);
             let run = state.run;
+            // A change of the resolution alone leaves what was made ahead and the sound
+            // as they are, so that nothing is seen or heard to jump.
+            pictures.set_size(state.playback_size());
             drop(state);
             let picture = pictures.frame(frame);
             state = shared.lock();

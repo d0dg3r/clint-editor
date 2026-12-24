@@ -516,3 +516,123 @@ fn a_changed_title_card_is_shown_anew() {
     let shown = next_picture(&mut player);
     common::assert_colour(&shown.picture.unwrap(), 2, 2, common::BLUE);
 }
+
+/// Six clips of one second, so that there is time for the player to react.
+fn long_film(name: &str) -> (Editor, Film) {
+    let (mut editor, _) = two_clips(name);
+    let clips = editor.layout().clips;
+    for clip in clips.iter().cycle().take(4) {
+        let source = clip.source().unwrap().to_owned();
+        editor.apply(Edit::AddVideo(source)).unwrap();
+    }
+    let film = editor.film();
+    (editor, film)
+}
+
+/// Plays on a window that is too slow: it takes a picture only every `every`.
+fn listen_slowly(
+    player: &mut Player,
+    every: Duration,
+    mut enough: impl FnMut(&Player) -> bool,
+) -> Heard {
+    let feed = player.sound_feed();
+    let mut heard = Heard {
+        samples: Vec::new(),
+        pictures: Vec::new(),
+    };
+    let started = Instant::now();
+    let mut taken = started;
+    let mut pulled = 0u64;
+    while !enough(player) {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "playback hangs"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        let due = (started.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64;
+        let mut chunk = vec![0.0; (due - pulled) as usize * CHANNELS];
+        pulled = due;
+        let count = feed.fill(&mut chunk, Duration::ZERO);
+        heard.samples.extend_from_slice(&chunk[..count * CHANNELS]);
+        if taken.elapsed() >= every {
+            taken = Instant::now();
+            if let Some(shown) = player.take_picture() {
+                heard.pictures.push((player.position(), shown));
+            }
+        }
+    }
+    heard
+}
+
+fn heights(heard: &Heard) -> Vec<u32> {
+    let mut heights: Vec<u32> = heard
+        .pictures
+        .iter()
+        .map(|(_, shown)| shown.picture.as_ref().unwrap().size.height)
+        .collect();
+    heights.dedup();
+    heights
+}
+
+const SLOW: Duration = Duration::from_millis(100);
+
+#[test]
+fn a_slow_window_gets_smaller_pictures_while_the_sound_goes_on() {
+    let (_editor, film) = long_film("adapt");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.adapt_quality();
+    player.play();
+
+    let heard = listen_slowly(&mut player, SLOW, |player| !player.is_playing());
+
+    assert_eq!(heights(&heard), [180, 120, 90]);
+    assert!(heard.samples == film_sound(&film, 0, heard.samples.len()));
+    assert_eq!(heard.samples.len(), film.samples() as usize * CHANNELS);
+    // Every picture is still the one of its time.
+    for (_, shown) in &heard.pictures {
+        let picture = shown.picture.as_ref().unwrap();
+        let grey = common::colour_at(picture, picture.size.width / 2, picture.size.height / 2)[0];
+        assert_eq!(
+            u64::from(grey.saturating_sub(13) / 6),
+            Film::frame_of(shown.time) % 30
+        );
+    }
+}
+
+#[test]
+fn a_paused_picture_is_shown_in_full_quality() {
+    let (_editor, film) = long_film("adapt_pause");
+    let mut player = Player::new(film, SMALL);
+    player.adapt_quality();
+    player.play();
+    let heard = listen_slowly(&mut player, SLOW, |player| {
+        player.position() >= Duration::from_secs(3)
+    });
+    assert_ne!(heights(&heard).last(), Some(&180));
+
+    player.pause();
+    let shown = next_picture(&mut player);
+
+    assert!(shown.exact);
+    assert_eq!(shown.picture.as_ref().unwrap().size, SMALL);
+    assert_eq!(
+        Film::frame_of(shown.time),
+        Film::frame_of(player.position())
+    );
+    assert!(!player.is_busy());
+}
+
+#[test]
+fn the_picture_at_the_end_of_the_film_is_shown_in_full_quality() {
+    let (_editor, film) = long_film("adapt_end");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.adapt_quality();
+    player.play();
+    listen_slowly(&mut player, SLOW, |player| !player.is_playing());
+
+    let shown = next_picture(&mut player);
+
+    assert!(shown.exact);
+    assert_eq!(shown.picture.as_ref().unwrap().size, SMALL);
+    assert_eq!(Film::frame_of(shown.time), film.frames() - 1);
+}

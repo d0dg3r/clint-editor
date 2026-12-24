@@ -154,7 +154,12 @@ impl Measure {
         }
     }
 
-    pub fn report(&self, film: Duration, statistics: editor::Statistics) -> String {
+    pub fn report(
+        &self,
+        film: Duration,
+        statistics: editor::Statistics,
+        preview: editor::Size,
+    ) -> String {
         let percentile = |times: &[Duration], part: f64| {
             let mut times = times.to_vec();
             times.sort();
@@ -179,6 +184,7 @@ impl Measure {
              pictures per second while dragging: {:.1}\n\
              playback: {frames} pictures, {} dropped ({:.1}%), longest gap {} ms\n\
              window redraws per second while playing: {:.1}\n\
+             preview at the end of playback: {} x {}\n\
              memory before and after playing: {} and {}",
             film.as_secs_f64(),
             self.decoder.unwrap_or("CPU"),
@@ -189,6 +195,8 @@ impl Measure {
             100.0 * statistics.dropped as f64 / frames.max(1) as f64,
             statistics.longest_gap.as_millis(),
             f64::from(self.redraws) / self.played.as_secs_f64().max(0.001),
+            preview.width,
+            preview.height,
             memory(self.memory_before_playing),
             memory(resident_memory()),
         )
