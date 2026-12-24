@@ -1525,6 +1525,7 @@ name = "editor"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "cosmic-text",
  "ffmpeg-sys-next",
  "image",
  "libloading",

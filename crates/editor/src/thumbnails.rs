@@ -45,7 +45,7 @@ impl Thumbnails {
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
         self.renderer
-            .compose(Some((&frame, video.orientation())), size)
+            .compose([0, 0, 0], Some((&frame, video.orientation())), &[], size)
             .map_err(PictureError::Render)
     }
 }

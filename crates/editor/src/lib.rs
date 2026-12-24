@@ -8,6 +8,7 @@ mod project;
 mod project_file;
 mod render;
 mod saver;
+mod text;
 mod thumbnails;
 
 pub use files::ProjectError;
@@ -17,6 +18,7 @@ pub use media::video::OpenError;
 pub use project::{ClipId, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
+pub use text::TextStyle;
 pub use thumbnails::Thumbnails;
 
 use history::History;
@@ -302,7 +304,7 @@ impl Editor {
             .map(|(frame, orientation)| (frame, *orientation));
         let picture = self
             .renderer
-            .compose(source, size)
+            .compose([0, 0, 0], source, &[], size)
             .map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder,

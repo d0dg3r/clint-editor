@@ -3,6 +3,8 @@
 
 use crate::drivers;
 use crate::media::frame::{Frame, Orientation, Plane};
+use crate::text::{TextLayer, TextStyle, Typesetter};
+use std::sync::{Mutex, PoisonError};
 use wgpu::util::DeviceExt as _;
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8Unorm;
@@ -47,12 +49,23 @@ struct Layer {
 pub struct Renderer {
     /// `None` only while being dropped.
     gpu: Option<Gpu>,
+    typesetter: Mutex<Typesetter>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Over {
+    rect: [f32; 4],
+    opacity: f32,
+    pad: [f32; 3],
 }
 
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::RenderPipeline,
+    /// Lays transparent pictures, such as text, on top.
+    over: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
 }
 
@@ -71,30 +84,13 @@ impl Renderer {
             .or_else(|_| open_device(wgpu::Backends::all()))
             .map_err(RenderError::NoGraphics)?;
         let module = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: None,
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("corner"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
-            },
-            depth_stencil: None,
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("colour"),
-                compilation_options: Default::default(),
-                targets: &[Some(FORMAT.into())],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let picture_pipeline = pipeline(&device, &module, None);
+        let module = device.create_shader_module(wgpu::include_wgsl!("over.wgsl"));
+        let over = pipeline(
+            &device,
+            &module,
+            Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+        );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
@@ -104,9 +100,11 @@ impl Renderer {
             gpu: Some(Gpu {
                 device,
                 queue,
-                pipeline,
+                pipeline: picture_pipeline,
+                over,
                 sampler,
             }),
+            typesetter: Mutex::new(Typesetter::new()),
         })
     }
 
@@ -114,10 +112,22 @@ impl Renderer {
         self.gpu.as_ref().expect("only taken when dropped")
     }
 
-    /// The film picture in `size`: the source centred with black bars, or all black.
-    pub fn compose(
+    /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
+    pub fn text(&self, words: &str, style: TextStyle, size: Size) -> Option<TextLayer> {
+        let mut typesetter = self
+            .typesetter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        typesetter.draw(words, style, size)
+    }
+
+    /// The film picture in `size`: the source centred on the background, with the text
+    /// layers on top in their order, each with its opacity.
+    pub(crate) fn compose(
         &self,
+        background: [u8; 3],
         source: Option<(&Frame, Orientation)>,
+        texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
         let gpu = self.gpu();
@@ -136,6 +146,15 @@ impl Renderer {
             }
             None => None,
         };
+        let texts = texts
+            .iter()
+            .map(|&(text, opacity)| {
+                if !fits(text.size.width, text.size.height) {
+                    return Err(RenderError::UnsupportedSize);
+                }
+                Ok(self.text_binding(text, opacity, size))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
 
         let extent = wgpu::Extent3d {
             width: size.width,
@@ -170,7 +189,7 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        load: wgpu::LoadOp::Clear(clear_colour(background)),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -178,6 +197,11 @@ impl Renderer {
             });
             if let Some(bind_group) = &layer {
                 pass.set_pipeline(&gpu.pipeline);
+                pass.set_bind_group(0, bind_group, &[]);
+                pass.draw(0..4, 0..1);
+            }
+            for bind_group in &texts {
+                pass.set_pipeline(&gpu.over);
                 pass.set_bind_group(0, bind_group, &[]);
                 pass.draw(0..4, 0..1);
             }
@@ -284,11 +308,77 @@ impl Renderer {
         })
     }
 
-    fn upload(&self, plane: &Plane<'_>) -> wgpu::TextureView {
+    /// Uploads a text layer and describes where to draw it.
+    fn text_binding(&self, text: &TextLayer, opacity: f32, film: Size) -> wgpu::BindGroup {
         let gpu = self.gpu();
-        let size = wgpu::Extent3d {
+        let picture = self.upload_texture(
+            text.size,
+            wgpu::TextureFormat::Rgba8Unorm,
+            &text.rgba,
+            text.size.width * 4,
+        );
+        let (width, height) = (film.width as f32, film.height as f32);
+        let uniform = Over {
+            rect: [
+                text.left as f32 / width,
+                text.top as f32 / height,
+                text.size.width as f32 / width,
+                text.size.height as f32 / height,
+            ],
+            opacity,
+            pad: [0.0; 3],
+        };
+        let uniform = gpu
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::bytes_of(&uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &gpu.over.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(&picture),
+                },
+            ],
+        })
+    }
+
+    fn upload(&self, plane: &Plane<'_>) -> wgpu::TextureView {
+        let size = Size {
             width: plane.width,
             height: plane.height,
+        };
+        let format = if plane.bytes_per_texel == 2 {
+            wgpu::TextureFormat::Rg8Unorm
+        } else {
+            wgpu::TextureFormat::R8Unorm
+        };
+        self.upload_texture(size, format, plane.data, plane.stride)
+    }
+
+    fn upload_texture(
+        &self,
+        size: Size,
+        format: wgpu::TextureFormat,
+        data: &[u8],
+        stride: u32,
+    ) -> wgpu::TextureView {
+        let gpu = self.gpu();
+        let size = wgpu::Extent3d {
+            width: size.width,
+            height: size.height,
             depth_or_array_layers: 1,
         };
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -297,25 +387,66 @@ impl Renderer {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: if plane.bytes_per_texel == 2 {
-                wgpu::TextureFormat::Rg8Unorm
-            } else {
-                wgpu::TextureFormat::R8Unorm
-            },
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
         gpu.queue.write_texture(
             texture.as_image_copy(),
-            plane.data,
+            data,
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(plane.stride),
+                bytes_per_row: Some(stride),
                 rows_per_image: None,
             },
             size,
         );
         texture.create_view(&Default::default())
+    }
+}
+
+fn pipeline(
+    device: &wgpu::Device,
+    module: &wgpu::ShaderModule,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module,
+            entry_point: Some("corner"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState {
+            topology: wgpu::PrimitiveTopology::TriangleStrip,
+            ..Default::default()
+        },
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module,
+            entry_point: Some("colour"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: FORMAT,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+/// The target is not sRGB, so the numbers go in as they are.
+fn clear_colour([r, g, b]: [u8; 3]) -> wgpu::Color {
+    wgpu::Color {
+        r: f64::from(r) / 255.0,
+        g: f64::from(g) / 255.0,
+        b: f64::from(b) / 255.0,
+        a: 1.0,
     }
 }
 
