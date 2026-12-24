@@ -148,7 +148,7 @@ impl MainView {
         let Some(Item::Text(id)) = self.selection else {
             return None;
         };
-        self.layout.texts.iter().find(|text| text.id == id)
+        self.layout.text(id)
     }
 
     /// Changes the selected text as part of the step under way, which `end_adjusting` ends.

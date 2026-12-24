@@ -4,8 +4,8 @@
 //! Their order is the order they are kept in: a later one is in front. The lanes follow
 //! from it and from which of them share time.
 
-use crate::anchor::{Anchor, microsecond};
-use crate::project::{ClipId, Layout, OverlayId, Project, SHOWN_LENGTH, microseconds};
+use crate::anchor::Anchor;
+use crate::project::{ClipId, Layout, OverlayId, Project, SHOWN_LENGTH, microsecond, microseconds};
 use crate::sounds::LOUDEST;
 use crate::texts::faded;
 use crate::{AspectRatio, Levels, Size};

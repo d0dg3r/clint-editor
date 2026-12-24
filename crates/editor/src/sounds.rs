@@ -3,14 +3,13 @@
 
 use crate::EditError;
 use crate::anchor::{Anchor, lanes};
-use crate::project::{ClipId, Edge, Item, Layout, Project, SoundId, microseconds};
+use crate::project::{
+    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microseconds,
+};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
-
-/// Trimming leaves no sound shorter than this.
-const SHORTEST: Duration = Duration::from_millis(200);
 
 /// The loudest volume that can be set, in percent.
 pub const LOUDEST: u32 = 200;
@@ -46,7 +45,7 @@ impl Levels {
 
     /// What can be set for something of this length.
     pub(crate) fn within(self, length: Duration) -> Levels {
-        let whole = |time: Duration| Duration::from_micros(time.min(length).as_micros() as u64);
+        let whole = |time: Duration| microsecond(time.min(length));
         Levels {
             volume: self.volume.min(LOUDEST),
             fade_in: whole(self.fade_in),
@@ -141,10 +140,6 @@ pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
     placed
 }
 
-fn microsecond(time: Duration) -> Duration {
-    Duration::from_micros(time.as_micros() as u64)
-}
-
 impl Project {
     pub(crate) fn add_sound(&mut self, source: PathBuf, length: Duration, at: Duration) -> SoundId {
         let id = SoundId(self.new_number());
@@ -169,7 +164,7 @@ impl Project {
     /// Pins a sound to the clip it starts over, or lets go of it. It stays where it is.
     pub(crate) fn pin_sound(&mut self, id: SoundId, pinned: bool) -> Result<(), EditError> {
         let layout = self.layout();
-        let placed = layout.sounds.iter().find(|sound| sound.id == id);
+        let placed = layout.sound(id);
         let placed = placed.ok_or(EditError::Gone)?;
         // Pinning again would forget a point that is trimmed away.
         if pinned == placed.clip.is_some() {
@@ -195,7 +190,7 @@ impl Project {
     /// sound.
     pub(crate) fn move_sound(&mut self, id: SoundId, to: Duration) -> Option<()> {
         let layout = self.layout();
-        let placed = layout.sounds.iter().find(|sound| sound.id == id)?;
+        let placed = layout.sound(id)?;
         let to = microsecond(to);
         // Anchoring it where it is would forget a point that is trimmed away.
         if to == placed.start {
@@ -214,7 +209,7 @@ impl Project {
     /// keeps its film time. `None` if there is no such sound.
     pub(crate) fn trim_sound(&mut self, id: SoundId, edge: Edge, to: Duration) -> Option<()> {
         let layout = self.layout();
-        let placed = layout.sounds.iter().find(|sound| sound.id == id)?;
+        let placed = layout.sound(id)?;
         let sound = self.sound_mut(id)?;
         let to = microsecond(to);
         let content = sound.content();

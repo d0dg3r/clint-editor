@@ -715,7 +715,8 @@ impl Editor {
 
     /// A job that writes the film as it is now into an MP4 file.
     pub fn export(&self, target: impl AsRef<Path>) -> ExportJob {
-        ExportJob::new(self.film(), self.missing(), target.as_ref())
+        let sources = self.project.sources().map(Path::to_owned).collect();
+        ExportJob::new(self.film(), sources, self.missing(), target.as_ref())
     }
 
     /// The picture of the film at a film time. Black where there is no clip.

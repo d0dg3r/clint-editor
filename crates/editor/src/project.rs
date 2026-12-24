@@ -15,8 +15,8 @@ use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// Neither trimming nor splitting leaves a clip that is shown shorter than this.
-const SHORTEST: Duration = Duration::from_millis(200);
+/// Neither trimming nor splitting leaves a clip or a sound shorter than this.
+pub(crate) const SHORTEST: Duration = Duration::from_millis(200);
 
 /// The shortest and longest time a photo or title card can be shown.
 pub const SHOWN_LENGTH: RangeInclusive<Duration> = SHORTEST..=Duration::from_secs(60);
@@ -108,7 +108,7 @@ impl Clip {
 
     fn set_still_length(&mut self, length: Duration) {
         // The finest the project file holds.
-        let length = Duration::from_micros(length.as_micros() as u64);
+        let length = microsecond(length);
         self.length = length.clamp(*SHOWN_LENGTH.start(), *SHOWN_LENGTH.end());
     }
 
@@ -345,6 +345,14 @@ impl Layout {
         self.clips.iter().find(|clip| clip.id == id)
     }
 
+    pub fn text(&self, id: TextId) -> Option<&PlacedText> {
+        self.texts.iter().find(|text| text.id == id)
+    }
+
+    pub fn sound(&self, id: SoundId) -> Option<&PlacedSound> {
+        self.sounds.iter().find(|sound| sound.id == id)
+    }
+
     pub fn overlay(&self, id: OverlayId) -> Option<&PlacedOverlay> {
         self.overlays.iter().find(|overlay| overlay.id == id)
     }
@@ -520,7 +528,7 @@ impl Project {
             return Some(());
         }
         // The finest the project file holds.
-        let to = Duration::from_micros(to.as_micros() as u64);
+        let to = microsecond(to);
         let mut content = clip.content();
         match edge {
             Edge::Start => {
@@ -544,7 +552,7 @@ impl Project {
         if time - shown.start < SHORTEST || shown.end() - time < SHORTEST {
             return None;
         }
-        let point = Duration::from_micros(shown.content_at(time).as_micros() as u64);
+        let point = microsecond(shown.content_at(time));
         let index = self.index_of(shown.id)?;
         let id = self.new_name();
         let first = &mut self.main_track[index];
@@ -674,7 +682,7 @@ impl Project {
             let (min, max) = (*TRANSITION_LENGTH.start(), *TRANSITION_LENGTH.end());
             let length = transition.length.clamp(min, max);
             // The finest the project file holds.
-            transition.length = Duration::from_micros(length.as_micros() as u64);
+            transition.length = microsecond(length);
             transition
         });
         Ok(())
@@ -786,6 +794,11 @@ fn longest(before: Duration, after: Duration) -> Duration {
 /// Left out of the project file.
 fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
+}
+
+/// The finest the project file holds.
+pub(crate) fn microsecond(time: Duration) -> Duration {
+    Duration::from_micros(time.as_micros() as u64)
 }
 
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.

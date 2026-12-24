@@ -29,7 +29,7 @@ pub(super) const LARGEST_PHOTO: u32 = 3840;
 pub enum OpenError {
     /// The file cannot be opened or is not in a known format.
     Unreadable,
-    /// The file is readable but has no moving picture.
+    /// The file is readable but has no picture.
     NoVideo,
     /// There is no decoder for the video or photo.
     UnsupportedCodec,

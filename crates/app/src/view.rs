@@ -79,6 +79,8 @@ pub struct MainView {
     deleted_with_clip: Option<usize>,
     /// An action is being carried out.
     busy: bool,
+    /// A step begun by `adjust` is open.
+    adjusting: bool,
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
     project: ProjectInfo,
@@ -192,6 +194,7 @@ impl MainView {
             message,
             deleted_with_clip: None,
             busy: false,
+            adjusting: false,
             export: None,
             project: ProjectInfo::default(),
             save,
@@ -226,6 +229,44 @@ impl MainView {
         this
     }
 
+    /// Applies an edit that belongs to the step under way, which `end_adjusting` ends: typing
+    /// in a field, moving a slider, or dragging in a lane or on the preview.
+    pub(super) fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let result = {
+            let mut editor = lock(&editor);
+            editor.begin_step();
+            editor.apply(edit)
+        };
+        self.adjusting = true;
+        self.message = result.err().map(|error| messages::edit(&error));
+        self.film_changed(window, cx);
+        // What is being changed should be seen.
+        self.show_selected_text(window, cx);
+        self.show_selected_overlay(window, cx);
+        if let Some((clip, _)) = self.selected_card() {
+            let (start, end) = (clip.start, clip.start + clip.length);
+            if self.playhead < start || self.playhead >= end {
+                self.set_playhead(start, window, cx);
+            }
+        }
+    }
+
+    /// Ends the step that `adjust` began, if one is open.
+    pub(super) fn end_adjusting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.adjusting)
+            && let Some(editor) = self.editor.clone()
+        {
+            lock(&editor).end_step();
+            self.film_changed(window, cx);
+        }
+    }
+
     /// Runs a quick `change` on the editor and brings the window up to date with the film.
     /// Nothing happens while an action is being carried out.
     fn edit<T>(
@@ -237,7 +278,7 @@ impl MainView {
         if self.busy {
             return None;
         }
-        // Another change does not belong to the typing under way.
+        // Another change does not belong to the step under way.
         self.end_adjusting(window, cx);
         let editor = self.editor.clone()?;
         let result = change(&mut lock(&editor));
@@ -270,8 +311,8 @@ impl MainView {
         self.watch_saving(cx);
         let gone = match self.selection {
             Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
-            Some(Item::Text(id)) => !self.layout.texts.iter().any(|text| text.id == id),
-            Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
+            Some(Item::Text(id)) => self.layout.text(id).is_none(),
+            Some(Item::Sound(id)) => self.layout.sound(id).is_none(),
             // Gone with its clip, or because no clip follows any more.
             Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
             Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
@@ -710,7 +751,7 @@ impl MainView {
                 index.map(|i| self.layout.clips[i].start + transition::incoming(&self.layout, i))
             }
             Item::Text(id) => {
-                let text = self.layout.texts.iter().find(|text| text.id == id);
+                let text = self.layout.text(id);
                 text.map(|text| text.start)
             }
             Item::Sound(_) | Item::Transition(_) => None,
