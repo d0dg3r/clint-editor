@@ -1,7 +1,7 @@
 //! The main track: the clips as wide as they are long, with thumbnails and names.
 
 use super::trim::Place;
-use super::{Scale, clip_name};
+use super::{Scale, clip_name, is_low};
 use crate::view::MainView;
 use crate::view::transition::incoming;
 use editor::{ClipId, Edge, Item, Layout, PlacedClip};
@@ -12,6 +12,11 @@ use std::ops::Range;
 use std::time::Duration;
 
 const HEIGHT: Pixels = px(68.);
+const LOW_HEIGHT: Pixels = px(40.);
+
+fn height(window: &Window) -> Pixels {
+    if is_low(window) { LOW_HEIGHT } else { HEIGHT }
+}
 
 /// A clip being dragged to another place.
 pub struct DragClip {
@@ -105,7 +110,7 @@ impl MainView {
             });
         div()
             .relative()
-            .h(HEIGHT)
+            .h(height(window))
             .w_full()
             .bg(cx.theme().muted)
             .children(clips)
@@ -132,7 +137,7 @@ impl MainView {
         let tiles = self.strip.thumbnails.tiles(
             clip,
             clip.content_at(span.start)..clip.content_at(span.end),
-            (width, HEIGHT),
+            (width, height(window)),
             from..from + seen,
             scale.of_content(clip),
             window,

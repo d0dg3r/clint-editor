@@ -2,7 +2,7 @@
 //! waveforms. A sound is moved by dragging it and trimmed by dragging its ends.
 
 use super::trim::{Held, Place};
-use super::{Scale, waveforms};
+use super::{Scale, is_low, waveforms};
 use crate::messages::file_name;
 use crate::view::MainView;
 use crate::view::pin::pin_mark;
@@ -15,6 +15,8 @@ const LANE: f32 = 36.;
 const GAP: f32 = 4.;
 /// More lanes than this are scrolled, so that the preview stays usably large.
 const LANES_SHOWN: f32 = 3.5;
+/// And as many in a low window.
+const LOW_LANES_SHOWN: f32 = 1.;
 
 impl MainView {
     /// `None` without sounds. `width` is that of the window's part of the strip.
@@ -22,6 +24,7 @@ impl MainView {
         &mut self,
         scale: Scale,
         width: Pixels,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let lanes = self
@@ -31,7 +34,12 @@ impl MainView {
             .map(|sound| sound.lane + 1)
             .max()?;
         let seen = self.strip.viewport.scroll + width;
-        let scrolls = lanes as f32 > LANES_SHOWN;
+        let shown = if is_low(window) {
+            LOW_LANES_SHOWN
+        } else {
+            LANES_SHOWN
+        };
+        let scrolls = lanes as f32 > shown;
         let sounds: Vec<AnyElement> = self
             .layout
             .sounds
@@ -43,7 +51,7 @@ impl MainView {
         Some(
             div()
                 .id("sound-lanes")
-                .max_h(height(LANES_SHOWN))
+                .max_h(height(shown))
                 .overflow_y_scroll()
                 // The wheel moves through the lanes here, not along the strip.
                 .on_scroll_wheel(move |event, _, cx| {

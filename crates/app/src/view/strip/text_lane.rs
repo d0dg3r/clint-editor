@@ -11,7 +11,6 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-
 /// The drag of a text in its lane. It shows nothing at the mouse.
 pub struct DragText;
 

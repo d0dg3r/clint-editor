@@ -15,11 +15,12 @@ mod viewport;
 mod waveforms;
 
 use super::{MARGIN, MainView};
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::IconName;
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use main_track::{DragClip, Landing};
 use overlay_lanes::{DragOverlay, HeldOverlay};
@@ -35,6 +36,12 @@ use viewport::{STEP, Viewport};
 const SHORTEST_SHOWN: f32 = 8.;
 /// A window lower than this has no room for full text and overlay lanes beside the trim bar.
 const SHORT: Pixels = px(800.);
+/// Below this height, as in the smallest window, everything under the preview is squeezed.
+const LOW: Pixels = px(600.);
+
+pub fn is_low(window: &Window) -> bool {
+    window.viewport_size().height < LOW
+}
 
 /// View state of the strip.
 pub struct Strip {
@@ -173,7 +180,9 @@ impl MainView {
         // Both show thumbnails, which are kept for as long as one of them does.
         self.strip.thumbnails.begin();
         let trim_bar = self.trim_bar(scale, window, cx);
-        let collapsed = trim_bar.is_some() && window.viewport_size().height < SHORT;
+        let low = is_low(window);
+        let short = window.viewport_size().height < SHORT;
+        let collapsed = low || short && trim_bar.is_some();
         // Nothing to show before there is anything in the film.
         let film_strip = (!self.layout.clips.is_empty() || !self.layout.sounds.is_empty())
             .then(|| self.film_strip(scale, width, collapsed, window, cx));
@@ -182,7 +191,7 @@ impl MainView {
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .map(|area| if low { area.gap_1() } else { area.gap_3() })
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DragTrim>, window, cx| {
                     this.trim_to(event.event.position.x, window, cx);
@@ -275,6 +284,7 @@ impl MainView {
         let button = |id: &'static str, icon: IconName, tooltip: std::borrow::Cow<'_, str>| {
             Button::new(id)
                 .ghost()
+                .small()
                 .icon(icon)
                 .tooltip(tooltip.into_owned())
         };
@@ -410,7 +420,7 @@ impl MainView {
         let overlay_lanes = self.overlay_lanes(scale, collapsed, cx);
         let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, width, window, cx);
-        let sound_lanes = self.sound_lanes(scale, width, cx);
+        let sound_lanes = self.sound_lanes(scale, width, window, cx);
         let playhead = div()
             .absolute()
             .top_0()

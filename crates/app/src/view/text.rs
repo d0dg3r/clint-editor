@@ -1,8 +1,8 @@
 //! Texts over the picture in the window: adding one and its settings in the panel. Its
 //! lane is in `strip/text_lane.rs`, the frame on the preview in `handles.rs`.
 
-use super::edit_menu::edit_menu;
 use super::MainView;
+use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
 use crate::messages;

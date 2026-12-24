@@ -32,10 +32,9 @@ use editor::{Codec, Edit, Editor, ExportJob, Item, Layout, Preset, SaveState, Sa
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use keys::{
-    DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
-};
+use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut};
 use project::ProjectInfo;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -44,6 +43,8 @@ use std::time::Duration;
 
 /// The space around the window's content.
 const MARGIN: Pixels = px(12.);
+/// A narrower window has no room for the word on the play button.
+const NARROW: Pixels = px(700.);
 
 pub struct MainView {
     /// Shared with the background tasks that decode. `None` without usable graphics.
@@ -649,6 +650,7 @@ impl MainView {
         if outcome.switched {
             self.selection = None;
             self.playhead = Duration::ZERO;
+            self.zoom_to_fit(cx);
         }
         if outcome.switched || outcome.found {
             self.strip.retry_thumbnails();
@@ -777,21 +779,21 @@ impl MainView {
             .tooltip(t!("split_keys").into_owned())
             .disabled(self.busy || self.layout.clips.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
-        let playback = self
-            .transport
-            .as_ref()
-            .map(|transport| transport.controls(self.playhead, self.layout.length, cx));
+        let playback = self.transport.as_ref().map(|transport| {
+            let narrow = window.viewport_size().width < NARROW;
+            transport.controls(self.playhead, self.layout.length, narrow, cx)
+        });
         div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_2()
             .children(playback)
             .child(split)
             .child(delete)
             .child(self.aspect_picker(cx))
             .child(div().flex_1())
             .child(self.zoom_buttons(window, cx))
-            .child(self.project_status(cx))
+            .child(self.project_status(window, cx))
     }
 }
 
@@ -915,7 +917,13 @@ impl Render for MainView {
             .size_full()
             .flex()
             .flex_col()
-            .gap_3()
+            .map(|content| {
+                if strip::is_low(window) {
+                    content.gap_2()
+                } else {
+                    content.gap_3()
+                }
+            })
             .p(MARGIN)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)

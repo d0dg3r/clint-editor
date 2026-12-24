@@ -12,6 +12,8 @@ use rust_i18n::t;
 use std::path::PathBuf;
 
 const EXTENSION: &str = "clint";
+/// The narrowest window that shows the project's name beside the playback controls.
+const NAME_ROOM: Pixels = px(820.);
 
 /// What the window shows about the project, copied so that drawing never waits for the editor.
 #[derive(Default)]
@@ -90,12 +92,10 @@ impl MainView {
             .label(t!("project").into_owned())
             .dropdown_caret(true)
             .dropdown_menu(move |menu, window, _| {
-                let open = window.listener_for(&view, |this, _, window, cx| {
-                    this.choose_project(window, cx)
-                });
-                let save_as = window.listener_for(&view, |this, _, window, cx| {
-                    this.choose_name(window, cx)
-                });
+                let open = window
+                    .listener_for(&view, |this, _, window, cx| this.choose_project(window, cx));
+                let save_as =
+                    window.listener_for(&view, |this, _, window, cx| this.choose_name(window, cx));
                 let other = window.listener_for(&view, |this, _, window, cx| {
                     this.perform(async { Ok(Some(Action::OpenUnnamed)) }, window, cx)
                 });
@@ -119,7 +119,11 @@ impl MainView {
     }
 
     /// The project's name and whether it is saved.
-    pub(super) fn project_status(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn project_status(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let name = self
             .project
             .name
@@ -131,7 +135,10 @@ impl MainView {
             .items_center()
             .gap_2()
             .min_w_0()
-            .child(div().truncate().child(name))
+            // A narrow window has room for whether it is saved only.
+            .children(
+                (window.viewport_size().width >= NAME_ROOM).then(|| div().truncate().child(name)),
+            )
             .children(state.map(|state| {
                 div()
                     .text_color(cx.theme().muted_foreground)

@@ -76,7 +76,10 @@ mod tests {
 
     #[test]
     fn zoom_stays_between_the_whole_film_and_the_nearest() {
-        assert_eq!(at(1.5, 100.).zoomed(0.1, px(0.), px(1000.), 10.), at(1., 0.));
+        assert_eq!(
+            at(1.5, 100.).zoomed(0.1, px(0.), px(1000.), 10.),
+            at(1., 0.)
+        );
         assert_eq!(at(8., 0.).zoomed(2., px(0.), px(1000.), 10.), at(10., 0.));
         assert_eq!(Viewport::most(24.), 10.);
         assert_eq!(Viewport::most(500.), 1.);

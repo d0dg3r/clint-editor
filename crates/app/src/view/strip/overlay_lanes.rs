@@ -113,9 +113,9 @@ impl MainView {
             .text_color(cx.theme().background)
             .text_xs()
             .cursor_grab()
-            .children((!collapsed).then(|| {
-                div().px_1().truncate().child(file_name(&overlay.source))
-            }))
+            .children(
+                (!collapsed).then(|| div().px_1().truncate().child(file_name(&overlay.source))),
+            )
             .children(dimmed)
             .on_mouse_down(
                 MouseButton::Left,
