@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Fake xdg-desktop-portal for headless GPUI checks: color-scheme setting, file chooser and
 "show in folder", which is only logged.
-Env: PORTAL_SCHEME=1 (dark) | 2 (light); PORTAL_FILES=/a:/b (what "Open" returns),
-PORTAL_SAVE=/c (what "Save" returns).
+Env: PORTAL_SCHEME=1 (dark) | 2 (light); PORTAL_FILES=/a:/b (what "Open" returns);
+PORTAL_SAVE=/a (what "Save" returns).
 SIGUSR1 flips the scheme and emits SettingChanged."""
 import os, signal, dbus, dbus.service, dbus.mainloop.glib
 from gi.repository import GLib
@@ -29,22 +29,8 @@ class Portal(dbus.service.Object):
     def SettingChanged(self, ns, key, value): pass
     @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
     def Get(self, iface, prop): return dbus.UInt32(3 if iface in (FC, URI) else 2, variant_level=1)
-    @dbus.service.method(FC, in_signature="ssa{sv}", out_signature="o", sender_keyword="sender")
-    def OpenFile(self, parent, title, options, sender=None):
-        print("portal: OpenFile", title, flush=True)
-        return self.choose(os.environ.get("PORTAL_FILES", ""), options, sender)
-    @dbus.service.method(FC, in_signature="ssa{sv}", out_signature="o", sender_keyword="sender")
-    def SaveFile(self, parent, title, options, sender=None):
-        print("portal: SaveFile", title, flush=True)
-        return self.choose(os.environ.get("PORTAL_SAVE", ""), options, sender)
-    @dbus.service.method(URI, in_signature="sha{sv}", out_signature="o", sender_keyword="sender")
-    def OpenDirectory(self, parent, fd, options, sender=None):
-        opened = fd.take()
-        print("portal: OpenDirectory", os.readlink("/proc/self/fd/%d" % opened), flush=True)
-        os.close(opened)
-        return self.answer({}, options, sender)
-    def choose(self, chosen, options, sender):
-        uris = dbus.Array(["file://" + p for p in chosen.split(":") if p], signature="s")
+    def choose(self, variable, options, sender):
+        uris = dbus.Array(["file://" + p for p in os.environ.get(variable, "").split(":") if p], signature="s")
         return self.answer({"uris": uris}, options, sender)
     def answer(self, results, options, sender):
         path = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender[1:].replace(".", "_"), options["handle_token"])
@@ -53,6 +39,20 @@ class Portal(dbus.service.Object):
             req.Response(0, dbus.Dictionary(results, signature="sv")); req.remove_from_connection()
         GLib.timeout_add(300, respond)
         return dbus.ObjectPath(path)
+    @dbus.service.method(URI, in_signature="sha{sv}", out_signature="o", sender_keyword="sender")
+    def OpenDirectory(self, parent, fd, options, sender=None):
+        opened = fd.take()
+        print("portal: OpenDirectory", os.readlink("/proc/self/fd/%d" % opened), flush=True)
+        os.close(opened)
+        return self.answer({}, options, sender)
+    @dbus.service.method(FC, in_signature="ssa{sv}", out_signature="o", sender_keyword="sender")
+    def OpenFile(self, parent, title, options, sender=None):
+        print("portal: OpenFile", title, flush=True)
+        return self.choose("PORTAL_FILES", options, sender)
+    @dbus.service.method(FC, in_signature="ssa{sv}", out_signature="o", sender_keyword="sender")
+    def SaveFile(self, parent, title, options, sender=None):
+        print("portal: SaveFile", title, flush=True)
+        return self.choose("PORTAL_SAVE", options, sender)
 
 bus = dbus.SessionBus()
 name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus)

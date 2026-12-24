@@ -3,7 +3,7 @@ mod common;
 use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
-use editor::{CHANNELS, Edit, Editor, ExportError, SAMPLE_RATE, Size, SoundError};
+use editor::{CHANNELS, Edit, Editor, ExportError, PictureError, SAMPLE_RATE, Size};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -213,11 +213,17 @@ fn an_export_that_fails_on_the_way_leaves_nothing_behind() {
     let source = target.with_file_name("red.mp4");
     let job = editor.export(&target).with_ffmpeg(ffmpeg());
     drop(editor);
-    std::fs::remove_file(&source).unwrap();
+    // Still there, but no video any more.
+    std::fs::write(&source, "broken").unwrap();
 
     let result = job.run(&AtomicBool::new(false), |_| {});
 
-    assert_eq!(result, Err(ExportError::Sound(SoundError { path: source })));
+    assert_eq!(
+        result,
+        Err(ExportError::Picture(PictureError::CannotDecode {
+            path: source
+        }))
+    );
     assert_untouched(&target);
 }
 
@@ -335,4 +341,29 @@ fn the_exported_film_sounds_like_the_preview() {
         let found = zero_crossing_pitch(half);
         assert!(found.abs_diff(pitch) <= 4, "{found} Hz instead of {pitch}");
     }
+}
+
+#[test]
+fn a_film_with_missing_originals_is_not_exported_and_they_are_named() {
+    let (mut editor, target) = red_film_over_an_old_one("missing");
+    let dir = target.parent().unwrap();
+    let blue = dir.join("blue.mp4");
+    common::video(&blue, (320, 180), 30, common::H264, |_, _, _| BLUE);
+    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    let red = dir.join("red.mp4");
+    std::fs::remove_file(&red).unwrap();
+    std::fs::remove_file(&blue).unwrap();
+
+    let result = editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {});
+
+    assert_eq!(
+        result,
+        Err(ExportError::Missing {
+            paths: vec![red, blue]
+        })
+    );
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "the old film");
 }

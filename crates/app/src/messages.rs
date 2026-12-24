@@ -1,10 +1,12 @@
 //! Turns the editor's errors into sentences for the user.
 
-use editor::{EditError, ExportError, OpenError, PictureError, RenderError};
+use editor::{
+    EditError, ExportError, OpenError, PictureError, ProjectError, RenderError, SaveState,
+};
 use rust_i18n::t;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-fn file_name(path: &Path) -> String {
+pub fn file_name(path: &Path) -> String {
     path.file_name()
         .unwrap_or(path.as_os_str())
         .to_string_lossy()
@@ -30,6 +32,7 @@ pub fn picture(error: &PictureError) -> String {
         PictureError::CannotDecode { path } => {
             t!("error_cannot_decode", file = file_name(path)).into_owned()
         }
+        PictureError::Missing { path } => t!("error_missing", file = file_name(path)).into_owned(),
         PictureError::Render(error) => render(error),
     }
 }
@@ -44,11 +47,35 @@ pub fn render(error: &RenderError) -> String {
     }
 }
 
+pub fn project(error: &ProjectError) -> String {
+    match error {
+        ProjectError::Unreadable { path } => {
+            t!("error_project_unreadable", file = file_name(path))
+        }
+        ProjectError::NewerVersion { path } => {
+            t!("error_project_newer", file = file_name(path))
+        }
+        ProjectError::CannotSave { path } => t!("error_cannot_save", file = file_name(path)),
+        ProjectError::Unsaved => t!("error_unsaved"),
+    }
+    .into_owned()
+}
+
+pub fn save_state(state: SaveState) -> String {
+    match state {
+        SaveState::Saved => t!("saved"),
+        SaveState::Saving => t!("saving"),
+        SaveState::Failed => t!("not_saved"),
+    }
+    .into_owned()
+}
+
 pub fn export(error: &ExportError, target: &Path) -> String {
     // The details are for the one who looks into it; the sentence says what to do.
     eprintln!("export: {error}");
     match error {
         ExportError::EmptyFilm => t!("error_empty_film"),
+        ExportError::Missing { paths } => return missing_for_export(paths),
         ExportError::TargetIsSource => t!("error_target_is_source", file = file_name(target)),
         ExportError::NoProgram => t!("error_no_ffmpeg"),
         ExportError::NoEncoder => t!("error_no_encoder"),
@@ -58,4 +85,10 @@ pub fn export(error: &ExportError, target: &Path) -> String {
         ExportError::Encoding { .. } | ExportError::Cancelled => t!("error_export"),
     }
     .into_owned()
+}
+
+/// Why nothing is exported while originals are missing, with their names.
+pub fn missing_for_export(missing: &[PathBuf]) -> String {
+    let files: Vec<String> = missing.iter().map(|path| file_name(path)).collect();
+    t!("error_export_missing", files = files.join(", ")).into_owned()
 }

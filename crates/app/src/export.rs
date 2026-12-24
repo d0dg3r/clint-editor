@@ -2,24 +2,27 @@
 //! The rest of the window stays usable, the export works on a copy of the film.
 
 use crate::messages;
-use editor::{Editor, ExportError};
+use editor::{ExportError, ExportJob};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// Asks for the file of the film, with a name in the user's folder for videos.
-pub fn choose_target(cx: &App) -> impl Future<Output = Option<Result<PathBuf, String>>> + use<> {
-    let home = std::env::home_dir().unwrap_or_default();
-    let videos = home.join("Videos");
-    let folder = if videos.is_dir() { videos } else { home };
-    let chosen = cx.prompt_for_new_path(&folder, Some(&t!("film_file_name")));
+/// Asks for the file of the film, suggesting `name` in the user's folder for videos.
+pub fn choose_target(
+    name: &str,
+    cx: &App,
+) -> impl Future<Output = Option<Result<PathBuf, String>>> + use<> {
+    let folder = dirs::video_dir()
+        .or_else(dirs::home_dir)
+        .unwrap_or_default();
+    let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{name}.mp4")));
     async move {
         match chosen.await {
             Ok(Ok(path)) => path.map(|path| Ok(with_mp4(path))),
@@ -72,18 +75,13 @@ pub struct ExportBar {
 impl EventEmitter<Closed> for ExportBar {}
 
 impl ExportBar {
-    /// Starts to write the film into `target`.
-    pub fn start(editor: Arc<Mutex<Editor>>, target: PathBuf, cx: &mut Context<Self>) -> Self {
+    /// Starts `job`, which writes the film into `target`.
+    pub fn start(job: ExportJob, target: PathBuf, cx: &mut Context<Self>) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let share = Arc::new(AtomicU32::new(0));
         let worker = std::thread::spawn({
-            let (cancel, share, target) = (cancel.clone(), share.clone(), target.clone());
+            let (cancel, share) = (cancel.clone(), share.clone());
             move || {
-                // Locked only to copy the film.
-                let job = editor
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .export(&target);
                 job.run(&cancel, |done| {
                     share.store(done.to_bits(), Ordering::Relaxed)
                 })

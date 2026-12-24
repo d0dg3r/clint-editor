@@ -6,7 +6,9 @@
 #   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
 #                           sleep N | scheme (flip light and dark)
 #   PORTAL_FILES=/a.mp4     what the file dialog returns
-#   PORTAL_SAVE=/film.mp4   what the save dialog returns
+#   PORTAL_SAVE=/a.clint    what the save dialog returns
+#   DATA_HOME=/folder       where the app keeps its data (default: below the output folder,
+#                           never the user's own); set it to continue an earlier run
 #   PORTAL_SCHEME=1|2       dark (default) or light
 #   APP_LANG=de_DE.UTF-8    system language of the app
 # Needs Xvfb, xdotool, ImageMagick, dbus-daemon, python-dbus and python-gobject.
@@ -48,7 +50,7 @@ sleep 1
 
 language=${APP_LANG:-de_DE.UTF-8}
 env -u WAYLAND_DISPLAY DISPLAY="$display" XDG_RUNTIME_DIR="$runtime" \
-  DBUS_SESSION_BUS_ADDRESS="$bus" LANG="$language" LC_ALL="$language" \
+  DBUS_SESSION_BUS_ADDRESS="$bus" XDG_DATA_HOME="${DATA_HOME:-$out/data}" LANG="$language" LC_ALL="$language" \
   "$app" >"$out/app.log" 2>&1 &
 application=$!
 pids+=("$application")

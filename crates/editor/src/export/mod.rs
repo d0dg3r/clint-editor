@@ -22,6 +22,10 @@ const SIZE: Size = Size {
 pub enum ExportError {
     /// There is nothing to export.
     EmptyFilm,
+    /// Originals of the film are not where the project says.
+    Missing {
+        paths: Vec<PathBuf>,
+    },
     /// The target is one of the files of the film, which are never changed.
     TargetIsSource,
     /// The `ffmpeg` program is not there or does not start.
@@ -47,6 +51,7 @@ impl std::fmt::Display for ExportError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ExportError::EmptyFilm => write!(f, "the film is empty"),
+            ExportError::Missing { paths } => write!(f, "{} files are missing", paths.len()),
             ExportError::TargetIsSource => write!(f, "the target is a file of the film"),
             ExportError::NoProgram => write!(f, "the ffmpeg program cannot be started"),
             ExportError::NoEncoder => write!(f, "ffmpeg has no working H.264 encoder"),
@@ -65,14 +70,17 @@ impl std::error::Error for ExportError {}
 /// it can run on another thread while the film is being edited.
 pub struct ExportJob {
     film: Film,
+    /// The originals that were missing when the job was made.
+    missing: Vec<PathBuf>,
     target: PathBuf,
     ffmpeg: Option<PathBuf>,
 }
 
 impl ExportJob {
-    pub(crate) fn new(film: Film, target: &Path) -> ExportJob {
+    pub(crate) fn new(film: Film, missing: Vec<PathBuf>, target: &Path) -> ExportJob {
         ExportJob {
             film,
+            missing,
             target: target.to_owned(),
             ffmpeg: None,
         }
@@ -97,6 +105,16 @@ impl ExportJob {
         let layout = self.film.layout();
         if layout.clips.is_empty() {
             return Err(ExportError::EmptyFilm);
+        }
+        let mut missing = self.missing;
+        // Some may have disappeared since.
+        for clip in &layout.clips {
+            if !clip.source.is_file() && !missing.contains(&clip.source) {
+                missing.push(clip.source.clone());
+            }
+        }
+        if !missing.is_empty() {
+            return Err(ExportError::Missing { paths: missing });
         }
         let target = std::path::absolute(&self.target).map_err(cannot_write)?;
         if let Ok(existing) = target.canonicalize()

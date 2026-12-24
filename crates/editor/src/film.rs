@@ -135,6 +135,10 @@ impl Pictures {
         self.film = film;
     }
 
+    pub(crate) fn size(&self) -> Size {
+        self.size
+    }
+
     pub fn set_size(&mut self, size: Size) {
         self.size = size;
     }
