@@ -14,6 +14,7 @@ mod project_file;
 mod render;
 mod saver;
 mod sounds;
+mod text;
 mod thumbnails;
 mod waveforms;
 
@@ -27,10 +28,13 @@ pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId};
+pub use project::{
+    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, SoundId, TitleCard,
+};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use text::TextStyle;
 pub use thumbnails::Thumbnails;
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
@@ -46,6 +50,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
+
+/// How long a new title card is shown.
+const TITLE_CARD: Duration = Duration::from_secs(3);
 
 /// One change to the film.
 #[derive(Debug, Clone)]
@@ -67,6 +74,11 @@ pub enum Edit {
     },
     /// Sets how loud a clip or a sound is.
     SetLevels { item: Item, levels: Levels },
+    /// Puts a title card behind the clip shown at the playhead, at the end if there is
+    /// none. It is shown for three seconds.
+    InsertTitleCard { playhead: Duration, card: TitleCard },
+    /// Gives a title card other words, another style or background.
+    SetTitleCard { clip: ClipId, card: TitleCard },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -81,7 +93,8 @@ pub enum Edit {
     Split { at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
-    /// Says how long a photo is shown. The length is kept within `SHOWN_LENGTH`.
+    /// Says how long a photo or title card is shown. The length is kept within
+    /// `SHOWN_LENGTH`.
     SetLength { clip: ClipId, length: Duration },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
@@ -268,6 +281,17 @@ impl Editor {
                 let (kind, length) = self.import(&path)?;
                 let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
+            }
+            Edit::InsertTitleCard { playhead, card } => {
+                let kind = ClipKind::TitleCard(card);
+                let id = self.project.insert_after(playhead, kind, TITLE_CARD);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::SetTitleCard { clip, card } => {
+                self.project
+                    .set_title_card(clip, card)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
             }
             Edit::SetLength { clip, length } => {
                 self.project.set_length(clip, length)?;

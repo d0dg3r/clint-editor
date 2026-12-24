@@ -135,6 +135,7 @@ impl MainView {
             return;
         }
         self.end_trim(window, cx);
+        self.end_adjusting(window, cx);
         self.strip.trimming = Some(Trimming {
             item: held.item,
             edge: held.edge,
@@ -170,9 +171,9 @@ impl MainView {
                         edge,
                         to: moved(held.from, time, later),
                     },
-                    // A photo has no source to stay within: pulling either end away from
+                    // A photo or title card has no source to stay within: pulling either end away from
                     // the other shows it for longer.
-                    ClipKind::Photo { .. } => Edit::SetLength {
+                    ClipKind::Photo { .. } | ClipKind::TitleCard(_) => Edit::SetLength {
                         clip: id,
                         length: moved(held.shown, time, later == (edge == Edge::End)),
                     },

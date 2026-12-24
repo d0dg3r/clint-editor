@@ -74,7 +74,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
                 offset: sample_of(clip.content_at(clip.start)),
                 levels: clip.levels,
             }),
-            ClipKind::Photo { .. } => None,
+            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
         });
     let sounds = film.layout.sounds.iter().map(|sound| Voice {
         item: Item::Sound(sound.id),

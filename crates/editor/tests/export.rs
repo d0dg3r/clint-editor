@@ -3,7 +3,10 @@ mod common;
 use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
-use editor::{CHANNELS, Edit, Editor, ExportError, Item, PictureError, SAMPLE_RATE, Size};
+use editor::{
+    CHANNELS, Edit, Editor, ExportError, Item, PictureError, SAMPLE_RATE, Size, TextStyle,
+    TitleCard,
+};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -231,18 +234,10 @@ fn an_export_that_fails_on_the_way_leaves_nothing_behind() {
 #[cfg(unix)]
 #[test]
 fn what_the_program_complains_about_is_reported() {
-    use std::os::unix::fs::PermissionsExt as _;
     let (editor, target) = red_film_over_an_old_one("complains");
-    let program = common::folder("complains_program").join("ffmpeg");
-    // Lists an encoder and passes the trial, then fails while encoding.
-    let script = "#!/bin/sh\n\
-        case \"$*\" in\n\
-        *-encoders*) echo ' V..... libx264' ;;\n\
-        *lavfi*) ;;\n\
-        *) echo 'No space left on device' >&2; exit 1 ;;\n\
-        esac\n";
-    std::fs::write(&program, script).unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // Not written by the test: Linux refuses to start a file that was just written while
+    // another test starts a program.
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/failing-ffmpeg.sh");
 
     let result = editor
         .export(&target)
@@ -379,6 +374,52 @@ fn edits_made_while_a_film_is_exported_do_not_change_it() {
 
     let video = probe(&target, "v", "stream=nb_read_frames");
     assert_has(&video, "nb_read_frames=30");
+}
+
+#[test]
+fn a_title_card_is_exported_as_previewed_and_is_silent() {
+    let dir = common::folder("export_title_card");
+    let tone = dir.join("tone.mp4");
+    tone_video(&tone, 1, 440, SAMPLE_RATE, common::H264);
+    let mut editor = Editor::new().unwrap();
+    editor
+        .apply(Edit::InsertTitleCard {
+            playhead: Duration::ZERO,
+            card: TitleCard {
+                text: "Grüße".into(),
+                style: TextStyle::Big,
+                background: common::BLUE,
+            },
+        })
+        .unwrap();
+    editor.apply(Edit::AddVideo(tone)).unwrap();
+
+    let film = editor.film();
+    let mut samples = vec![0.0; film.samples() as usize * CHANNELS];
+    film.sound().read(0, &mut samples).unwrap();
+    let card_end = 3 * SAMPLE_RATE as usize * CHANNELS;
+    assert_eq!(peak(&samples[..card_end]), 0.0);
+    assert!(peak(&samples[card_end..]) > 0.1);
+
+    let target = dir.join("film.mp4");
+    export(&editor, &target);
+
+    let video = probe(&target, "v:0", "stream=nb_read_frames");
+    assert_has(&video, "nb_read_frames=120");
+    let preview = editor.picture_at(Duration::from_secs(1), FULL_HD).unwrap();
+    let exported = decoded(&target, 30);
+    let difference: u64 = preview
+        .bgra
+        .chunks(4)
+        .zip(exported.chunks(3))
+        .map(|(p, e)| {
+            (0..3)
+                .map(|i| u64::from(p[2 - i].abs_diff(e[i])))
+                .sum::<u64>()
+        })
+        .sum();
+    let mean = difference as f64 / (1920.0 * 1080.0 * 3.0);
+    assert!(mean < 3.0, "the export differs from the preview by {mean}");
 }
 
 #[test]

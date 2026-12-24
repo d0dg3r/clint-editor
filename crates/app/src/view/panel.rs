@@ -13,13 +13,13 @@ use rust_i18n::t;
 
 /// One titled block of settings.
 pub(super) struct Section {
-    pub title: String,
-    pub body: AnyElement,
+    pub(super) title: String,
+    pub(super) body: AnyElement,
 }
 
 impl MainView {
     pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?)?;
+        let (title, sections) = self.panel_contents(self.selection?, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
@@ -60,7 +60,11 @@ impl MainView {
     }
 
     /// The heading and the sections for a selection.
-    fn panel_contents(&self, selection: Item) -> Option<(String, Vec<Section>)> {
+    fn panel_contents(
+        &self,
+        selection: Item,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
                 let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
@@ -73,13 +77,21 @@ impl MainView {
                         .child(seconds(clip.length))
                         .children(match clip.kind {
                             ClipKind::Video { .. } => None,
-                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
                         })
                         .into_any_element(),
                 };
                 let mut sections = vec![length];
-                if matches!(clip.kind, ClipKind::Video { .. }) {
-                    sections.extend(self.level_sections(clip.levels));
+                match &clip.kind {
+                    ClipKind::Video { .. } => sections.extend(self.level_sections(clip.levels)),
+                    ClipKind::Photo { .. } => {}
+                    ClipKind::TitleCard(card) => {
+                        let mut all = self.title_card_sections(card, cx);
+                        all.append(&mut sections);
+                        return Some((t!("title_card").into_owned(), all));
+                    }
                 }
                 Some((clip_name(clip), sections))
             }
