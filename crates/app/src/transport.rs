@@ -53,9 +53,14 @@ impl Transport {
     pub fn controls(&self, position: Duration, cx: &mut Context<MainView>) -> impl IntoElement {
         let length = self.player.length();
         let playing = self.player.is_playing() || self.dragging == Some(true);
-        let label = if playing { t!("pause") } else { t!("play") };
+        let (label, hint) = if playing {
+            (t!("pause"), t!("pause_keys"))
+        } else {
+            (t!("play"), t!("play_keys"))
+        };
         let play = Button::new("play")
             .label(label.into_owned())
+            .tooltip(hint.into_owned())
             .min_w(px(96.))
             .disabled(length.is_zero())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));

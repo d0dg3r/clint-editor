@@ -64,6 +64,7 @@ impl MainView {
     pub(super) fn main_track(
         &mut self,
         scale: Scale,
+        seen: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -72,7 +73,7 @@ impl MainView {
             .clips
             .clone()
             .iter()
-            .map(|clip| self.clip(clip, scale, window, cx))
+            .map(|clip| self.clip(clip, scale, seen, window, cx))
             .collect();
         let mark = self
             .strip
@@ -102,6 +103,8 @@ impl MainView {
         &mut self,
         clip: &PlacedClip,
         scale: Scale,
+        // The width of the window's part of the strip.
+        seen: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -109,10 +112,13 @@ impl MainView {
         let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
         let width = (scale.x(clip.length) - px(2.)).max(px(2.));
+        // What of the clip is in the window.
+        let from = self.strip.viewport.scroll - scale.x(clip.start);
         let tiles = self.strip.thumbnails.tiles(
             clip,
             clip.content.clone(),
             (width, HEIGHT),
+            from..from + seen,
             scale.of_content(clip),
             window,
         );

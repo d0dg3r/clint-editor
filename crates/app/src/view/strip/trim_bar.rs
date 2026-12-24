@@ -78,6 +78,7 @@ impl MainView {
             &clip,
             Duration::ZERO..clip.source_length,
             (width, HEIGHT),
+            px(0.)..width,
             scale,
             window,
         );

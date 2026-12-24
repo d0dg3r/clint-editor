@@ -43,6 +43,7 @@ impl ExportDialog {
             frame
                 .title(t!("export_film").into_owned())
                 .width(px(520.))
+                .close_button(false)
                 .child(dialog.clone())
         });
     }

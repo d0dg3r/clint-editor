@@ -123,7 +123,7 @@ impl MainView {
 
     /// The preview with the frame on it.
     pub(super) fn preview_with_handles(&mut self, cx: &mut Context<Self>) -> Div {
-        let area = self.preview.element(self.layout.clips.is_empty(), cx);
+        let area = self.preview.element(cx);
         let view = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {

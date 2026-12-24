@@ -75,7 +75,11 @@ pub fn drawing(
         };
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
-        for bar in 0..(width / BAR) as usize {
+        // Only the bars in sight: zoomed in, the element is far wider than the window.
+        let seen = window.content_mask().bounds;
+        let from_bar = (f32::from(seen.left() - bounds.left()) / BAR).max(0.) as usize;
+        let to_bar = (f32::from(seen.right() - bounds.left()) / BAR).max(0.) as usize + 1;
+        for bar in from_bar..to_bar.min((width / BAR) as usize) {
             let x = bar as f32 * BAR;
             let first = peak_at(x);
             let last = peak_at(x + BAR).max(first + 1).min(waveform.peaks.len());

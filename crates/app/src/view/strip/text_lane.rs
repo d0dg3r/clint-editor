@@ -2,15 +2,15 @@
 //! moved in film time by dragging it, which anchors it to the clip it then starts over.
 //! What lies past the end of the film is dimmed.
 
-use super::Scale;
+use super::{Scale, row_height};
 use crate::view::MainView;
 use editor::{Edit, Item, PlacedText, TextId};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-const ROW: Pixels = px(24.);
 
 /// The drag of a text in its lane. It shows nothing at the mouse.
 pub struct DragText;
@@ -38,7 +38,12 @@ impl super::Strip {
 }
 
 impl MainView {
-    pub(super) fn text_lane(&mut self, scale: Scale, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn text_lane(
+        &mut self,
+        scale: Scale,
+        collapsed: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
         let rows = self.layout.texts.iter().map(|text| text.lane + 1).max()?;
         let bars: Vec<_> = self
             .layout
@@ -46,13 +51,13 @@ impl MainView {
             .clone()
             .iter()
             // The first lane is the lowest, next to the main track.
-            .map(|text| self.text_bar(text, rows - 1 - text.lane, scale, cx))
+            .map(|text| self.text_bar(text, rows - 1 - text.lane, scale, collapsed, cx))
             .collect();
         Some(
             div()
                 .relative()
                 .w_full()
-                .h(ROW * rows as f32)
+                .h(row_height(collapsed) * rows as f32)
                 .children(bars),
         )
     }
@@ -62,8 +67,10 @@ impl MainView {
         text: &PlacedText,
         row: usize,
         scale: Scale,
+        collapsed: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let row_height = row_height(collapsed);
         let id = text.id;
         let start = text.start;
         let width = scale.x(text.text.length).max(px(8.));
@@ -86,22 +93,24 @@ impl MainView {
             .id(("text", id.number()))
             .absolute()
             .left(scale.x(start))
-            .top(ROW * row as f32)
+            .top(row_height * row as f32)
             .w(width)
-            .h(ROW - px(2.))
+            .h(row_height - px(2.))
             .overflow_hidden()
             .rounded_sm()
-            .border_2()
-            .border_color(if selected {
-                cx.theme().foreground
-            } else {
-                transparent_black()
+            // A thin line has room for neither.
+            .when(!collapsed, |bar| {
+                bar.border_2().border_color(if selected {
+                    cx.theme().foreground
+                } else {
+                    transparent_black()
+                })
             })
             .bg(cx.theme().primary)
             .text_color(cx.theme().primary_foreground)
             .text_xs()
             .cursor_grab()
-            .child(div().px_1().truncate().child(name))
+            .children((!collapsed).then(|| div().px_1().truncate().child(name)))
             .children(dimmed)
             .on_mouse_down(
                 MouseButton::Left,

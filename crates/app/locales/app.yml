@@ -40,9 +40,21 @@ play:
 pause:
   en: Pause
   de: Pause
-empty_preview:
-  en: Add videos or photos to start your film, or drop them here.
-  de: Füge Videos oder Fotos hinzu oder zieh sie hierher, um deinen Film zu beginnen.
+start_question:
+  en: What does your film start with?
+  de: Womit beginnt dein Film?
+start_files:
+  en: Choose files
+  de: Dateien wählen
+start_title_card:
+  en: A title card
+  de: Eine Titelkarte
+start_open:
+  en: Open a project
+  de: Ein Projekt öffnen
+start_drop:
+  en: You can also drag files here.
+  de: Du kannst Dateien auch hierher ziehen.
 loading:
   en: Opening …
   de: Wird geöffnet …
@@ -409,3 +421,75 @@ corner_bottom_left:
 corner_bottom_right:
   en: Bottom right
   de: Unten rechts
+project:
+  en: Project
+  de: Projekt
+about:
+  en: About Clint
+  de: Über Clint
+about_version:
+  en: "Version %{version}"
+  de: "Version %{version}"
+about_thanks:
+  en: Thanks
+  de: Dank
+about_gerbera:
+  en: Clint's feature set is inspired by Gerbera Studio by SolarTrey. Thank you!
+  de: Der Funktionsumfang von Clint ist von Gerbera Studio von SolarTrey inspiriert. Danke!
+about_licences:
+  en: Licences
+  de: Lizenzen
+about_ffmpeg:
+  en: Clint reads and writes films with FFmpeg (ffmpeg.org), a separate work under the GNU Lesser General Public License. Its source code is available there.
+  de: Clint liest und schreibt Filme mit FFmpeg (ffmpeg.org), einem eigenständigen Werk unter der GNU Lesser General Public License. Dort gibt es auch den Quelltext.
+about_others:
+  en: "The other Rust libraries are under these licences: %{licences}. Their source code is on crates.io."
+  de: "Die übrigen Rust-Bibliotheken stehen unter diesen Lizenzen: %{licences}. Ihr Quelltext liegt auf crates.io."
+zoom_in:
+  en: Zoom into the film strip (Ctrl++)
+  de: Filmstreifen vergrößern (Strg++)
+zoom_out:
+  en: Zoom out of the film strip (Ctrl+-)
+  de: Filmstreifen verkleinern (Strg+-)
+zoom_fit:
+  en: Show the whole film (Ctrl+0)
+  de: Ganzen Film zeigen (Strg+0)
+close_keys:
+  en: Close (Esc)
+  de: Schließen (Esc)
+play_keys:
+  en: Play (Space)
+  de: Abspielen (Leertaste)
+pause_keys:
+  en: Pause (Space)
+  de: Pause (Leertaste)
+colour_teal:
+  en: Teal
+  de: Petrol
+colour_red:
+  en: Brick red
+  de: Ziegelrot
+colour_blue:
+  en: Night blue
+  de: Nachtblau
+colour_green:
+  en: Olive
+  de: Olivgrün
+colour_yellow:
+  en: Mustard
+  de: Senfgelb
+colour_black:
+  en: Black
+  de: Schwarz
+cut:
+  en: Cut
+  de: Ausschneiden
+copy:
+  en: Copy
+  de: Kopieren
+paste:
+  en: Paste
+  de: Einfügen
+select_all:
+  en: Select all
+  de: Alles auswählen

@@ -1,6 +1,7 @@
 //! Texts over the picture in the window: adding one and its settings in the panel. Its
 //! lane is in `strip/text_lane.rs`, the frame on the preview in `handles.rs`.
 
+use super::edit_menu::edit_menu;
 use super::MainView;
 use super::panel::Section;
 use super::strip::seconds;
@@ -223,7 +224,9 @@ impl MainView {
         let mut sections = vec![
             Section {
                 title: t!("text").into_owned(),
-                body: Textarea::new(&self.texts.words).into_any_element(),
+                body: Textarea::new(&self.texts.words)
+                    .context_menu(|menu, _, _| edit_menu(menu))
+                    .into_any_element(),
             },
             Section {
                 title: t!("style").into_owned(),

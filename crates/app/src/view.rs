@@ -2,6 +2,8 @@
 //! The film itself is only read and changed through the editor: quick changes by way of
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
+mod about;
+mod edit_menu;
 mod framing;
 mod handles;
 pub mod keys;
@@ -14,6 +16,7 @@ mod pin;
 mod preview;
 mod project;
 mod speed;
+mod start;
 mod strip;
 mod text;
 mod title_card;
@@ -29,7 +32,9 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
-use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo};
+use keys::{
+    DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
+};
 use project::ProjectInfo;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -711,7 +716,7 @@ impl MainView {
             .child(title_card)
             .child(text)
             .child(overlay)
-            .child(self.project_buttons(cx))
+            .child(self.project_menu(cx))
             .child(div().flex_1())
             .child(undo)
             .child(redo)
@@ -740,7 +745,7 @@ impl MainView {
     }
 
     /// The actions between the preview and the film strip.
-    fn controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let delete = Button::new("delete")
             .label(t!("delete").into_owned())
             .tooltip(t!("delete_keys").into_owned())
@@ -764,6 +769,7 @@ impl MainView {
             .child(delete)
             .child(self.aspect_picker(cx))
             .child(div().flex_1())
+            .child(self.zoom_buttons(window, cx))
             .child(self.project_status(cx))
     }
 }
@@ -843,12 +849,18 @@ impl Render for MainView {
         self.sync_overlay(window, cx);
         self.sync_length_slider(window, cx);
         self.sync_level_sliders(window, cx);
+        // An empty film asks what it starts with where the preview will be.
+        let stage = if self.layout.clips.is_empty() && self.editor.is_some() {
+            self.start_screen(window, cx).into_any_element()
+        } else {
+            self.preview_with_handles(cx).into_any_element()
+        };
         let middle = div()
             .flex_1()
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.preview_with_handles(cx))
+            .child(stage)
             .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
@@ -863,6 +875,9 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_to_fit(cx)))
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -885,7 +900,7 @@ impl Render for MainView {
             .child(self.header(cx))
             .children(self.missing_files(cx))
             .child(middle)
-            .child(self.controls(cx))
+            .child(self.controls(window, cx))
             .child(self.film_area(window, cx))
             .children(self.deleted_notice(cx))
             .children(
