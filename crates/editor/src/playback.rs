@@ -225,9 +225,14 @@ impl Player {
             if film.same_as(&state.film) {
                 return false;
             }
-            if state.playing && film.same_but_looks(&state.film) {
+            // Counted apart from other changes: the sound stays, and a picture that is being
+            // made is still shown, so that the preview follows a slider while it is dragged.
+            if film.same_but_looks(&state.film) {
                 state.film = film;
                 state.looks += 1;
+                if !state.playing {
+                    return true;
+                }
                 // The pictures made ahead still look as before.
                 state.ahead.clear();
                 state.next_frame = Film::frame_of(state.clock());
@@ -442,7 +447,7 @@ fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
         if let Some(wanted) = state.wanted.take() {
             state.composing_still = true;
             drop(state);
-            state = compose_still(shared, &mut pictures, wanted);
+            state = compose_still(shared, &mut pictures, wanted, version.0);
             state.composing_still = false;
         } else if state.playing
             && state.ahead.len() < PICTURES_AHEAD
@@ -484,6 +489,7 @@ fn compose_still<'a>(
     shared: &'a Shared,
     pictures: &mut Pictures,
     wanted: Wanted,
+    version: u64,
 ) -> MutexGuard<'a, State> {
     for exact in [false, true] {
         if (exact && !wanted.exact) || (!exact && !wanted.key) {
@@ -495,7 +501,8 @@ fn compose_still<'a>(
             pictures.key_frame_at(wanted.time)
         };
         let mut state = shared.lock();
-        if state.quit || state.playing {
+        // A picture of an older film must not appear in the new one.
+        if state.quit || state.playing || state.version != version {
             return state;
         }
         // While dragging, a picture for the place just left is still worth showing.

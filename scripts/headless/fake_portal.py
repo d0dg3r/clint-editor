@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Fake xdg-desktop-portal for headless GPUI checks: color-scheme setting, file chooser and
 "show in folder", which is only logged.
-Env: PORTAL_SCHEME=1 (dark) | 2 (light); PORTAL_FILES=/a:/b (what "Open" returns);
+Env: PORTAL_SCHEME=1 (dark) | 2 (light); PORTAL_FILES=/a:/b (what "Open" returns: one
+entry per dialog in turn, /a,/b for several files at once);
 PORTAL_SAVE=/a (what "Save" returns).
 SIGUSR1 flips the scheme and emits SettingChanged."""
 import os, signal, dbus, dbus.service, dbus.mainloop.glib
@@ -30,7 +31,12 @@ class Portal(dbus.service.Object):
     @dbus.service.method(dbus.PROPERTIES_IFACE, in_signature="ss", out_signature="v")
     def Get(self, iface, prop): return dbus.UInt32(3 if iface in (FC, URI) else 2, variant_level=1)
     def choose(self, variable, options, sender):
-        uris = dbus.Array(["file://" + p for p in os.environ.get(variable, "").split(":") if p], signature="s")
+        entries = [e for e in os.environ.get(variable, "").split(":") if e]
+        if variable == "PORTAL_FILES" and entries:
+            global opened_dialogs
+            entries = [entries[opened_dialogs % len(entries)]]
+            opened_dialogs += 1
+        uris = dbus.Array(["file://" + p for e in entries for p in e.split(",") if p], signature="s")
         return self.answer({"uris": uris}, options, sender)
     def answer(self, results, options, sender):
         path = "/org/freedesktop/portal/desktop/request/%s/%s" % (sender[1:].replace(".", "_"), options["handle_token"])
@@ -54,6 +60,7 @@ class Portal(dbus.service.Object):
         print("portal: SaveFile", title, flush=True)
         return self.choose("PORTAL_SAVE", options, sender)
 
+opened_dialogs = 0
 bus = dbus.SessionBus()
 name = dbus.service.BusName("org.freedesktop.portal.Desktop", bus)
 portal = Portal(bus, "/org/freedesktop/portal/desktop")

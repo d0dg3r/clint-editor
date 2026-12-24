@@ -258,7 +258,7 @@ impl MainView {
         let Some(editor::Item::Clip(id)) = self.selection else {
             return;
         };
-        let Some(clip) = self.layout.clips.iter().find(|clip| clip.id == id) else {
+        let Some(clip) = self.layout.clip(id) else {
             return;
         };
         let mut adjustments = clip.look.adjustments;
@@ -298,7 +298,7 @@ impl MainView {
         let subject = Subject {
             source: clip.source.clone(),
             // The middle of a clip tells more than its first picture, which is often black.
-            time: clip.length / 2,
+            time: clip.content_at(clip.start + clip.length / 2),
             size: (pixels(PREVIEW_WIDTH), pixels(PREVIEW_HEIGHT)),
         };
         if self.look.subject.as_ref() == Some(&subject) {

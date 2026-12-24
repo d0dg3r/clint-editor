@@ -26,6 +26,7 @@ pub fn edit(error: &EditError) -> String {
             .into_owned()
         }
         EditError::Gone => t!("error_gone").into_owned(),
+        EditError::NoRoomToSplit => t!("error_no_room_to_split").into_owned(),
     }
 }
 

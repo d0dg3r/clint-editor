@@ -3,7 +3,7 @@
 mod common;
 
 use common::{RED, assert_matches_reference, colour_at};
-use editor::{Adjustments, Edit, EditError, Editor, Effect, Item, Look, Size};
+use editor::{Adjustments, Edge, Edit, EditError, Editor, Effect, Item, Look, Size};
 use std::path::Path;
 use std::time::Duration;
 
@@ -363,4 +363,29 @@ fn a_look_leaves_the_black_bars_black() {
     let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 
     common::assert_colour(&picture, 40, 180, [0; 3]);
+}
+
+#[test]
+fn both_parts_of_a_split_clip_and_a_trimmed_one_keep_the_look() {
+    let file = common::folder("split_look").join("red.mp4");
+    common::video(&file, (320, 180), 30, common::H264, |_, _, _| RED);
+    let (mut editor, clip) = editor_with(&file);
+    let effect = Some(Effect::Sepia);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+    let adjustments = Adjustments {
+        brightness: 25,
+        ..Adjustments::default()
+    };
+    adjust(&mut editor, clip, adjustments);
+    let look = editor.layout().clips[0].look;
+
+    let at = editor.layout().length / 2;
+    editor.apply(Edit::Split { at }).unwrap();
+    let to = Duration::from_millis(20);
+    let edge = Edge::Start;
+    editor.apply(Edit::Trim { clip, edge, to }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.clips.len(), 2);
+    assert!(layout.clips.iter().all(|clip| clip.look == look));
 }
