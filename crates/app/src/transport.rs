@@ -26,6 +26,8 @@ pub struct Transport {
     pub dragging: Option<bool>,
     /// Whether the film was playing at the last redraw.
     pub was_playing: bool,
+    /// Where playback is to pause by itself, to show a part of the film.
+    pub stop_at: Option<Duration>,
 }
 
 impl Transport {
@@ -39,6 +41,7 @@ impl Transport {
             player,
             dragging: None,
             was_playing: false,
+            stop_at: None,
         };
         (transport, silent_because)
     }

@@ -43,6 +43,10 @@ struct Voice<'a> {
     /// The sample of the file as played at that speed that is heard at `from`.
     offset: u64,
     levels: Levels,
+    /// Over how many samples a clip blends with the one before and the one behind it,
+    /// during the transitions.
+    blend_in: u64,
+    blend_out: u64,
 }
 
 impl Voice<'_> {
@@ -58,17 +62,28 @@ impl Voice<'_> {
         self.levels.volume as f32 / 100.0
             * ramp(sample - self.from, sample_of(self.levels.fade_in))
             * ramp(self.to - sample, sample_of(self.levels.fade_out))
+            * ramp(sample - self.from, self.blend_in)
+            * ramp(self.to - sample, self.blend_out)
     }
 }
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
     // Of the clips only videos bring sound along.
+    // How long a clip blends with the one behind it, in samples.
+    let blend = |index: usize| {
+        let clips = &film.layout.clips;
+        match clips.get(index + 1) {
+            Some(next) => sample_of(clips[index].end()).saturating_sub(sample_of(next.start)),
+            None => 0,
+        }
+    };
     let clips = film
         .layout
         .clips
         .iter()
-        .filter_map(|clip| match &clip.kind {
+        .enumerate()
+        .filter_map(|(index, clip)| match &clip.kind {
             ClipKind::Video { source } => Some(Voice {
                 item: Item::Clip(clip.id),
                 source,
@@ -77,6 +92,8 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
                 speed: clip.speed,
                 offset: sample_of(clip.film_length(clip.content.start)),
                 levels: clip.levels,
+                blend_in: index.checked_sub(1).map_or(0, blend),
+                blend_out: blend(index),
             }),
             ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
         });
@@ -88,6 +105,8 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         speed: Speed::Normal,
         offset: sample_of(sound.content.start),
         levels: sound.levels,
+        blend_in: 0,
+        blend_out: 0,
     });
     clips
         .chain(sounds)

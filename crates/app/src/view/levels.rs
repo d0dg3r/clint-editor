@@ -86,7 +86,7 @@ impl MainView {
                 Some(sound.levels)
             }
             // A text has nothing to be heard.
-            Item::Text(_) => None,
+            Item::Text(_) | Item::Transition(_) => None,
         }
     }
 

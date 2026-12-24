@@ -264,7 +264,7 @@ impl Project {
                 sound.levels = levels.within(content.end - content.start);
             }
             // A text has nothing to be heard.
-            Item::Text(_) => return None,
+            Item::Text(_) | Item::Transition(_) => return None,
         }
         Some(())
     }

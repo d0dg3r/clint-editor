@@ -340,3 +340,36 @@ style_big:
 background:
   en: Background
   de: Hintergrund
+transition:
+  en: Transition
+  de: Übergang
+transition_kind:
+  en: Kind
+  de: Art
+transition_remove:
+  en: Remove
+  de: Entfernen
+transition_fade:
+  en: Fade
+  de: Überblenden
+transition_through_black:
+  en: Through black
+  de: Über Schwarz
+transition_wipe:
+  en: Wipe
+  de: Wischen
+transition_slide_in:
+  en: Slide in
+  de: Hereinschieben
+transition_push:
+  en: Push
+  de: Verschieben
+transition_circle:
+  en: Circle
+  de: Kreis
+transition_zoom:
+  en: Zoom
+  de: Zoom
+transition_blur:
+  en: Blur
+  de: Unschärfe

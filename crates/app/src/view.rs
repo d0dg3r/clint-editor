@@ -15,6 +15,7 @@ mod speed;
 mod strip;
 mod text;
 mod title_card;
+mod transition;
 
 use crate::export::{self, ExportBar};
 use crate::measure::{Measure, Next};
@@ -57,6 +58,7 @@ pub struct MainView {
     texts: text::TextControls,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
+    transition_slider: transition::TransitionSlider,
     message: Option<String>,
     /// How many items went with the clip deleted last, while undo is offered for it.
     deleted_with_clip: Option<usize>,
@@ -156,6 +158,7 @@ impl MainView {
             texts: text::TextControls::new(window, cx),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
+            transition_slider: transition::TransitionSlider::new(window, cx),
             message,
             deleted_with_clip: None,
             busy: false,
@@ -239,6 +242,8 @@ impl MainView {
             Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
             Some(Item::Text(id)) => !self.layout.texts.iter().any(|text| text.id == id),
             Some(Item::Sound(id)) => !self.layout.sounds.iter().any(|sound| sound.id == id),
+            // Gone with its clip, or because no clip follows any more.
+            Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
             None => false,
         };
         if gone {
@@ -258,6 +263,9 @@ impl MainView {
     /// Moves the playhead and shows the picture there.
     fn set_playhead(&mut self, time: Duration, window: &mut Window, cx: &mut Context<Self>) {
         self.playhead = time.min(self.layout.length);
+        if let Some(transport) = &mut self.transport {
+            transport.stop_at = None;
+        }
         if self.layout.clips.is_empty() {
             self.preview.error = None;
             self.preview.show(None, window);
@@ -277,6 +285,7 @@ impl MainView {
             return;
         }
         let playing = transport.player.is_playing();
+        transport.stop_at = None;
         transport.dragging.get_or_insert(playing);
         self.playhead = time.min(self.layout.length);
         transport.player.scrub(self.playhead);
@@ -305,6 +314,7 @@ impl MainView {
         if let Some(transport) = &mut self.transport
             && transport.dragging.is_none()
         {
+            transport.stop_at = None;
             if transport.player.is_playing() {
                 transport.player.pause();
                 self.playhead = transport.player.position();
@@ -327,6 +337,13 @@ impl MainView {
         }
         if let Some(error) = transport.player.take_sound_error() {
             self.message = Some(messages::sound(&error));
+        }
+        // A transition is shown, not the whole film behind it.
+        if let Some(stop) = transport.stop_at
+            && transport.player.position() >= stop
+        {
+            transport.stop_at = None;
+            transport.player.pause();
         }
         // The playhead goes with the film, also over its last step to the end.
         let playing = transport.player.is_playing();
@@ -408,7 +425,7 @@ impl MainView {
         if let Some(item) = self.selection {
             let attached = match item {
                 Item::Clip(id) => self.layout.anchored_to(id).len(),
-                Item::Text(_) | Item::Sound(_) => 0,
+                Item::Text(_) | Item::Sound(_) | Item::Transition(_) => 0,
             };
             self.apply(Edit::Delete(item), window, cx);
             if attached > 0 && self.message.is_none() && !self.busy {
@@ -591,12 +608,16 @@ impl MainView {
     fn show_added(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         self.selection = Some(item);
         let start = match item {
-            Item::Clip(id) => self.layout.clip(id).map(|clip| clip.start),
+            // Where its own picture has taken over.
+            Item::Clip(id) => {
+                let index = self.layout.clips.iter().position(|clip| clip.id == id);
+                index.map(|i| self.layout.clips[i].start + transition::incoming(&self.layout, i))
+            }
             Item::Text(id) => {
                 let text = self.layout.texts.iter().find(|text| text.id == id);
                 text.map(|text| text.start)
             }
-            Item::Sound(_) => None,
+            Item::Sound(_) | Item::Transition(_) => None,
         };
         if let Some(start) = start {
             self.set_playhead(start, window, cx);
@@ -775,6 +796,7 @@ impl Render for MainView {
         self.sync_text(window, cx);
         self.sync_length_slider(window, cx);
         self.sync_level_sliders(window, cx);
+        self.sync_transition_slider(window, cx);
         let middle = div()
             .flex_1()
             .min_h_0()
