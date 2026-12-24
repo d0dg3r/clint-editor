@@ -1,0 +1,8 @@
+[alias]
+xtask = "run --quiet --package xtask --"
+
+# Filled by `cargo xtask fetch-ffmpeg`. A FFMPEG_DIR already set in the environment wins.
+[env]
+FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
+# More tests at once fill the memory of a graphics card, and then unrelated ones fail.
+RUST_TEST_THREADS = "4"

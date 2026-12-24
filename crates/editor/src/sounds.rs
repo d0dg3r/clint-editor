@@ -1,0 +1,285 @@
+//! Sounds: recordings at their own film time next to the main track, and how loud they and
+//! the clips are. Pure data and rules, like the rest of the project model.
+
+use crate::EditError;
+use crate::anchor::{Anchor, lanes};
+use crate::project::{
+    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microseconds,
+};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The loudest volume that can be set, in percent.
+pub const LOUDEST: u32 = 200;
+
+/// How loud something is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Levels {
+    /// In percent of how it was recorded, up to `LOUDEST`.
+    pub volume: u32,
+    /// How long it takes from silence to the volume, at its start.
+    #[serde(rename = "fade_in_us", with = "microseconds")]
+    pub fade_in: Duration,
+    /// How long it takes to silence again, up to where it is last heard.
+    #[serde(rename = "fade_out_us", with = "microseconds")]
+    pub fade_out: Duration,
+}
+
+impl Default for Levels {
+    fn default() -> Levels {
+        Levels {
+            volume: 100,
+            fade_in: Duration::ZERO,
+            fade_out: Duration::ZERO,
+        }
+    }
+}
+
+impl Levels {
+    pub(crate) fn is_default(&self) -> bool {
+        *self == Levels::default()
+    }
+
+    /// What can be set for something of this length.
+    pub(crate) fn within(self, length: Duration) -> Levels {
+        let whole = |time: Duration| microsecond(time.min(length));
+        Levels {
+            volume: self.volume.min(LOUDEST),
+            fade_in: whole(self.fade_in),
+            fade_out: whole(self.fade_out),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Sound {
+    id: SoundId,
+    source: PathBuf,
+    /// The length of the whole source.
+    #[serde(rename = "source_length_us", with = "microseconds")]
+    source_length: Duration,
+    /// Where it starts in film time, whatever happens to the clips. Not used while `pin`
+    /// is there.
+    #[serde(rename = "start_us", with = "microseconds")]
+    start: Duration,
+    /// The part of the source that is heard.
+    #[serde(rename = "from_us", with = "microseconds")]
+    from: Duration,
+    #[serde(rename = "to_us", with = "microseconds")]
+    to: Duration,
+    #[serde(default, skip_serializing_if = "Levels::is_default")]
+    levels: Levels,
+    /// A pinned sound starts where this point of its anchor clip is shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) pin: Option<Anchor>,
+}
+
+impl Sound {
+    fn content(&self) -> Range<Duration> {
+        // Whatever the file says, the part lies within the source.
+        let from = self.from.min(self.source_length);
+        from..self.to.min(self.source_length).max(from)
+    }
+}
+
+/// A sound where it lies in the film.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedSound {
+    pub id: SoundId,
+    pub source: PathBuf,
+    /// The anchor clip of a pinned sound.
+    pub clip: Option<ClipId>,
+    /// Where it starts in film time.
+    pub start: Duration,
+    /// How long it lasts. What lies past the film's end is not heard.
+    pub length: Duration,
+    /// The part of the source that is heard, as times from its start.
+    pub content: Range<Duration>,
+    /// The length of the whole source.
+    pub source_length: Duration,
+    pub levels: Levels,
+    /// The lane it is shown in, counted from zero. Sounds that overlap have different ones.
+    pub lane: usize,
+}
+
+impl PlacedSound {
+    pub fn end(&self) -> Duration {
+        self.start + self.length
+    }
+}
+
+/// The sounds with the lanes they are shown in: each takes the first one that is free.
+pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
+    let mut placed: Vec<PlacedSound> = sounds
+        .iter()
+        .map(|sound| {
+            let content = sound.content();
+            let length = content.end - content.start;
+            // A damaged project file may name a clip that is not there.
+            let pinned = sound.pin.and_then(|pin| pin.place(layout));
+            PlacedSound {
+                id: sound.id,
+                source: sound.source.clone(),
+                clip: pinned.map(|(clip, _)| clip.id),
+                start: pinned.map_or(sound.start, |(_, start)| start),
+                length,
+                content,
+                source_length: sound.source_length,
+                levels: sound.levels.within(length),
+                lane: 0,
+            }
+        })
+        .collect();
+    let spans: Vec<_> = placed.iter().map(|s| (s.start, s.end())).collect();
+    for (sound, lane) in placed.iter_mut().zip(lanes(&spans)) {
+        sound.lane = lane;
+    }
+    placed
+}
+
+impl Project {
+    pub(crate) fn add_sound(&mut self, source: PathBuf, length: Duration, at: Duration) -> SoundId {
+        let id = SoundId(self.new_number());
+        let length = microsecond(length);
+        self.sounds.push(Sound {
+            id,
+            source,
+            source_length: length,
+            start: microsecond(at),
+            from: Duration::ZERO,
+            to: length,
+            levels: Levels::default(),
+            pin: None,
+        });
+        id
+    }
+
+    fn sound_mut(&mut self, id: SoundId) -> Option<&mut Sound> {
+        self.sounds.iter_mut().find(|sound| sound.id == id)
+    }
+
+    /// Pins a sound to the clip it starts over, or lets go of it. It stays where it is.
+    pub(crate) fn pin_sound(&mut self, id: SoundId, pinned: bool) -> Result<(), EditError> {
+        let layout = self.layout();
+        let placed = layout.sound(id);
+        let placed = placed.ok_or(EditError::Gone)?;
+        // Pinning again would forget a point that is trimmed away.
+        if pinned == placed.clip.is_some() {
+            return Ok(());
+        }
+        let pin = if pinned {
+            // Past the end of the film there is no clip below it: it would have to move.
+            if placed.start >= layout.length {
+                return Err(EditError::NoClip);
+            }
+            Anchor::at(&layout, placed.start)
+        } else {
+            None
+        };
+        let start = placed.start;
+        let sound = self.sound_mut(id).ok_or(EditError::Gone)?;
+        sound.start = start;
+        sound.pin = pin;
+        Ok(())
+    }
+
+    /// A pinned sound belongs to the clip it then starts over. `None` if there is no such
+    /// sound.
+    pub(crate) fn move_sound(&mut self, id: SoundId, to: Duration) -> Option<()> {
+        let layout = self.layout();
+        let placed = layout.sound(id)?;
+        let to = microsecond(to);
+        // Anchoring it where it is would forget a point that is trimmed away.
+        if to == placed.start {
+            return Some(());
+        }
+        let sound = self.sound_mut(id)?;
+        if placed.clip.is_some() {
+            sound.pin = Anchor::at(&layout, to);
+        } else {
+            sound.start = to;
+        }
+        Some(())
+    }
+
+    /// Moves one end of the part that is heard to the time `to` of the source. What stays
+    /// keeps its film time. `None` if there is no such sound.
+    pub(crate) fn trim_sound(&mut self, id: SoundId, edge: Edge, to: Duration) -> Option<()> {
+        let layout = self.layout();
+        let placed = layout.sound(id)?;
+        let sound = self.sound_mut(id)?;
+        let to = microsecond(to);
+        let content = sound.content();
+        match edge {
+            Edge::Start => {
+                let mut latest = content.end.saturating_sub(SHORTEST).max(content.start);
+                // A pinned sound cannot start later than the film's last moment.
+                if placed.clip.is_some()
+                    && let Some(clip) = layout.clips.last()
+                {
+                    let room = clip.last_moment().saturating_sub(placed.start);
+                    latest = latest.min(content.start + room);
+                }
+                // No sound starts before the film does.
+                let earliest = content.start.saturating_sub(placed.start);
+                sound.from = to.clamp(earliest, latest);
+                sound.to = content.end;
+                if sound.from != content.start {
+                    let start = (placed.start + sound.from).saturating_sub(content.start);
+                    if placed.clip.is_some() {
+                        sound.pin = Anchor::at(&layout, start);
+                    } else {
+                        sound.start = start;
+                    }
+                }
+            }
+            Edge::End => {
+                let earliest = (content.start + SHORTEST).min(content.end);
+                sound.from = content.start;
+                sound.to = to.max(earliest).min(sound.source_length);
+            }
+        }
+        Some(())
+    }
+
+    /// `None` if there is nothing of that name.
+    pub(crate) fn set_levels(&mut self, item: Item, levels: Levels) -> Option<()> {
+        match item {
+            Item::Clip(id) => {
+                let layout = self.layout();
+                let length = layout.clips.iter().find(|clip| clip.id == id)?.length;
+                *self.clip_levels_mut(id)? = levels.within(length);
+            }
+            Item::Sound(id) => {
+                let sound = self.sound_mut(id)?;
+                let content = sound.content();
+                sound.levels = levels.within(content.end - content.start);
+            }
+            // A text has nothing to be heard; an overlay's volume is one of its settings.
+            Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => return None,
+        }
+        Some(())
+    }
+
+    /// `None` if there is no such sound.
+    pub(crate) fn delete_sound(&mut self, id: SoundId) -> Option<()> {
+        let index = self.sounds.iter().position(|sound| sound.id == id)?;
+        self.sounds.remove(index);
+        Some(())
+    }
+
+    pub(crate) fn sound_sources(&self) -> impl Iterator<Item = &Path> {
+        self.sounds.iter().map(|sound| sound.source.as_path())
+    }
+
+    pub(crate) fn relocate_sounds(&mut self, from: &Path, to: &Path) {
+        for sound in &mut self.sounds {
+            if sound.source == from {
+                sound.source = to.to_owned();
+            }
+        }
+    }
+}

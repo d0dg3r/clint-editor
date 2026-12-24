@@ -1,0 +1,1034 @@
+//! The window's content and its view state: what is selected and where the playhead is.
+//! The film itself is only read and changed through the editor: quick changes by way of
+//! `edit`, everything that reads files as an `Action`, off the interface thread.
+
+mod about;
+mod close;
+mod edit_menu;
+mod framing;
+mod handles;
+pub mod keys;
+mod levels;
+mod look;
+mod media;
+mod overlay;
+mod panel;
+mod pin;
+mod preview;
+mod project;
+mod speed;
+mod start;
+mod strip;
+mod text;
+mod title_card;
+mod transition;
+
+use crate::export::{self, ExportBar};
+use crate::export_dialog::{self, ExportDialog};
+use crate::measure::{Measure, Next};
+use crate::sound::Output;
+use crate::transport::Transport;
+use crate::{messages, theme};
+use editor::{
+    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
+};
+use gpui_kit::component::Selectable as _;
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut};
+use project::ProjectInfo;
+use rust_i18n::t;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// The space around the window's content.
+const MARGIN: Pixels = px(12.);
+/// A narrower window has no room for the word on the play button.
+const NARROW: Pixels = px(700.);
+
+pub struct MainView {
+    /// Shared with the background tasks that decode. `None` without usable graphics.
+    editor: Option<Arc<Mutex<Editor>>>,
+    /// What the editor says about the film, as of the last change.
+    layout: Layout,
+    can_undo: bool,
+    can_redo: bool,
+    selection: Option<Item>,
+    playhead: Duration,
+    preview: preview::Preview,
+    /// Plays the film and composes the preview. It reads its own snapshot of the film, so
+    /// it never waits for the editor. `None` without usable graphics.
+    transport: Option<Transport>,
+    measure: Option<Measure>,
+    /// Why the film is silent.
+    sound_problem: Option<String>,
+    strip: strip::Strip,
+    look: look::LookPanel,
+    title_card: title_card::TitleCardControls,
+    texts: text::TextControls,
+    overlays: overlay::OverlayControls,
+    handles: handles::Handles,
+    length_slider: media::LengthSlider,
+    level_sliders: levels::LevelSliders,
+    transition_slider: transition::TransitionSlider,
+    message: Option<String>,
+    /// How many items went with the clip deleted last, while undo is offered for it.
+    deleted_with_clip: Option<usize>,
+    /// An action is being carried out.
+    busy: bool,
+    /// A step begun by `adjust` is open.
+    adjusting: bool,
+    /// The export that runs or has just ended.
+    export: Option<Entity<ExportBar>>,
+    project: ProjectInfo,
+    save: Option<SaveStatus>,
+    ask_for_missing: bool,
+    focus: FocusHandle,
+    _appearance: Subscription,
+    _quit: Subscription,
+}
+
+/// Something the user wants done that reads files, and so takes a while.
+enum Action {
+    /// Puts videos and photos behind the clip at the playhead, one after the other.
+    AddFiles {
+        paths: Vec<PathBuf>,
+        playhead: Duration,
+    },
+    /// Lays videos and images over the film, from the film time `at` on.
+    AddOverlays {
+        paths: Vec<PathBuf>,
+        at: Duration,
+    },
+    /// Lays the sound of files over the film, from the film time `at` on.
+    AddSounds {
+        paths: Vec<PathBuf>,
+        at: Duration,
+    },
+    /// Continues where the user left off, with the app's data folder.
+    Resume(PathBuf),
+    Open(PathBuf),
+    OpenUnnamed,
+    SaveAs(PathBuf),
+    Export {
+        target: PathBuf,
+        preset: Preset,
+        codec: Codec,
+    },
+    Relocate {
+        from: PathBuf,
+        to: PathBuf,
+    },
+}
+
+/// What an action leaves for the window to do.
+#[derive(Default)]
+struct Outcome {
+    message: Option<String>,
+    /// An export that is ready to run, and its target.
+    export: Option<(ExportJob, PathBuf)>,
+    added: Option<Item>,
+    /// Another project is open now.
+    switched: bool,
+    /// Files may be readable that were not before.
+    found: bool,
+}
+
+/// A button that stands out while it is the chosen one.
+pub(crate) fn chooser(id: impl Into<ElementId>, chosen: bool) -> Button {
+    let button = Button::new(id).selected(chosen);
+    if chosen { button.primary() } else { button }
+}
+
+impl MainView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (editor, message) = match Editor::new() {
+            Ok(editor) => (Some(editor), None),
+            Err(error) => (None, Some(messages::render(&error))),
+        };
+        let strip = strip::Strip::new(
+            editor.as_ref().map(Editor::thumbnails),
+            editor.as_ref().map(Editor::waveforms),
+        );
+        let look = look::LookPanel::new(editor.as_ref().map(Editor::thumbnails), window, cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let save = editor.as_ref().map(Editor::save_status);
+        let mut sound_problem = None;
+        let transport = editor.as_ref().map(|editor| {
+            let (transport, silent_because) = Transport::new(editor.film());
+            if let Some(reason) = silent_because {
+                eprintln!("sound output: {reason}");
+                sound_problem = Some(t!("error_no_sound").into_owned());
+            }
+            transport
+        });
+        let editor = editor.map(|editor| Arc::new(Mutex::new(editor)));
+        if let Some(editor) = editor.clone() {
+            // The last change must be on disk before the app ends.
+            window.on_window_should_close(cx, move |window, cx| {
+                let saved = lock(&editor).finish_saving().is_ok();
+                if !saved {
+                    close::ask(window, cx);
+                }
+                saved
+            });
+        }
+        let mut this = Self {
+            editor,
+            layout: Layout::default(),
+            can_undo: false,
+            can_redo: false,
+            selection: None,
+            playhead: Duration::ZERO,
+            preview: preview::Preview::default(),
+            transport,
+            measure: Measure::from_arguments(),
+            sound_problem,
+            strip,
+            look,
+            title_card: title_card::TitleCardControls::new(window, cx),
+            texts: text::TextControls::new(window, cx),
+            overlays: overlay::OverlayControls::new(window, cx),
+            handles: handles::Handles::default(),
+            length_slider: media::LengthSlider::new(window, cx),
+            level_sliders: levels::LevelSliders::new(window, cx),
+            transition_slider: transition::TransitionSlider::new(window, cx),
+            message,
+            deleted_with_clip: None,
+            busy: false,
+            adjusting: false,
+            export: None,
+            project: ProjectInfo::default(),
+            save,
+            ask_for_missing: true,
+            focus,
+            _appearance: cx.observe_window_appearance(window, |_, window, cx| {
+                theme::follow_system(window, cx)
+            }),
+            // Stop the player's threads before the program ends.
+            _quit: cx.on_app_quit(|this, _| {
+                this.transport = None;
+                async {}
+            }),
+        };
+        if let Some(measure) = &this.measure {
+            // Measuring neither opens nor saves the user's project.
+            let paths = measure.videos.clone();
+            let playhead = Duration::ZERO;
+            this.perform(
+                async move { Ok(Some(Action::AddFiles { paths, playhead })) },
+                window,
+                cx,
+            );
+            return this;
+        }
+        match project::data_folder() {
+            Some(folder) => {
+                this.perform(async move { Ok(Some(Action::Resume(folder))) }, window, cx)
+            }
+            None => this.message = Some(t!("error_data_folder").into_owned()),
+        }
+        this
+    }
+
+    /// Applies an edit that belongs to the step under way, which `end_adjusting` ends: typing
+    /// in a field, moving a slider, or dragging in a lane or on the preview.
+    pub(super) fn adjust(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let result = {
+            let mut editor = lock(&editor);
+            editor.begin_step();
+            editor.apply(edit)
+        };
+        self.adjusting = true;
+        self.message = result.err().map(|error| messages::edit(&error));
+        self.film_changed(window, cx);
+        // What is being changed should be seen.
+        self.show_selected_text(window, cx);
+        self.show_selected_overlay(window, cx);
+        if let Some((clip, _)) = self.selected_card() {
+            let (start, end) = (clip.start, clip.start + clip.length);
+            if self.playhead < start || self.playhead >= end {
+                self.set_playhead(start, window, cx);
+            }
+        }
+    }
+
+    /// Ends the step that `adjust` began, if one is open.
+    pub(super) fn end_adjusting(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.adjusting)
+            && let Some(editor) = self.editor.clone()
+        {
+            lock(&editor).end_step();
+            self.film_changed(window, cx);
+        }
+    }
+
+    /// Runs a quick `change` on the editor and brings the window up to date with the film.
+    /// Nothing happens while an action is being carried out.
+    fn edit<T>(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Editor) -> T,
+    ) -> Option<T> {
+        if self.busy {
+            return None;
+        }
+        // Another change does not belong to the step under way.
+        self.end_adjusting(window, cx);
+        let editor = self.editor.clone()?;
+        let result = change(&mut lock(&editor));
+        self.message = None;
+        self.film_changed(window, cx);
+        Some(result)
+    }
+
+    /// Reads the film anew after it may have changed.
+    fn film_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let (project, film) = {
+            let editor = lock(&editor);
+            self.layout = editor.layout();
+            self.can_undo = editor.can_undo();
+            self.can_redo = editor.can_redo();
+            let project = ProjectInfo {
+                name: editor.project_name(),
+                has_unnamed: editor.has_unnamed_project(),
+                missing: editor.missing(),
+            };
+            (project, editor.film())
+        };
+        self.show_project(project, window);
+        // Whatever changed, undo would now take back something else.
+        self.deleted_with_clip = None;
+        self.strip.hold_thumbnails(self.look.dragging);
+        self.watch_saving(cx);
+        let gone = match self.selection {
+            Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
+            Some(Item::Text(id)) => self.layout.text(id).is_none(),
+            Some(Item::Sound(id)) => self.layout.sound(id).is_none(),
+            // Gone with its clip, or because no clip follows any more.
+            Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
+            Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
+            None => false,
+        };
+        if gone {
+            self.selection = None;
+        }
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        // Saving, for one, changes nothing to see, and playback goes on.
+        if transport.set_film(film) {
+            transport.dragging = None;
+            self.set_playhead(self.playhead, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Moves the playhead and shows the picture there.
+    fn set_playhead(&mut self, time: Duration, window: &mut Window, cx: &mut Context<Self>) {
+        self.playhead = time.min(self.layout.length);
+        if let Some(transport) = &mut self.transport {
+            transport.stop_at = None;
+        }
+        if self.layout.clips.is_empty() {
+            self.preview.error = None;
+            self.preview.show(None, window);
+        } else if let Some(transport) = &mut self.transport {
+            transport.player.show(self.playhead);
+        }
+        cx.notify();
+    }
+
+    /// Moves the playhead while the mouse is held on the ruler: playback waits and only key
+    /// pictures are shown, which are quick to reach.
+    fn scrub_to(&mut self, time: Duration, cx: &mut Context<Self>) {
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        if self.layout.clips.is_empty() {
+            return;
+        }
+        let playing = transport.player.is_playing();
+        transport.stop_at = None;
+        transport.dragging.get_or_insert(playing);
+        self.playhead = time.min(self.layout.length);
+        transport.player.scrub(self.playhead);
+        cx.notify();
+    }
+
+    /// Shows the exact picture where the drag or click ended, and plays on if the film was
+    /// playing.
+    fn end_scrub(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A slider whose panel disappeared under the mouse never reports its release.
+        self.end_look_step(cx);
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        let Some(was_playing) = transport.dragging.take() else {
+            return;
+        };
+        transport.player.seek(self.playhead);
+        if was_playing {
+            transport.player.resume();
+        }
+        cx.notify();
+    }
+
+    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if let Some(transport) = &mut self.transport
+            && transport.dragging.is_none()
+        {
+            transport.stop_at = None;
+            if transport.player.is_playing() {
+                transport.player.pause();
+                self.playhead = transport.player.position();
+            } else {
+                transport.player.play();
+            }
+            cx.notify();
+        }
+    }
+
+    /// Takes over what the player has to show since the last redraw.
+    fn follow_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        if transport.output.is_lost() {
+            // The device was unplugged: go on with the new default one.
+            let (output, _) = Output::open(transport.player.sound_feed());
+            transport.output = output;
+        }
+        if let Some(error) = transport.player.take_sound_error() {
+            self.message = Some(messages::sound(&error));
+        }
+        // A transition is shown, not the whole film behind it.
+        if let Some(stop) = transport.stop_at
+            && transport.player.position() >= stop
+        {
+            transport.stop_at = None;
+            transport.player.pause();
+        }
+        // The playhead goes with the film, also over its last step to the end.
+        let playing = transport.player.is_playing();
+        if playing || transport.was_playing && transport.dragging.is_none() {
+            self.playhead = transport.player.position();
+        }
+        transport.was_playing = playing;
+        if let Some(shown) = transport.player.take_picture()
+            && !self.layout.clips.is_empty()
+        {
+            match &shown.picture {
+                Ok(picture) => {
+                    self.preview.error = None;
+                    self.preview.show(Some(picture.clone()), window);
+                }
+                Err(error) => {
+                    self.preview.error = Some(messages::picture(error));
+                    self.preview.show(None, window);
+                    // The file may be gone.
+                    cx.defer_in(window, Self::look_for_files);
+                }
+            }
+            if self.measure.is_some() {
+                // The next redraw begins once this one is on the screen.
+                cx.on_next_frame(window, move |this, _, _| {
+                    if let Some(measure) = &mut this.measure {
+                        measure.shown(&shown);
+                    }
+                });
+            }
+        }
+        self.measure_step(cx);
+        let busy = self
+            .transport
+            .as_ref()
+            .is_some_and(|transport| transport.player.is_busy());
+        if busy || self.measure.is_some() {
+            window.request_animation_frame();
+        }
+    }
+
+    fn measure_step(&mut self, cx: &mut Context<Self>) {
+        let (Some(measure), Some(transport)) = (&mut self.measure, &mut self.transport) else {
+            return;
+        };
+        let player = &mut transport.player;
+        match measure.step(player.length(), player.position(), player.is_playing()) {
+            Next::Nothing => {}
+            Next::Seek(time) => {
+                self.playhead = time;
+                player.seek(time);
+            }
+            Next::Scrub(time) => {
+                self.playhead = time;
+                player.scrub(time);
+            }
+            Next::Play => {
+                player.reset_statistics();
+                player.play();
+            }
+            Next::Quit => {
+                let report =
+                    measure.report(player.length(), player.statistics(), player.playback_size());
+                println!("{report}");
+                player.pause();
+                cx.quit();
+            }
+        }
+    }
+
+    fn select(&mut self, selection: Option<Item>, cx: &mut Context<Self>) {
+        self.selection = selection;
+        cx.notify();
+    }
+
+    fn apply(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Err(error)) = self.edit(window, cx, |editor| editor.apply(edit)) {
+            self.message = Some(messages::edit(&error));
+        }
+    }
+
+    fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(item) = self.selection {
+            let attached = match item {
+                Item::Clip(id) => self.layout.anchored_to(id).len(),
+                Item::Text(_) | Item::Sound(_) | Item::Overlay(_) | Item::Transition(_) => 0,
+            };
+            self.apply(Edit::Delete(item), window, cx);
+            if attached > 0 && self.message.is_none() && !self.busy {
+                self.deleted_with_clip = Some(attached);
+            }
+        }
+    }
+
+    /// Cuts the clip at the playhead in two. With a clip selected, the second part is then.
+    fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.clips.is_empty() {
+            return;
+        }
+        let at = self.playhead;
+        match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
+            Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            _ => {}
+        }
+    }
+
+    fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit(window, cx, Editor::undo);
+    }
+
+    fn redo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit(window, cx, Editor::redo);
+    }
+
+    fn show_project(&mut self, project: ProjectInfo, window: &mut Window) {
+        // Another question than before is asked again, even if the last one was put off.
+        if project.missing != self.project.missing {
+            self.ask_for_missing = true;
+        }
+        self.project = project;
+        window.set_window_title(&match &self.project.name {
+            Some(name) => format!("{name} – {}", t!("window_title")),
+            None => t!("window_title").into_owned(),
+        });
+    }
+
+    /// Shows "saved" once that is true.
+    fn watch_saving(&self, cx: &mut Context<Self>) {
+        let Some(save) = self.save.clone() else {
+            return;
+        };
+        if save.state() != SaveState::Saving {
+            return;
+        }
+        let wait = cx.background_executor().spawn(async move { save.wait() });
+        cx.spawn(async move |this, cx| {
+            wait.await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
+    fn choose_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let playhead = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddFiles { paths, playhead }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn choose_sounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddSounds { paths, at }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn choose_overlays(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.playhead;
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddOverlays { paths, at }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Waits for the user's choice, carries it out in the background and shows the result.
+    fn perform(
+        &mut self,
+        choice: impl Future<Output = Result<Option<Action>, String>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        self.end_adjusting(window, cx);
+        // A drag that is under way cannot end its step while the editor is busy.
+        lock(&editor).end_step();
+        self.busy = true;
+        self.message = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = match choice.await {
+                Ok(Some(action)) => {
+                    this.update(cx, |this, cx| {
+                        this.message = Some(t!("loading").into_owned());
+                        cx.notify();
+                    })
+                    .ok();
+                    let task = cx
+                        .background_executor()
+                        .spawn(async move { carry_out(&editor, action) });
+                    Ok(Some(task.await))
+                }
+                Ok(None) => Ok(None),
+                Err(message) => Err(message),
+            };
+            this.update_in(cx, |this, window, cx| {
+                this.busy = false;
+                this.message = None;
+                match outcome {
+                    Ok(Some(outcome)) => this.take(outcome, window, cx),
+                    Ok(None) => {}
+                    Err(message) => this.message = Some(message),
+                }
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Notices originals that were moved away or came back since the project was opened,
+    /// so that they can be looked for.
+    fn look_for_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let changed = lock(&editor).look_for_files();
+        if changed {
+            self.strip.retry_thumbnails();
+            self.look.retry();
+            self.film_changed(window, cx);
+        }
+    }
+
+    fn export_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.look_for_files(window, cx);
+        // The editor refuses too, but the user need not choose a file name first.
+        if !self.project.missing.is_empty() {
+            self.message = Some(messages::missing_for_export(&self.project.missing));
+            self.ask_for_missing = true;
+            cx.notify();
+            return;
+        }
+        let (shape, length) = (self.layout.aspect_ratio, self.layout.length);
+        let dialog = cx.new(|cx| ExportDialog::new(shape, length, cx));
+        cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
+            window.close_dialog(cx);
+            this.export_as(chosen, window, cx)
+        })
+        .detach();
+        ExportDialog::open(dialog, window, cx);
+    }
+
+    /// Asks for the file and exports the film into it as chosen.
+    fn export_as(
+        &mut self,
+        chosen: &export_dialog::Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let &export_dialog::Chosen { preset, codec } = chosen;
+        let name = self.project.name.clone();
+        let target = export::choose_target(
+            &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
+            cx,
+        );
+        self.perform(
+            async move {
+                let target = target.await.transpose()?;
+                Ok(target.map(|target| Action::Export {
+                    target,
+                    preset,
+                    codec,
+                }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn take(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((job, target)) = outcome.export {
+            let bar = cx.new(|cx| ExportBar::start(job, target, cx));
+            cx.subscribe_in(&bar, window, |this, _, _: &export::Closed, window, cx| {
+                this.export = None;
+                // A failed export may have been for a file that is gone.
+                this.look_for_files(window, cx);
+                cx.notify();
+            })
+            .detach();
+            self.export = Some(bar);
+        }
+        self.message = outcome.message;
+        // Names of clips mean nothing in another project.
+        if outcome.switched {
+            self.selection = None;
+            self.playhead = Duration::ZERO;
+            self.zoom_to_fit(cx);
+        }
+        if outcome.switched || outcome.found {
+            self.strip.retry_thumbnails();
+            self.look.retry();
+        }
+        self.film_changed(window, cx);
+        if let Some(item) = outcome.added {
+            self.show_added(item, window, cx);
+            if let Some(measure) = &mut self.measure {
+                measure.start();
+            }
+        }
+    }
+
+    /// Selects what was just added and puts the playhead at its start. A sound starts where
+    /// the playhead is.
+    fn show_added(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
+        self.selection = Some(item);
+        let start = match item {
+            // Where its own picture has taken over.
+            Item::Clip(id) => {
+                let index = self.layout.clips.iter().position(|clip| clip.id == id);
+                index.map(|i| self.layout.clips[i].start + transition::incoming(&self.layout, i))
+            }
+            Item::Text(id) => {
+                let text = self.layout.text(id);
+                text.map(|text| text.start)
+            }
+            Item::Sound(_) | Item::Transition(_) => None,
+            Item::Overlay(id) => self.layout.overlay(id).map(|overlay| overlay.start),
+        };
+        if let Some(start) = start {
+            self.set_playhead(start, window, cx);
+        }
+    }
+
+    /// The actions on top.
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let idle = !self.busy && self.editor.is_some();
+        let add = Button::new("add-media")
+            .primary()
+            .label(t!("add_media").into_owned())
+            .loading(self.busy)
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
+        let add_sound = Button::new("add-sound")
+            .label(t!("add_sound").into_owned())
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
+        let title_card = Button::new("add-title-card")
+            .label(t!("add_title_card").into_owned())
+            .disabled(!idle)
+            .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
+        let text = Button::new("add-text")
+            .label(t!("text").into_owned())
+            .disabled(!idle || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.add_text(window, cx)));
+        let overlay = Button::new("add-overlay")
+            .label(t!("overlay").into_owned())
+            .disabled(!idle || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.choose_overlays(window, cx)));
+        let undo = Button::new("undo")
+            .label(t!("undo").into_owned())
+            .tooltip(t!("undo_keys").into_owned())
+            .disabled(!idle || !self.can_undo)
+            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)));
+        let redo = Button::new("redo")
+            .label(t!("redo").into_owned())
+            .tooltip(t!("redo_keys").into_owned())
+            .disabled(!idle || !self.can_redo)
+            .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx)));
+        let exporting = self
+            .export
+            .as_ref()
+            .is_some_and(|bar| bar.read(cx).running());
+        let export = Button::new("export")
+            .label(t!("export_film").into_owned())
+            .disabled(!idle || exporting || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.export_film(window, cx)));
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(add)
+            .child(add_sound)
+            .child(title_card)
+            .child(text)
+            .child(overlay)
+            .child(self.project_menu(cx))
+            .child(div().flex_1())
+            .child(undo)
+            .child(redo)
+            .child(export)
+    }
+
+    /// Says what went with a deleted clip, and offers to bring it back.
+    fn deleted_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let count = self.deleted_with_clip?;
+        let said = if count == 1 {
+            t!("deleted_with_one")
+        } else {
+            t!("deleted_with_many", count = count)
+        };
+        let undo = Button::new("undo-delete")
+            .label(t!("undo").into_owned())
+            .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)));
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(said.into_owned())
+                .child(undo),
+        )
+    }
+
+    /// The actions between the preview and the film strip.
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let delete = Button::new("delete")
+            .label(t!("delete").into_owned())
+            .tooltip(t!("delete_keys").into_owned())
+            .disabled(self.busy || self.selection.is_none())
+            .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
+        let split = Button::new("split")
+            .label(t!("split").into_owned())
+            .tooltip(t!("split_keys").into_owned())
+            .disabled(self.busy || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
+        let playback = self.transport.as_ref().map(|transport| {
+            let narrow = window.viewport_size().width < NARROW;
+            transport.controls(self.playhead, self.layout.length, narrow, cx)
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .children(playback)
+            .child(split)
+            .child(delete)
+            .child(self.aspect_picker(cx))
+            .child(div().flex_1())
+            .child(self.zoom_buttons(window, cx))
+            .child(self.project_status(window, cx))
+    }
+}
+
+fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
+    let mut editor = lock(editor);
+    let mut outcome = Outcome::default();
+    let result = match action {
+        Action::AddFiles { paths, playhead } => {
+            report(editor.add_files(&paths, playhead), &mut outcome)
+        }
+        Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
+        Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
+        Action::Relocate { from, to } => editor
+            .apply(Edit::Relocate { from, to })
+            .map(|_| outcome.found = true)
+            .map_err(|error| messages::edit(&error)),
+        Action::Resume(folder) => {
+            // Even if the last project cannot be opened, the unnamed one is.
+            outcome.switched = true;
+            editor.resume(&folder).map_err(|error| match error {
+                ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
+                error => messages::project(&error),
+            })
+        }
+        Action::Open(path) => editor
+            .open(&path)
+            .map(|()| outcome.switched = true)
+            .map_err(|error| messages::project(&error)),
+        Action::OpenUnnamed => {
+            let opened = editor.open_unnamed();
+            // A damaged one is set aside and an empty one is open instead.
+            outcome.switched = matches!(opened, Ok(()) | Err(ProjectError::Damaged { .. }));
+            opened.map_err(|error| messages::project(&error))
+        }
+        // Only copies the film: it is written without holding the editor.
+        Action::Export {
+            target,
+            preset,
+            codec,
+        } => {
+            let job = editor.export(&target).with_preset(preset).with_codec(codec);
+            outcome.export = Some((job, target));
+            Ok(())
+        }
+        Action::SaveAs(path) => editor
+            .save_as(&path)
+            .map_err(|error| messages::project(&error)),
+    };
+    outcome.message = result.err();
+    outcome
+}
+
+/// What adding files leaves for the window: the first is selected, and each one that was
+/// left out is named.
+fn report(added: editor::Added, outcome: &mut Outcome) -> Result<(), String> {
+    outcome.added = added.items.first().copied();
+    let problems: Vec<String> = added.refused.iter().map(messages::edit).collect();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// A panic in an earlier task must not lock the user out of the film.
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Render for MainView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_player(window, cx);
+        // Keys are lost when the focused element disappears.
+        if window.focused(cx).is_none() {
+            self.focus.focus(window, cx);
+        }
+        self.sync_title_card(window, cx);
+        self.sync_text(window, cx);
+        self.sync_overlay(window, cx);
+        self.sync_length_slider(window, cx);
+        self.sync_level_sliders(window, cx);
+        self.sync_transition_slider(window, cx);
+        // An empty film asks what it starts with where the preview will be.
+        let stage = if self.layout.clips.is_empty() && self.editor.is_some() {
+            self.start_screen(window, cx).into_any_element()
+        } else {
+            self.preview_with_handles(cx).into_any_element()
+        };
+        let middle = div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .gap_3()
+            .child(stage)
+            .children(self.panel(window, cx));
+        div()
+            .key_context(keys::CONTEXT)
+            .track_focus(&self.focus)
+            .on_action(
+                cx.listener(|this, _: &DeleteSelected, window, cx| {
+                    this.delete_selected(window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
+            .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
+            .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
+            .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
+            .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_to_fit(cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.release_held(window, cx)),
+            )
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))
+            // Files from the file manager, wherever they are let go.
+            .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
+                this.add_files(files.paths().to_vec(), window, cx)
+            }))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
+            .size_full()
+            .flex()
+            .flex_col()
+            .map(|content| {
+                if strip::is_low(window) {
+                    content.gap_2()
+                } else {
+                    content.gap_3()
+                }
+            })
+            .p(MARGIN)
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(self.header(cx))
+            .children(self.missing_files(cx))
+            .child(middle)
+            .child(self.controls(window, cx))
+            .child(self.film_area(window, cx))
+            .children(self.deleted_notice(cx))
+            .children(
+                self.message
+                    .clone()
+                    .or_else(|| self.preview.error.clone())
+                    .map(|message| div().child(message)),
+            )
+            .children(
+                self.sound_problem
+                    .clone()
+                    .map(|problem| div().child(problem)),
+            )
+            .children(self.export.clone())
+    }
+}

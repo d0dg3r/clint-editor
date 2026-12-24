@@ -1,0 +1,100 @@
+name: Test
+
+on:
+  push:
+    branches: [main, feat/version-1]
+  pull_request:
+  workflow_dispatch:
+
+# A newer run of the same branch makes the older one pointless.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Smaller caches and faster builds; nobody debugs on the runner.
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  test:
+    strategy:
+      # Both systems report, even if the other one already failed.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The runners have no graphics card: Mesa's software Vulkan on Linux,
+      # WARP (part of Windows) through DirectX 12 on Windows.
+      - name: Install system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libclang-dev pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers
+
+      - name: Use DirectX 12
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "WGPU_BACKEND=dx12" >> "$GITHUB_ENV"
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+
+      # Both caches are also saved when a later step fails: a failed run must not make
+      # the next one pay for the download and the build again.
+      - name: Cache the Rust build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-on-failure: true
+
+      - name: Restore the FFmpeg download
+        id: ffmpeg
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/downloads
+          # The pinned archive is named in the xtask.
+          key: ffmpeg-${{ runner.os }}-${{ hashFiles('xtask/src/main.rs') }}
+
+      - name: Fetch FFmpeg
+        run: cargo xtask fetch-ffmpeg
+
+      - name: Save the FFmpeg download
+        if: steps.ffmpeg.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/downloads
+          key: ${{ steps.ffmpeg.outputs.cache-primary-key }}
+
+      - name: Check the format
+        if: runner.os == 'Linux'
+        run: cargo fmt --all --check
+
+      - name: Check that the editor does not depend on GPUI
+        if: runner.os == 'Linux'
+        run: |
+          tree=$(cargo tree --locked --package editor --prefix none)
+          if grep -i gpui <<<"$tree"; then exit 1; fi
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
+
+      - name: Keep the pictures that differ from their reference
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-failures-${{ matrix.os }}
+          path: target/reference-failures
+          if-no-files-found: ignore
+          retention-days: 7

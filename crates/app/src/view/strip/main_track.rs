@@ -1,0 +1,205 @@
+//! The main track: the clips as wide as they are long, with thumbnails and names.
+
+use super::trim::Place;
+use super::{Scale, clip_name, is_low};
+use crate::view::MainView;
+use crate::view::transition::incoming;
+use editor::{ClipId, Edge, Item, Layout, PlacedClip};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use std::ops::Range;
+use std::time::Duration;
+
+const HEIGHT: Pixels = px(68.);
+const LOW_HEIGHT: Pixels = px(40.);
+
+fn height(window: &Window) -> Pixels {
+    if is_low(window) { LOW_HEIGHT } else { HEIGHT }
+}
+
+/// A clip being dragged to another place.
+pub struct DragClip {
+    pub id: ClipId,
+    name: String,
+}
+
+/// What follows the mouse while a clip is dragged.
+struct Ghost(String);
+
+impl Render for Ghost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(cx.theme().primary)
+            .text_color(cx.theme().primary_foreground)
+            .text_sm()
+            .child(self.0.clone())
+    }
+}
+
+/// Where a dragged clip would go.
+#[derive(Clone, Copy)]
+pub struct Landing {
+    /// The index the clip will have.
+    pub index: usize,
+    /// The place of the mark, in the film as it is now.
+    mark: Duration,
+}
+
+impl Landing {
+    /// Behind all the other clips whose middle lies left of the mouse.
+    pub fn at(layout: &Layout, dragged: ClipId, mouse: Duration) -> Option<Landing> {
+        let now = layout.clips.iter().position(|clip| clip.id == dragged)?;
+        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| c.id != dragged).collect();
+        let index = others
+            .iter()
+            .filter(|clip| clip.start + clip.length / 2 < mouse)
+            .count();
+        // In the middle of a transition, where the clips meet on the strip.
+        let seam = |id: ClipId| {
+            let i = layout.clips.iter().position(|clip| clip.id == id)?;
+            Some(layout.clips[i].start + incoming(layout, i) / 2)
+        };
+        let mark = if index == now {
+            seam(dragged)?
+        } else {
+            (others.get(index).and_then(|clip| seam(clip.id))).unwrap_or(layout.length)
+        };
+        Some(Landing { index, mark })
+    }
+}
+
+impl MainView {
+    pub(super) fn main_track(
+        &mut self,
+        scale: Scale,
+        seen: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let clips: Vec<AnyElement> = self
+            .layout
+            .clips
+            .clone()
+            .iter()
+            .enumerate()
+            .map(|(index, clip)| {
+                // Overlapping clips share the transition: each is drawn up to its middle.
+                let from = clip.start + incoming(&self.layout, index) / 2;
+                let to = clip.end() - clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
+                self.clip(clip, from..to, scale, seen, window, cx)
+            })
+            .collect();
+        let mark = self
+            .strip
+            .landing
+            .filter(|_| cx.has_active_drag())
+            .map(|landing| {
+                div()
+                    .absolute()
+                    // A little taller than the clips, so that it stands out from their pictures.
+                    .top(px(-4.))
+                    .bottom(px(-4.))
+                    .left((scale.x(landing.mark) - px(3.)).max(px(0.)))
+                    .w(px(6.))
+                    .rounded_sm()
+                    .bg(cx.theme().primary)
+            });
+        div()
+            .relative()
+            .h(height(window))
+            .w_full()
+            .bg(cx.theme().muted)
+            .children(clips)
+            .children(mark)
+    }
+
+    fn clip(
+        &mut self,
+        clip: &PlacedClip,
+        // The stretch of film time it is drawn over.
+        span: Range<Duration>,
+        scale: Scale,
+        // The width of the window's part of the strip.
+        seen: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = clip.id;
+        let name = clip_name(clip);
+        // A gap of two pixels tells neighbours apart.
+        let width = (scale.x(span.end - span.start) - px(2.)).max(px(2.));
+        // What of the clip is in the window.
+        let from = self.strip.viewport.scroll - scale.x(span.start);
+        let tiles = self.strip.thumbnails.tiles(
+            clip,
+            clip.content_at(span.start)..clip.content_at(span.end),
+            (width, height(window)),
+            from..from + seen,
+            scale.of_content(clip),
+            window,
+        );
+        let selected = self.selection == Some(Item::Clip(id));
+        let label = div()
+            .absolute()
+            // Clear of the handle at the start.
+            .left(px(14.))
+            .bottom(px(4.))
+            .max_w(width - px(28.))
+            .px_1()
+            .rounded_sm()
+            .bg(hsla(0., 0., 0., 0.65))
+            .text_color(white())
+            .text_xs()
+            .truncate()
+            .child(name.clone());
+        let frame = div()
+            .absolute()
+            .size_full()
+            .rounded_md()
+            .border_color(cx.theme().primary)
+            .border_3();
+        // The handles are there on the selected clip and on the one under the mouse.
+        let group = SharedString::from(format!("clip-{}", id.number()));
+        let place = Place {
+            reach: scale,
+            strip: scale,
+            width,
+        };
+        let handles = [Edge::Start, Edge::End].map(|edge| {
+            self.trim_handle(clip, edge, place, cx)
+                .when(!selected, |handle| {
+                    handle
+                        .opacity(0.)
+                        .group_hover(group.clone(), |style| style.opacity(1.))
+                })
+        });
+        div()
+            .id(("clip", id.number()))
+            .group(group)
+            .absolute()
+            .top_0()
+            .left(scale.x(span.start))
+            .w(width)
+            .h_full()
+            .overflow_hidden()
+            .rounded_md()
+            .bg(black())
+            .cursor_grab()
+            .children(tiles)
+            .child(label)
+            .children(selected.then_some(frame))
+            .children(handles)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                this.select(Some(Item::Clip(id)), cx);
+            }))
+            .on_drag(DragClip { id, name }, |dragged, _, _, cx| {
+                cx.new(|_| Ghost(dragged.name.clone()))
+            })
+            .into_any_element()
+    }
+}
