@@ -4,6 +4,14 @@
 
 > **Status: planning.** There is no usable version yet. The technical basis is decided and measured, the interface comes next.
 
+## Why Clint
+
+**Remember Windows Movie Maker?** You dropped in your holiday clips, added a song and had a film the same evening. Microsoft retired it in January 2017, and many editors since then have been built for people who already know how to edit. Clint brings that simplicity back: a new, open source editor in the same spirit, for Windows and Linux.
+
+**Built in Rust.** The app and its rendering engine are written in Rust, and the graphics card draws both the preview and the exported film. Rust is fast and rules out whole classes of memory errors that make programs crash. FFmpeg handles the video formats.
+
+**A nod to the Western.** The name also tips its hat to the classic Western and its quiet hero: few words, steady hand, job done. That is how the editor should feel.
+
 ## What version 1 will do
 
 - Import videos, photos and sound, also by drag and drop
@@ -32,6 +40,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents follow [AGENTS.md](AGENTS.md).
 ## Credits
 
 The feature set is inspired by Gerbera Studio (MIT).
+
+Clint is an independent project. It is not affiliated with or endorsed by Microsoft and contains no code or assets from Windows Movie Maker.
 
 ## License
 
