@@ -6,7 +6,7 @@ mod ruler;
 mod thumbnails;
 
 use super::{MARGIN, MainView};
-use editor::{Item, PlacedClip, Thumbnails};
+use editor::{ClipKind, Item, PlacedClip, Thumbnails};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use main_track::{DragClip, Landing};
@@ -64,9 +64,16 @@ impl Scale {
 
 /// What a clip is called on the strip and in the panel.
 pub fn clip_name(clip: &PlacedClip) -> String {
-    clip.source()
-        .map(crate::messages::file_name)
-        .unwrap_or_default()
+    match &clip.kind {
+        ClipKind::TitleCard(card) => match card.text.trim().lines().next() {
+            Some(line) => line.to_owned(),
+            None => t!("title_card").into_owned(),
+        },
+        _ => clip
+            .source()
+            .map(crate::messages::file_name)
+            .unwrap_or_default(),
+    }
 }
 
 /// A length such as "2.5 s".
