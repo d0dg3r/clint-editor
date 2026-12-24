@@ -8,7 +8,7 @@ use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
-use crate::render::{Picture, Renderer, Size};
+use crate::render::{Picture, Renderer, Size, Source};
 use crate::text::{TextLayer, TextStyle};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -313,9 +313,13 @@ impl Pictures {
             .and(self.title.as_ref())
             .and_then(|title| title.layer.as_ref())
             .map(|layer| (layer, 1.0));
-        let source = source
-            .as_ref()
-            .map(|(frame, orientation)| (frame, *orientation));
+        let source = source.as_ref().map(|(frame, orientation)| Source {
+            frame,
+            orientation: *orientation,
+            borders,
+            look,
+            number,
+        });
         let picture = self
             .film
             .machine
@@ -323,9 +327,6 @@ impl Pictures {
             .compose(
                 card.unwrap_or_default(),
                 source,
-                borders,
-                look,
-                number,
                 words.as_slice(),
                 self.size,
             )

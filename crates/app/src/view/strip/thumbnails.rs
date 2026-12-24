@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{ClipKind, Look, Size, Thumbnails, TitleCard};
+use editor::{ClipKind, Look, PlacedClip, Size, Thumbnails, TitleCard};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -69,18 +69,17 @@ impl Cache {
         self.missing.clear();
     }
 
-    /// The pictures that fill this width with a part of a source, each showing the source
-    /// where it lies, turned as the clip is.
+    /// The pictures that fill this width with a part of a clip's source, each showing the
+    /// source where it lies, turned and looking as the clip does.
     pub fn tiles(
         &mut self,
-        kind: &ClipKind,
-        rotation: u8,
+        clip: &PlacedClip,
         content: Range<Duration>,
-        look: Look,
         (width, height): (Pixels, Pixels),
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
+        let (kind, rotation, look) = (&clip.kind, clip.rotation, clip.look);
         let subject = match kind {
             ClipKind::TitleCard(card) => Subject::Card(card.clone()),
             _ => match kind.source() {

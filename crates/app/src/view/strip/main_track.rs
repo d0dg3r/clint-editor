@@ -109,15 +109,10 @@ impl MainView {
         let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
         let width = (scale.x(clip.length) - px(2.)).max(px(2.));
-        let tiles = self.strip.thumbnails.tiles(
-            &clip.kind,
-            clip.rotation,
-            clip.content.clone(),
-            clip.look,
-            (width, HEIGHT),
-            scale,
-            window,
-        );
+        let tiles =
+            self.strip
+                .thumbnails
+                .tiles(clip, clip.content.clone(), (width, HEIGHT), scale, window);
         let selected = self.selection == Some(Item::Clip(id));
         let caption = div()
             .absolute()

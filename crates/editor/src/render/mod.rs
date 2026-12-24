@@ -69,6 +69,18 @@ struct Layer {
     seen: f32,
 }
 
+/// The picture of a clip and how it is to be drawn.
+pub(crate) struct Source<'a> {
+    pub(crate) frame: &'a Frame,
+    pub(crate) orientation: Orientation,
+    /// What is seen where the picture does not fill the film.
+    pub(crate) borders: Borders,
+    /// Changes the picture and its blurred copy only, not the background or the texts.
+    pub(crate) look: Look,
+    /// Which picture of the source this is, for grain and scratches.
+    pub(crate) number: u64,
+}
+
 pub struct Renderer {
     /// `None` only while being dropped.
     gpu: Option<Gpu>,
@@ -149,16 +161,12 @@ impl Renderer {
     }
 
     /// The film picture in `size`: the source in its middle on the background, whole or
-    /// cropped to fill it, with `borders` where it leaves room, and the text layers on top
-    /// in their order, each with its opacity. `look` changes the source and its blurred
-    /// copy only, not the background or the texts; `number` counts the source's pictures.
+    /// cropped to fill it, with its borders where it leaves room, and the text layers on
+    /// top in their order, each with its opacity.
     pub(crate) fn compose(
         &self,
         background: [u8; 3],
-        source: Option<(&Frame, Orientation)>,
-        borders: Borders,
-        look: Look,
-        number: u64,
+        source: Option<Source<'_>>,
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
@@ -171,7 +179,14 @@ impl Renderer {
         let mut layer = None;
         // What the blurred copy behind the picture is made from.
         let mut behind = None;
-        if let Some((frame, orientation)) = source {
+        if let Some(source) = source {
+            let Source {
+                frame,
+                orientation,
+                borders,
+                look,
+                number,
+            } = source;
             let (width, height) = frame.size();
             if !fits(width, height) {
                 return Err(RenderError::UnsupportedSize);

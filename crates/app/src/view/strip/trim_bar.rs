@@ -75,10 +75,8 @@ impl MainView {
             .filter(|clip| matches!(clip.kind, ClipKind::Video { .. }))?;
         let (scale, width) = scale_of(&clip, window);
         let tiles = self.strip.thumbnails.tiles(
-            &clip.kind,
-            clip.rotation,
+            &clip,
             Duration::ZERO..clip.source_length,
-            clip.look,
             (width, HEIGHT),
             scale,
             window,
