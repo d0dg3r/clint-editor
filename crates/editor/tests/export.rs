@@ -907,3 +907,25 @@ fn what_is_added_or_dragged_to_the_end_is_in_the_last_picture_of_the_export() {
     let picture = film.pictures(SMALL).frame(film.frames() - 1).unwrap();
     assert_ne!(picture.bgra, without.bgra);
 }
+
+/// A program that lists these encoders, of which only the H.264 one works.
+#[cfg(unix)]
+#[test]
+fn only_codecs_that_an_encoder_can_write_are_offered() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let program = common::folder("writable_codecs").join("ffmpeg");
+    std::fs::write(
+        &program,
+        "#!/bin/sh\ncase \"$*\" in\n*-encoders*) echo ' V..... libopenh264 V..... libsvtav1';;\n\
+         *libsvtav1*) exit 1;;\nesac\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+    assert_eq!(editor::writable_codecs(Some(&program)), [Codec::H264]);
+    assert_eq!(
+        editor::writable_codecs(Some(&program.with_file_name("none"))),
+        []
+    );
+    assert!(editor::writable_codecs(Some(&ffmpeg())).contains(&Codec::H264));
+}

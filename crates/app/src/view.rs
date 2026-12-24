@@ -628,7 +628,8 @@ impl MainView {
             cx.notify();
             return;
         }
-        let dialog = cx.new(|_| ExportDialog::new(self.layout.aspect_ratio, self.layout.length));
+        let (shape, length) = (self.layout.aspect_ratio, self.layout.length);
+        let dialog = cx.new(|cx| ExportDialog::new(shape, length, cx));
         cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
             window.close_dialog(cx);
             this.export_as(chosen, window, cx)

@@ -27,7 +27,7 @@ mod thumbnails;
 mod transition;
 mod waveforms;
 
-pub use export::{Codec, ExportError, ExportJob, Preset};
+pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures};
 pub use framing::{AspectRatio, Borders};

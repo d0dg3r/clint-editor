@@ -14,6 +14,21 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
+/// The codecs the `ffmpeg` program can write on this machine, tried with one picture each.
+/// This starts the program several times: call it off the interface thread. `ffmpeg` is
+/// the program to try, `None` for the one an export would take.
+pub fn writable_codecs(ffmpeg: Option<&Path>) -> Vec<Codec> {
+    let preset = Preset::default();
+    let size = preset.size(crate::AspectRatio::Wide);
+    Codec::ALL
+        .into_iter()
+        .filter(|&codec| {
+            let bit_rate = preset.video_bit_rate(codec, size);
+            Program::find(ffmpeg, codec, size, bit_rate, true).is_ok()
+        })
+        .collect()
+}
+
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExportError {
