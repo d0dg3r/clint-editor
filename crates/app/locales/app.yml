@@ -217,3 +217,33 @@ borders_crop:
 borders_black:
   en: Black
   de: Schwarz
+add_title_card:
+  en: Title card
+  de: Titelkarte
+title_card:
+  en: Title card
+  de: Titelkarte
+new_title:
+  en: New title
+  de: Neuer Titel
+text:
+  en: Text
+  de: Text
+style:
+  en: Style
+  de: Stil
+style_plain:
+  en: Plain
+  de: Schlicht
+style_box:
+  en: Box
+  de: Kasten
+style_lower_third:
+  en: Lower third
+  de: Bauchbinde
+style_big:
+  en: Big
+  de: Groß
+background:
+  en: Background
+  de: Hintergrund

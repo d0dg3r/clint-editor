@@ -1,8 +1,22 @@
-<p align="center"><img src="assets/logo/banner.svg" alt="Clint: Clips Lined-up In No Time" width="720"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/banner-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner.svg">
+    <img src="assets/logo/banner.svg" alt="Clint: Clips Lined-up In No Time" width="720">
+  </picture>
+</p>
 
 **Clint** is a simple video editor for people who have never edited a video. Line up your clips, add text and music, export the film. The name says it: **C**lips **L**ined-up **I**n **N**o **T**ime.
 
 > **Status: planning.** There is no usable version yet. The technical basis is decided and measured, the interface comes next.
+
+## Why Clint
+
+**Remember Windows Movie Maker?** You dropped in your holiday clips, added a song and had a film the same evening. Microsoft retired it in January 2017, and many editors since then have been built for people who already know how to edit. Clint brings that simplicity back: a new, open source editor in the same spirit, for Windows and Linux.
+
+**Built in Rust.** The app and its rendering engine are written in Rust, and the graphics card draws both the preview and the exported film. Rust is fast and rules out whole classes of memory errors that make programs crash. FFmpeg handles the video formats.
+
+**A nod to the Western.** The name also tips its hat to the classic Western and its quiet hero: few words, steady hand, job done. That is how the editor should feel.
 
 ## What version 1 will do
 
@@ -33,6 +47,10 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents follow [AGENTS.md](AGENTS.md).
 
 The feature set is inspired by Gerbera Studio (MIT).
 
+Clint is an independent project. It is not affiliated with or endorsed by Microsoft and contains no code or assets from Windows Movie Maker.
+
 ## License
 
 [MIT](LICENSE)
+
+The film's text is set in Noto Sans, under the [SIL Open Font License](crates/editor/fonts/OFL.txt). The fonts are built into the program, so packages must ship that licence too.

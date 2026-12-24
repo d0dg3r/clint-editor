@@ -4,7 +4,19 @@ use editor::Picture;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use rust_i18n::t;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+const LOCKUP_DARK: &[u8] = include_bytes!("../../../../assets/logo/lockup-dark.png");
+const LOCKUP_LIGHT: &[u8] = include_bytes!("../../../../assets/logo/lockup-light.png");
+
+fn brand_lockup(dark: bool) -> Arc<Image> {
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    let slot = if dark { &DARK } else { &LIGHT };
+    let bytes = if dark { LOCKUP_DARK } else { LOCKUP_LIGHT };
+    slot.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, bytes.to_vec())))
+        .clone()
+}
 
 #[derive(Default)]
 pub struct Preview {
@@ -31,9 +43,20 @@ impl Preview {
             ),
             // A film with a missing file is not an empty one.
             None if !empty_film => area,
-            None => area
-                .text_color(cx.theme().muted_foreground)
-                .child(t!("empty_preview").into_owned()),
+            None => {
+                let lockup = brand_lockup(cx.theme().is_dark());
+                area.flex_col()
+                    .gap_4()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(
+                        img(lockup)
+                            .w(px(220.))
+                            .h(px(73.))
+                            .object_fit(ObjectFit::Contain)
+                            .opacity(0.9),
+                    )
+                    .child(t!("empty_preview").into_owned())
+            }
         }
     }
 

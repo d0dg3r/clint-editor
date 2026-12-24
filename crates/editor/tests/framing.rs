@@ -3,7 +3,10 @@
 mod common;
 
 use common::{BLUE, GREEN, RED, YELLOW, assert_colour, assert_matches_reference, colour_at};
-use editor::{AspectRatio, Borders, ClipId, Edit, EditError, Editor, Item, Picture, Size};
+use editor::{
+    AspectRatio, Borders, ClipId, Edit, EditError, Editor, Item, Picture, Size, TextStyle,
+    TitleCard,
+};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -455,4 +458,37 @@ fn a_replacement_for_a_missing_file_brings_its_own_shape() {
     assert!(editor.layout().has_borders(clip));
     // The film keeps its ratio.
     assert_eq!(ratio(&editor), AspectRatio::Wide);
+}
+
+/// A title card has no shape of its own: it fills whatever the film is.
+#[test]
+fn a_title_card_selects_no_ratio_and_has_neither_borders_nor_rotation() {
+    let dir = common::folder("card_first");
+    let mut editor = Editor::new().unwrap();
+    let edit = Edit::InsertTitleCard {
+        playhead: Duration::ZERO,
+        card: TitleCard {
+            text: "Summer".into(),
+            style: TextStyle::Plain,
+            background: BLUE,
+        },
+    };
+    let Ok(Some(Item::Clip(card))) = editor.apply(edit) else {
+        panic!("no card was added");
+    };
+    assert_eq!(ratio(&editor), AspectRatio::Wide);
+
+    added(&mut editor, &photo(&dir, 180, 320));
+
+    assert_eq!(ratio(&editor), AspectRatio::Tall);
+    assert!(!editor.layout().has_borders(card));
+    let upright = Size {
+        width: 360,
+        height: 640,
+    };
+    let picture = editor.picture_at(Duration::ZERO, upright).unwrap();
+    assert_colour(&picture, 8, 8, BLUE);
+    assert_colour(&picture, 352, 632, BLUE);
+    let result = editor.apply(Edit::Rotate { clip: card });
+    assert_eq!(result, Err(EditError::Gone));
 }

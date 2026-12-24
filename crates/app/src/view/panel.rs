@@ -76,13 +76,20 @@ impl MainView {
                         .child(seconds(clip.length))
                         .children(match clip.kind {
                             ClipKind::Video { .. } => None,
-                            ClipKind::Photo { .. } => Some(Slider::new(&self.length_slider.state)),
+                            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => {
+                                Some(Slider::new(&self.length_slider.state).disabled(self.busy))
+                            }
                         })
                         .into_any_element(),
                 };
-                let mut sections = vec![length];
-                sections.extend(self.framing_sections(clip, cx));
-                Some((clip_name(clip), sections))
+                let ClipKind::TitleCard(card) = &clip.kind else {
+                    let mut sections = vec![length];
+                    sections.extend(self.framing_sections(clip, cx));
+                    return Some((clip_name(clip), sections));
+                };
+                let mut sections = self.title_card_sections(card, cx);
+                sections.push(length);
+                Some((t!("title_card").into_owned(), sections))
             }
         }
     }
