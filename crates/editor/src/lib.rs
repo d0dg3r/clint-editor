@@ -15,6 +15,7 @@ mod overlays;
 mod playback;
 mod project;
 mod project_file;
+mod quality;
 mod render;
 mod saver;
 mod sounds;
@@ -42,6 +43,7 @@ pub use project::{
     ClipId, ClipKind, Edge, Item, Layout, OverlayId, PlacedClip, SHOWN_LENGTH, SoundId, TextId,
     TitleCard,
 };
+pub use quality::PreviewQuality;
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};

@@ -11,7 +11,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-/// The resolution the preview is composed in, as the shorter side of the picture.
+/// The resolution the preview is composed in, as the shorter side of the picture. Playback
+/// takes less while pictures are dropped.
 const PREVIEW: u32 = 1080;
 
 /// The size the preview of this film is composed in.
@@ -35,7 +36,8 @@ impl Transport {
     /// Also returns why there is no sound, if so.
     pub fn new(film: Film) -> (Transport, Option<String>) {
         let size = preview_size(&film);
-        let player = Player::new(film, size);
+        let mut player = Player::new(film, size);
+        player.adapt_quality();
         let (output, silent_because) = Output::open(player.sound_feed());
         let transport = Transport {
             output,
