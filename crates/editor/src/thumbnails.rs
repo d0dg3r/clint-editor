@@ -33,6 +33,18 @@ impl Thumbnails {
         look: Look,
         size: Size,
     ) -> Result<Picture, PictureError> {
+        let mut pictures = self.pictures(source, time, &[look], size)?;
+        Ok(pictures.pop().expect("one for each look"))
+    }
+
+    /// The same picture with each of several looks, decoded only once: to choose from.
+    pub fn pictures(
+        &mut self,
+        source: &Path,
+        time: Duration,
+        looks: &[Look],
+        size: Size,
+    ) -> Result<Vec<Picture>, PictureError> {
         let cannot = || PictureError::CannotDecode {
             path: source.to_owned(),
         };
@@ -47,13 +59,19 @@ impl Thumbnails {
             .frame_at(time)
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
-        self.renderer
-            .compose(
-                Some((&frame, video.orientation())),
-                look,
-                Film::frame_of(time),
-                size,
-            )
-            .map_err(PictureError::Render)
+        let orientation = video.orientation();
+        // A photo needs no decoder to be kept, and its picture is large.
+        if video.is_photo() {
+            self.videos.remove(source);
+        }
+        let number = Film::frame_of(time);
+        looks
+            .iter()
+            .map(|&look| {
+                self.renderer
+                    .compose(Some((&frame, orientation)), look, number, size)
+                    .map_err(PictureError::Render)
+            })
+            .collect()
     }
 }

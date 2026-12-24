@@ -1,13 +1,20 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::EditError;
 use crate::look::Look;
 use serde::{Deserialize, Serialize};
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Neither trimming nor splitting leaves a clip that is shown shorter than this.
 const SHORTEST: Duration = Duration::from_millis(200);
+
+/// The shortest and longest time a photo can be shown.
+pub const SHOWN_LENGTH: RangeInclusive<Duration> = SHORTEST..=Duration::from_secs(60);
+
+/// How long a photo is shown until the user says otherwise.
+pub(crate) const PHOTO_LENGTH: Duration = Duration::from_secs(4);
 
 /// The editable description of a film. A copy of it is the complete state before an edit.
 ///
@@ -22,8 +29,10 @@ pub(crate) struct Project {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Clip {
     id: ClipId,
-    source: PathBuf,
-    /// The length of the whole source.
+    #[serde(flatten, deserialize_with = "kind_or_video")]
+    kind: ClipKind,
+    /// The length of the whole source. A photo has none of its own: it is how long the
+    /// photo is shown, and `trim` stays empty.
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
     /// The part of the source that is shown. `None` for the whole of it.
@@ -53,6 +62,19 @@ impl Clip {
         }
     }
 
+    fn is_still(&self) -> bool {
+        match self.kind {
+            ClipKind::Video { .. } => false,
+            ClipKind::Photo { .. } => true,
+        }
+    }
+
+    fn set_still_length(&mut self, length: Duration) {
+        // The finest the project file holds.
+        let length = Duration::from_micros(length.as_micros() as u64);
+        self.length = length.clamp(*SHOWN_LENGTH.start(), *SHOWN_LENGTH.end());
+    }
+
     fn show(&mut self, content: Range<Duration>) {
         let whole = content == (Duration::ZERO..self.length);
         self.trim = (!whole).then_some(Trim {
@@ -67,6 +89,36 @@ impl Clip {
 pub enum Edge {
     Start,
     End,
+}
+
+/// What a clip is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClipKind {
+    Video { source: PathBuf },
+    Photo { source: PathBuf },
+}
+
+impl ClipKind {
+    /// The original file, if the clip is made of one.
+    pub fn source(&self) -> Option<&Path> {
+        match self {
+            ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+        }
+    }
+
+    fn source_mut(&mut self) -> Option<&mut PathBuf> {
+        match self {
+            ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+        }
+    }
+}
+
+/// Files written before there were kinds of clips only have videos and do not say so.
+fn kind_or_video<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<ClipKind, D::Error> {
+    let mut fields = serde_json::Map::deserialize(deserializer)?;
+    fields.entry("kind").or_insert("video".into());
+    serde_json::from_value(fields.into()).map_err(serde::de::Error::custom)
 }
 
 /// Names a clip for as long as the project exists.
@@ -98,7 +150,7 @@ pub struct Layout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacedClip {
     pub id: ClipId,
-    pub source: PathBuf,
+    pub kind: ClipKind,
     /// Where the clip starts in film time.
     pub start: Duration,
     /// How long it is shown.
@@ -143,6 +195,13 @@ impl PlacedClip {
     }
 }
 
+impl PlacedClip {
+    /// The original file, if the clip is made of one.
+    pub fn source(&self) -> Option<&Path> {
+        self.kind.source()
+    }
+}
+
 impl Layout {
     /// The clip shown at a film time. At a cut that is the clip which starts there.
     pub fn clip_at(&self, time: Duration) -> Option<&PlacedClip> {
@@ -157,15 +216,15 @@ impl Layout {
 }
 
 impl Project {
-    pub(crate) fn append_clip(&mut self, source: PathBuf, length: Duration) -> ClipId {
-        self.insert_clip(self.main_track.len(), source, length)
+    pub(crate) fn append_clip(&mut self, kind: ClipKind, length: Duration) -> ClipId {
+        self.insert_clip(self.main_track.len(), kind, length)
     }
 
     /// Puts a clip behind the one at the playhead, at the end if the playhead is past it.
     pub(crate) fn insert_after(
         &mut self,
         playhead: Duration,
-        source: PathBuf,
+        kind: ClipKind,
         length: Duration,
     ) -> ClipId {
         let layout = self.layout();
@@ -173,14 +232,14 @@ impl Project {
             .clip_at(playhead)
             .and_then(|shown| self.index_of(shown.id))
             .map_or(self.main_track.len(), |index| index + 1);
-        self.insert_clip(at, source, length)
+        self.insert_clip(at, kind, length)
     }
 
-    fn insert_clip(&mut self, at: usize, source: PathBuf, length: Duration) -> ClipId {
+    fn insert_clip(&mut self, at: usize, kind: ClipKind, length: Duration) -> ClipId {
         let id = self.new_name();
         let clip = Clip {
             id,
-            source,
+            kind,
             length,
             trim: None,
             look: Look::default(),
@@ -201,6 +260,14 @@ impl Project {
         let shortest = layout.clip(id)?.content_length(SHORTEST);
         let index = self.index_of(id)?;
         let clip = &mut self.main_track[index];
+        if clip.is_still() {
+            // A photo has nothing to bring back: its end says how long it is shown.
+            clip.set_still_length(match edge {
+                Edge::Start => clip.length.saturating_sub(to),
+                Edge::End => to,
+            });
+            return Some(());
+        }
         // The finest the project file holds.
         let to = Duration::from_micros(to.as_micros() as u64);
         let mut content = clip.content();
@@ -232,22 +299,29 @@ impl Project {
         let first = &mut self.main_track[index];
         let mut second = first.clone();
         second.id = id;
-        first.show(shown.content.start..point);
-        second.show(point..shown.content.end);
+        if first.is_still() {
+            first.length = point;
+            second.length -= point;
+        } else {
+            first.show(shown.content.start..point);
+            second.show(point..shown.content.end);
+        }
         self.main_track.insert(index + 1, second);
         Some(id)
     }
 
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.main_track.iter().map(|clip| clip.source.as_path())
+        self.main_track.iter().filter_map(|clip| clip.kind.source())
     }
 
     /// Every use of the original `from` now uses `to`. The lengths stay as they are.
     pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
         for clip in &mut self.main_track {
-            if clip.source == from {
-                clip.source = to.to_owned();
+            if let Some(source) = clip.kind.source_mut()
+                && source == from
+            {
+                *source = to.to_owned();
             }
         }
     }
@@ -257,6 +331,25 @@ impl Project {
         let index = self.index_of(id)?;
         self.main_track.remove(index);
         Some(())
+    }
+
+    /// Sets how long a photo is shown, within `SHOWN_LENGTH`. A video's length is its own.
+    pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        let clip = &mut self.main_track[index];
+        if !clip.is_still() {
+            return Err(EditError::FixedLength);
+        }
+        clip.set_still_length(length);
+        Ok(())
+    }
+
+    /// What the clips that use this original are.
+    pub(crate) fn kind_of(&self, source: &Path) -> Option<&ClipKind> {
+        self.main_track
+            .iter()
+            .map(|clip| &clip.kind)
+            .find(|kind| kind.source() == Some(source))
     }
 
     /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
@@ -289,7 +382,7 @@ impl Project {
             let length = content.end - content.start;
             layout.clips.push(PlacedClip {
                 id: clip.id,
-                source: clip.source.clone(),
+                kind: clip.kind.clone(),
                 start: layout.length,
                 length,
                 content,

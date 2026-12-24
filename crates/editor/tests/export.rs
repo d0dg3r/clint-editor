@@ -452,3 +452,35 @@ fn edits_made_while_a_film_is_exported_do_not_change_it() {
     let video = probe(&target, "v", "stream=nb_read_frames");
     assert_has(&video, "nb_read_frames=30");
 }
+
+#[test]
+fn photos_are_exported_like_videos() {
+    let dir = common::folder("export_photo");
+    let (photo, video) = (dir.join("red.jpg"), dir.join("blue.mp4"));
+    common::photo(&photo, (320, 180), |_, _| RED);
+    common::video(&video, (320, 180), 30, common::H264, |_, _, _| BLUE);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(photo.clone())).unwrap();
+    editor.apply(Edit::AddVideo(video)).unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let report = probe(&target, "v", "stream=nb_read_frames");
+    assert_has(&report, "nb_read_frames=150");
+    let red = decoded(&target, 60);
+    assert!(red[0] > 200 && red[2] < 60, "{:?}", &red[..3]);
+
+    let over_it = editor
+        .export(&photo)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {});
+    assert_eq!(over_it, Err(ExportError::TargetIsSource));
+    std::fs::remove_file(&photo).unwrap();
+    let without = editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg())
+        .run(&AtomicBool::new(false), |_| {});
+    let paths = vec![photo];
+    assert_eq!(without, Err(ExportError::Missing { paths }));
+}

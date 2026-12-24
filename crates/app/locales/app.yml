@@ -5,8 +5,8 @@ window_title:
   en: Clint
   de: Clint
 add_video:
-  en: Add videos
-  de: Videos hinzufügen
+  en: + Videos & photos
+  de: + Videos & Fotos
 play:
   en: Play
   de: Abspielen
@@ -14,20 +14,29 @@ pause:
   en: Pause
   de: Pause
 empty_preview:
-  en: Add a video to start your film.
-  de: Füge ein Video hinzu, um deinen Film zu beginnen.
+  en: Add videos or photos to start your film, or drop them here.
+  de: Füge Videos oder Fotos hinzu oder zieh sie hierher, um deinen Film zu beginnen.
 loading:
-  en: Opening the video …
-  de: Video wird geöffnet …
+  en: Opening …
+  de: Wird geöffnet …
 error_unreadable:
   en: "\"%{file}\" cannot be read."
   de: "„%{file}“ kann nicht gelesen werden."
 error_no_video:
-  en: "\"%{file}\" is not a video."
-  de: "„%{file}“ ist kein Video."
+  en: "\"%{file}\" is not a video or photo."
+  de: "„%{file}“ ist kein Video und kein Foto."
+error_sound_file:
+  en: "\"%{file}\" is a sound recording. Sounds cannot be added yet."
+  de: "„%{file}“ ist eine Tonaufnahme. Töne können noch nicht hinzugefügt werden."
+error_fixed_length:
+  en: The length of a video cannot be set.
+  de: Die Dauer eines Videos lässt sich nicht einstellen.
+error_other_kind:
+  en: "\"%{file}\" cannot take its place. A photo needs a photo, a video needs a video."
+  de: "„%{file}“ passt nicht an diese Stelle. Für ein Foto braucht es ein Foto, für ein Video ein Video."
 error_unsupported:
-  en: "\"%{file}\" uses a video format that is not supported."
-  de: "„%{file}“ verwendet ein Videoformat, das nicht unterstützt wird."
+  en: "\"%{file}\" uses a format that is not supported."
+  de: "„%{file}“ verwendet ein Format, das nicht unterstützt wird."
 error_cannot_decode:
   en: "No picture of \"%{file}\" can be shown."
   de: "Von „%{file}“ kann kein Bild gezeigt werden."
@@ -164,8 +173,8 @@ cancel:
   en: Cancel
   de: Abbrechen
 error_empty_film:
-  en: There is nothing to export yet. Add a video first.
-  de: Es gibt noch nichts zu exportieren. Füge zuerst ein Video hinzu.
+  en: There is nothing to export yet. Add videos or photos first.
+  de: Es gibt noch nichts zu exportieren. Füge zuerst Videos oder Fotos hinzu.
 error_target_is_source:
   en: "\"%{file}\" is part of your film and is not overwritten. Choose another name."
   de: "„%{file}“ ist Teil deines Films und wird nicht überschrieben. Wähle einen anderen Namen."

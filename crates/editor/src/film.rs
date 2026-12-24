@@ -6,11 +6,11 @@ use crate::look::Look;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::project::{ClipId, Layout, PlacedClip};
+use crate::project::{ClipId, ClipKind, Layout, PlacedClip};
 use crate::render::{Picture, Renderer, Size};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -162,7 +162,7 @@ impl Pictures {
                     .layout
                     .clips
                     .iter()
-                    .any(|clip| clip.id == *id && clip.source == *source)
+                    .any(|clip| clip.id == *id && clip.source() == Some(source))
         });
         self.film = film;
     }
@@ -195,26 +195,27 @@ impl Pictures {
             .iter()
             .find(|clip| clip.start > time && clip.start <= time + OPEN_AHEAD);
         if let Some(clip) = next.cloned()
-            && !self.film.missing.contains(&clip.source)
+            && let Some(source) = clip.source()
+            && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Ok(video) = self.open(&clip)
+            && let Ok(video) = self.open(source)
         {
             // Reading the first picture now also warms up the decoder.
             let mut video = video;
             video.frame_at(clip.content.start);
-            self.videos.insert(clip.id, (clip.source, video));
+            self.videos.insert(clip.id, (source.to_owned(), video));
         }
     }
 
-    fn open(&self, clip: &PlacedClip) -> Result<Video, PictureError> {
+    fn open(&self, source: &Path) -> Result<Video, PictureError> {
         let machine = &self.film.machine;
         let mut devices = machine
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Video::open(&clip.source, machine.decoding, &mut devices).map_err(|_| {
+        Video::open(source, machine.decoding, &mut devices).map_err(|_| {
             PictureError::CannotDecode {
-                path: clip.source.clone(),
+                path: source.to_owned(),
             }
         })
     }
@@ -236,36 +237,39 @@ impl Pictures {
         // The picture of the source, which picks its grain and scratches.
         let mut number = 0;
         let source = match index.map(|index| &layout.clips[index]) {
-            Some(clip) => {
-                if self.film.missing.contains(&clip.source) {
-                    return Err(PictureError::Missing {
-                        path: clip.source.clone(),
-                    });
+            Some(clip) => match &clip.kind {
+                ClipKind::Video { source } | ClipKind::Photo { source } => {
+                    if self.film.missing.contains(source) {
+                        return Err(PictureError::Missing {
+                            path: source.clone(),
+                        });
+                    }
+                    if !self.videos.contains_key(&clip.id) {
+                        let video = self.open(source)?;
+                        self.videos.insert(clip.id, (source.clone(), video));
+                    }
+                    let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                    let point = clip.content_at(time);
+                    look = clip.look;
+                    // Grain belongs to the content, so that trimming leaves it as it was.
+                    number = Film::frame_of(point);
+                    let frame = if key_frame {
+                        // A key picture from before the clip's content would show what is
+                        // trimmed away.
+                        video.key_frame_at(point, clip.content.start)
+                    } else {
+                        video.frame_at(point)
+                    };
+                    let frame =
+                        frame
+                            .and_then(|frame| frame.into_renderable())
+                            .ok_or_else(|| PictureError::CannotDecode {
+                                path: source.clone(),
+                            })?;
+                    hardware_decoder = video.hardware();
+                    Some((frame, video.orientation()))
                 }
-                if !self.videos.contains_key(&clip.id) {
-                    let video = self.open(clip)?;
-                    self.videos.insert(clip.id, (clip.source.clone(), video));
-                }
-                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
-                let point = clip.content_at(time);
-                look = clip.look;
-                // Grain belongs to the content, so that trimming leaves it as it was.
-                number = Film::frame_of(point);
-                let frame = if key_frame {
-                    // A key picture from before the clip's content would show what is
-                    // trimmed away.
-                    video.key_frame_at(point, clip.content.start)
-                } else {
-                    video.frame_at(point)
-                };
-                let frame = frame
-                    .and_then(|frame| frame.into_renderable())
-                    .ok_or_else(|| PictureError::CannotDecode {
-                        path: clip.source.clone(),
-                    })?;
-                hardware_decoder = video.hardware();
-                Some((frame, video.orientation()))
-            }
+            },
             None => None,
         };
         let source = source
@@ -301,17 +305,21 @@ impl SoundMix {
         let mut heard = Vec::new();
         let mut missing = None;
         for clip in &layout.clips {
+            // Only videos bring sound along.
+            let ClipKind::Video { source } = &clip.kind else {
+                continue;
+            };
             let from = sample_of(clip.start);
             let to = sample_of(clip.end());
-            if to <= start || from >= end || self.film.missing.contains(&clip.source) {
+            if to <= start || from >= end || self.film.missing.contains(source) {
                 continue;
             }
             heard.push(clip.id);
             if let Entry::Vacant(entry) = self.audios.entry(clip.id) {
-                let audio = Audio::open(&clip.source);
+                let audio = Audio::open(source);
                 // A missing file is an error, a file without sound is not.
-                if audio.is_none() && !clip.source.is_file() {
-                    missing.get_or_insert_with(|| clip.source.clone());
+                if audio.is_none() && !source.is_file() {
+                    missing.get_or_insert_with(|| source.clone());
                     continue;
                 }
                 entry.insert(audio);

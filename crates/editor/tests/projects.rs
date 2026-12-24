@@ -47,7 +47,11 @@ fn started(data: &Path) -> Editor {
 
 fn sources(editor: &Editor) -> Vec<PathBuf> {
     let layout = editor.layout();
-    layout.clips.into_iter().map(|clip| clip.source).collect()
+    layout
+        .clips
+        .iter()
+        .filter_map(|clip| clip.source().map(Path::to_owned))
+        .collect()
 }
 
 /// All files below a folder.
@@ -421,4 +425,26 @@ fn finding_one_file_of_a_moved_folder_finds_the_others() {
         sources(&editor),
         [new.join("red.mp4"), new.join("blue.mp4")]
     );
+}
+
+/// Projects saved before there were photos name no kind: their clips are videos.
+#[test]
+fn a_clip_without_a_kind_in_the_file_is_a_video() {
+    let dir = common::folder("without_kind");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let project = dir.join("old.clint");
+    let old = serde_json::json!({
+        "version": 1,
+        "main_track": [{ "id": 1, "source": red, "length_us": 1_000_000 }],
+        "next_id": 1,
+    });
+    std::fs::write(&project, old.to_string()).unwrap();
+
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+
+    let kind = editor.layout().clips[0].kind.clone();
+    assert_eq!(kind, editor::ClipKind::Video { source: red });
+    assert!(colour_at_time(&mut editor, 0.0)[0] > 200);
 }

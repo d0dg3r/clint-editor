@@ -389,3 +389,36 @@ fn both_parts_of_a_split_clip_and_a_trimmed_one_keep_the_look() {
     assert_eq!(layout.clips.len(), 2);
     assert!(layout.clips.iter().all(|clip| clip.look == look));
 }
+
+#[test]
+fn a_photo_takes_effects_and_adjustments_like_a_video() {
+    let file = common::folder("photo_look").join("scene.png");
+    let photo = image::RgbImage::from_fn(384, 216, |x, y| image::Rgb(scene(0, x, y)));
+    photo.save(&file).unwrap();
+    let (mut editor, clip) = editor_with(&file);
+    let plain = reference_picture(&mut editor);
+
+    let effect = Some(Effect::BlackAndWhite);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+    let grey = reference_picture(&mut editor);
+    let adjustments = Adjustments {
+        brightness: 60,
+        ..Adjustments::default()
+    };
+    adjust(&mut editor, clip, adjustments);
+    let brighter = reference_picture(&mut editor);
+
+    let [r, g, b] = colour_at(&grey, 24, 36);
+    assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "{r} {g} {b}");
+    assert!(difference(&grey, &plain) > 5.0);
+    assert!(colour_at(&brighter, 40, 180)[0] > colour_at(&grey, 40, 180)[0] + 20);
+
+    // The previews to choose from show the photo too.
+    let looks = [Look::default(), editor.layout().clips[0].look];
+    let previews = editor
+        .thumbnails()
+        .pictures(&file, Duration::ZERO, &looks, REFERENCE)
+        .unwrap();
+    assert!(difference(&previews[0], &plain) < 1.0);
+    assert!(difference(&previews[1], &brighter) < 1.0);
+}

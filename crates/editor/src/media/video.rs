@@ -18,15 +18,21 @@ const MAX_LOST: u32 = 3;
 /// After this many failures in a row the rest of the file counts as unreadable.
 const MAX_ERRORS: u32 = 100;
 
-/// Why a file cannot be used as a video.
+/// A photo with a longer side is scaled down to this once: enough for a 4K film, and much
+/// quicker to draw.
+const LARGEST_PHOTO: u32 = 3840;
+
+/// Why a file cannot be used as a video or photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenError {
     /// The file cannot be opened or is not in a known format.
     Unreadable,
     /// The file is readable but has no moving picture.
     NoVideo,
-    /// There is no decoder for the video.
+    /// There is no decoder for the video or photo.
     UnsupportedCodec,
+    /// The file is a sound recording, which cannot be added yet.
+    Sound,
 }
 
 pub struct Video {
@@ -44,6 +50,10 @@ pub struct Video {
     /// They may still be in the memory of the graphics card.
     current: Option<(Frame, i64)>,
     ahead: Option<(Frame, i64)>,
+    /// A photo: a file with a single picture and no length of its own.
+    photo: bool,
+    /// The picture of a photo once it is decoded, ready for the renderer.
+    still: Option<Frame>,
 }
 
 // The FFmpeg objects are owned by this value alone and have no thread affinity.
@@ -66,10 +76,25 @@ impl Video {
                 null_mut(),
                 0,
             );
-            if index < 0 || is_still_picture(format) {
-                return Err(OpenError::NoVideo);
+            let cover = |index| {
+                let stream = &**(*format).streams.add(index as usize);
+                stream.disposition & ff::AV_DISPOSITION_ATTACHED_PIC != 0
+            };
+            if index < 0 || cover(index) {
+                let audio = ff::AVMediaType::AVMEDIA_TYPE_AUDIO;
+                let found = ff::av_find_best_stream(format, audio, -1, -1, null_mut(), 0);
+                return Err(if found >= 0 {
+                    OpenError::Sound
+                } else {
+                    OpenError::NoVideo
+                });
+            }
+            // Phones store HEIC photos in tiles, of which FFmpeg would show only one.
+            if is_tiled_photo(format) {
+                return Err(OpenError::UnsupportedCodec);
             }
             let stream = &**(*format).streams.add(index as usize);
+            let mut photo = is_still_picture(format);
             let unit = ff::av_q2d(stream.time_base);
             let start = match stream.start_time {
                 ff::AV_NOPTS_VALUE => 0,
@@ -81,13 +106,17 @@ impl Video {
                 (*format).duration.max(0) as f64 / f64::from(ff::AV_TIME_BASE)
             };
             let length = Duration::from_micros((seconds * 1e6).round() as u64);
-            if length.is_zero() || is_text((*stream.codecpar).codec_id) {
+            if (!photo && length.is_zero()) || is_text((*stream.codecpar).codec_id) {
                 return Err(OpenError::NoVideo);
             }
             input.only(index);
+            // A single picture gains nothing from the graphics card.
+            let decoding = if photo { Decoding::CpuOnly } else { decoding };
             let decoder = Decoder::open(stream.codecpar, decoding, devices)
                 .ok_or(OpenError::UnsupportedCodec)?;
-            Ok(Video {
+            let gif = stream.codecpar.as_ref().map(|p| p.codec_id)
+                == Some(ff::AVCodecID::AV_CODEC_ID_GIF);
+            let mut video = Video {
                 orientation: Orientation::of(stream.codecpar),
                 packet: ff::av_packet_alloc(),
                 stream: index,
@@ -98,8 +127,32 @@ impl Video {
                 length,
                 current: None,
                 ahead: None,
-            })
+                photo,
+                still: None,
+            };
+            // A GIF is a moving picture only if there is a second one.
+            if gif {
+                photo = video.next_frame().is_some() && video.next_frame().is_none();
+                video.photo = photo;
+                video.seek(video.start);
+            }
+            Ok(video)
         }
+    }
+
+    /// Whether this is a photo rather than a video.
+    pub fn is_photo(&self) -> bool {
+        self.photo
+    }
+
+    /// The picture of a photo, decoded on first use.
+    fn still(&mut self) -> Option<Frame> {
+        if self.still.is_none() {
+            let (frame, _) = self.next_frame()?;
+            self.orientation = frame.orientation().unwrap_or(self.orientation);
+            self.still = frame.fitted(LARGEST_PHOTO);
+        }
+        self.still.as_ref()?.share()
     }
 
     pub fn length(&self) -> Duration {
@@ -120,6 +173,9 @@ impl Video {
     ///
     /// Asking for later and later times decodes each picture once.
     pub fn frame_at(&mut self, time: Duration) -> Option<Frame> {
+        if self.photo {
+            return self.still();
+        }
         let exact = self.timestamp(time);
         let mut wanted = exact;
         if self.decoder.hardware.is_some() {
@@ -149,6 +205,9 @@ impl Video {
     /// The key frame at or before `time`, which is shown without decoding what lies between.
     /// One from before `earliest` will not do: the exact picture is made then.
     pub fn key_frame_at(&mut self, time: Duration, earliest: Duration) -> Option<Frame> {
+        if self.photo {
+            return self.still();
+        }
         let wanted = self.timestamp(time);
         let earliest = self.start + (earliest.as_secs_f64() / self.unit) as i64;
         self.seek(wanted);
@@ -290,6 +349,18 @@ fn is_text(codec: ff::AVCodecID) -> bool {
         codec,
         AV_CODEC_ID_ANSI | AV_CODEC_ID_BINTEXT | AV_CODEC_ID_XBIN | AV_CODEC_ID_IDF
     )
+}
+
+/// HEIF and AVIF photos are files of the MP4 family and say so in their first bytes.
+unsafe fn is_tiled_photo(format: *const ff::AVFormatContext) -> bool {
+    let brand = unsafe {
+        let entry = ff::av_dict_get((*format).metadata, c"major_brand".as_ptr(), null(), 0);
+        if entry.is_null() {
+            return false;
+        }
+        std::ffi::CStr::from_ptr((*entry).value).to_bytes()
+    };
+    matches!(brand, b"heic" | b"heix" | b"heif" | b"mif1" | b"avif")
 }
 
 /// Photos open as videos of one picture, in the formats `image2` and `..._pipe`.

@@ -4,6 +4,7 @@
 
 pub mod keys;
 mod look;
+mod media;
 mod panel;
 mod preview;
 mod project;
@@ -46,6 +47,7 @@ pub struct MainView {
     sound_problem: Option<String>,
     strip: strip::Strip,
     look: look::LookPanel,
+    length_slider: media::LengthSlider,
     message: Option<String>,
     /// An action is being carried out.
     busy: bool,
@@ -61,8 +63,8 @@ pub struct MainView {
 
 /// Something the user wants done that reads files, and so takes a while.
 enum Action {
-    /// Puts videos behind the clip at the playhead, one after the other.
-    InsertVideos {
+    /// Puts videos and photos behind the clip at the playhead, one after the other.
+    AddFiles {
         paths: Vec<PathBuf>,
         playhead: Duration,
     },
@@ -131,6 +133,7 @@ impl MainView {
             sound_problem,
             strip,
             look,
+            length_slider: media::LengthSlider::new(window, cx),
             message,
             busy: false,
             export: None,
@@ -152,7 +155,7 @@ impl MainView {
             let paths = measure.videos.clone();
             let playhead = Duration::ZERO;
             this.perform(
-                async move { Ok(Some(Action::InsertVideos { paths, playhead })) },
+                async move { Ok(Some(Action::AddFiles { paths, playhead })) },
                 window,
                 cx,
             );
@@ -425,13 +428,13 @@ impl MainView {
         .detach();
     }
 
-    fn choose_videos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let playhead = self.playhead;
         let chosen = project::choose_files(cx);
         self.perform(
             async move {
                 let paths = chosen.await?;
-                Ok((!paths.is_empty()).then_some(Action::InsertVideos { paths, playhead }))
+                Ok((!paths.is_empty()).then_some(Action::AddFiles { paths, playhead }))
             },
             window,
             cx,
@@ -548,7 +551,7 @@ impl MainView {
             .label(t!("add_video").into_owned())
             .loading(self.busy)
             .disabled(!idle)
-            .on_click(cx.listener(|this, _, window, cx| this.choose_videos(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let undo = Button::new("undo")
             .label(t!("undo").into_owned())
             .tooltip(t!("undo_keys").into_owned())
@@ -611,8 +614,16 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut editor = lock(editor);
     let mut outcome = Outcome::default();
     let result = match action {
-        Action::InsertVideos { paths, playhead } => {
-            insert_videos(&mut editor, paths, playhead, &mut outcome)
+        Action::AddFiles { paths, playhead } => {
+            let added = editor.add_files(&paths, playhead);
+            // The first is selected.
+            outcome.added = added.items.first().copied();
+            let problems: Vec<String> = added.refused.iter().map(messages::edit).collect();
+            if problems.is_empty() {
+                Ok(())
+            } else {
+                Err(problems.join("\n"))
+            }
         }
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
@@ -646,40 +657,6 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     outcome
 }
 
-/// Those that can be added are, whatever happens to the others. Undo takes them all out.
-fn insert_videos(
-    editor: &mut Editor,
-    paths: Vec<PathBuf>,
-    mut playhead: Duration,
-    outcome: &mut Outcome,
-) -> Result<(), String> {
-    let mut problems = Vec::new();
-    editor.begin_step();
-    for path in paths {
-        match editor.apply(Edit::InsertVideo { path, playhead }) {
-            Ok(added) => {
-                // The first is selected; the next one goes behind this one.
-                outcome.added = outcome.added.or(added);
-                let layout = editor.layout();
-                if let Some(clip) = layout
-                    .clips
-                    .iter()
-                    .find(|clip| Some(Item::Clip(clip.id)) == added)
-                {
-                    playhead = clip.start;
-                }
-            }
-            Err(error) => problems.push(messages::edit(&error)),
-        }
-    }
-    editor.end_step();
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems.join("\n"))
-    }
-}
-
 /// A panic in an earlier task must not lock the user out of the film.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -692,6 +669,7 @@ impl Render for MainView {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.sync_length_slider(window, cx);
         let middle = div()
             .flex_1()
             .min_h_0()
@@ -714,6 +692,11 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))
+            // Files from the file manager, wherever they are let go.
+            .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
+                this.add_files(files.paths().to_vec(), window, cx)
+            }))
+            .drag_over::<ExternalPaths>(|style, _, _, cx| style.bg(cx.theme().drop_target))
             .size_full()
             .flex()
             .flex_col()

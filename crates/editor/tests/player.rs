@@ -240,7 +240,7 @@ fn a_new_film_pauses_and_keeps_the_place() {
     let mut player = Player::new(film, SMALL);
     player.seek(Duration::from_millis(500));
     player.play();
-    let first = editor.layout().clips[0].source.clone();
+    let first = editor.layout().clips[0].source().unwrap().to_owned();
     editor.apply(Edit::AddVideo(first)).unwrap();
 
     player.set_film(editor.film());
@@ -266,7 +266,7 @@ fn a_missing_original_is_shown_as_missing_and_stays_silent() {
     let data = common::folder("missing_original_data");
     let project = data.join("film.clint");
     editor.save_as(&project).unwrap();
-    let second = editor.layout().clips[1].source.clone();
+    let second = editor.layout().clips[1].source().unwrap().to_owned();
     std::fs::remove_file(&second).unwrap();
     editor.open(&project).unwrap();
     let film = editor.film();

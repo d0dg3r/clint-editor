@@ -145,7 +145,10 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [(String, AnyElement); 2] {
-        self.make_previews(clip, window, cx);
+        if let Some(source) = clip.source() {
+            let time = clip.content_at(clip.start + clip.length / 2);
+            self.make_previews(source.to_owned(), time, window, cx);
+        }
         [
             (
                 t!("effect").into_owned(),
@@ -290,15 +293,21 @@ impl MainView {
     }
 
     /// Has the previews made in the background, once for each clip.
-    fn make_previews(&mut self, clip: &PlacedClip, window: &mut Window, cx: &mut Context<Self>) {
+    fn make_previews(
+        &mut self,
+        source: PathBuf,
+        // The middle of a clip tells more than its first picture, which is often black.
+        time: Duration,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(maker) = self.look.maker.clone() else {
             return;
         };
         let pixels = |length: Pixels| (f32::from(length) * window.scale_factor()).round() as u32;
         let subject = Subject {
-            source: clip.source.clone(),
-            // The middle of a clip tells more than its first picture, which is often black.
-            time: clip.content_at(clip.start + clip.length / 2),
+            source,
+            time,
             size: (pixels(PREVIEW_WIDTH), pixels(PREVIEW_HEIGHT)),
         };
         if self.look.subject.as_ref() == Some(&subject) {
@@ -316,23 +325,20 @@ impl MainView {
                 width: wanted.size.0,
                 height: wanted.size.1,
             };
-            let mut maker = lock(&maker);
-            choices()
-                .map(|effect| {
-                    let look = Look {
-                        effect,
-                        ..Look::default()
-                    };
-                    maker
-                        .picture(&wanted.source, wanted.time, look, size)
-                        .map_err(|error| eprintln!("effect preview: {error}"))
-                        .ok()
-                        .and_then(render_image)
+            let looks: Vec<Look> = choices()
+                .map(|effect| Look {
+                    effect,
+                    ..Look::default()
                 })
-                .collect::<Vec<_>>()
+                .collect();
+            lock(&maker)
+                .pictures(&wanted.source, wanted.time, &looks, size)
+                .map_err(|error| eprintln!("effect preview: {error}"))
+                .map(|pictures| pictures.into_iter().map(render_image).collect())
+                .unwrap_or_default()
         });
         cx.spawn(async move |this, cx| {
-            let previews = task.await;
+            let previews: Vec<Option<Arc<RenderImage>>> = task.await;
             this.update(cx, |this, cx| {
                 // Another clip may have been selected in the meantime.
                 if this.look.subject.as_ref() == Some(&subject) {

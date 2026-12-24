@@ -1,7 +1,7 @@
 //! The main track: the clips as wide as they are long, with thumbnails and names.
 
 use super::trim::Place;
-use super::{Scale, file_name};
+use super::{Scale, clip_name};
 use crate::view::MainView;
 use editor::{ClipId, Edge, Item, Layout, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
@@ -106,11 +106,11 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = clip.id;
-        let name = file_name(&clip.source);
+        let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
         let width = (scale.x(clip.length) - px(2.)).max(px(2.));
         let tiles = self.strip.thumbnails.tiles(
-            &clip.source,
+            &clip.kind,
             clip.content.clone(),
             clip.look,
             (width, HEIGHT),
