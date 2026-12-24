@@ -123,6 +123,19 @@ impl Decoder {
     }
 
     pub unsafe fn on_cpu(parameters: *const ff::AVCodecParameters) -> Option<Decoder> {
+        // As many threads as FFmpeg sees fit.
+        unsafe { Self::on_cpu_with(parameters, 0) }
+    }
+
+    /// For a single picture, on the calling thread only.
+    pub unsafe fn for_picture(parameters: *const ff::AVCodecParameters) -> Option<Decoder> {
+        unsafe { Self::on_cpu_with(parameters, 1) }
+    }
+
+    unsafe fn on_cpu_with(
+        parameters: *const ff::AVCodecParameters,
+        threads: c_int,
+    ) -> Option<Decoder> {
         unsafe {
             let id = (*parameters).codec_id;
             let mut codec = null();
@@ -134,8 +147,7 @@ impl Decoder {
                 codec = ff::avcodec_find_decoder(id);
             }
             let decoder = Decoder::allocate(codec, parameters)?;
-            // As many threads as FFmpeg sees fit.
-            (*decoder.context).thread_count = 0;
+            (*decoder.context).thread_count = threads;
             decoder.start(codec)
         }
     }
