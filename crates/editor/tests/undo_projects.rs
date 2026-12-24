@@ -2,27 +2,12 @@
 
 mod common;
 
+use common::{sources, started};
 use editor::{Edit, Editor, Item, SaveState};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn video(path: &Path) {
     common::video(path, (64, 36), 30, common::H264, |_, _, _| common::RED);
-}
-
-fn sources(editor: &Editor) -> Vec<PathBuf> {
-    let layout = editor.layout();
-    layout
-        .clips
-        .iter()
-        .filter_map(|clip| clip.source().map(Into::into))
-        .collect()
-}
-
-/// An editor as the app starts it, with all it saved on disk.
-fn started(data: &Path) -> Editor {
-    let mut editor = Editor::new().unwrap();
-    editor.resume(data).unwrap();
-    editor
 }
 
 /// What a restart would find now. Read from a copy: the first app still has the project.

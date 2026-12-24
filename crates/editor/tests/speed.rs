@@ -2,35 +2,12 @@
 
 mod common;
 
+use common::counting::{self, assert_frame};
 use common::sound::{peak, video_with_sound, zero_crossing_pitch};
-use editor::{CHANNELS, ClipId, Edge, Edit, EditError, Editor, Item, Size, Speed, Text, TitleCard};
-use std::path::{Path, PathBuf};
+use common::{added, ms};
+use editor::{CHANNELS, ClipId, Edge, Edit, EditError, Editor, Item, Speed, Text, TitleCard};
+use std::path::Path;
 use std::time::Duration;
-
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
-
-/// Every picture of the video has its own grey, so a neighbouring picture is noticed.
-fn grey(frame: u32) -> u8 {
-    u8::try_from(16 + frame * 3).unwrap()
-}
-
-/// Two seconds of counting greys.
-fn counting(dir: &Path) -> PathBuf {
-    let file = dir.join("counting.mp4");
-    common::video(&file, (64, 36), 60, common::H264, |frame, _, _| {
-        [grey(frame); 3]
-    });
-    file
-}
-
-fn added(editor: &mut Editor, edit: Edit) -> ClipId {
-    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-        panic!("no clip was added");
-    };
-    id
-}
 
 /// The counting video, followed by one second of red.
 fn film(test: &str) -> (Editor, ClipId, ClipId) {
@@ -38,28 +15,13 @@ fn film(test: &str) -> (Editor, ClipId, ClipId) {
     let red = dir.join("red.mp4");
     common::video(&red, (64, 36), 30, common::H264, |_, _, _| common::RED);
     let mut editor = Editor::new().unwrap();
-    let first = added(&mut editor, Edit::AddMedia(counting(&dir)));
+    let first = added(&mut editor, Edit::AddMedia(counting::video(&dir)));
     let second = added(&mut editor, Edit::AddMedia(red));
     (editor, first, second)
 }
 
-const SMALL: Size = Size {
-    width: 64,
-    height: 36,
-};
-
 /// Which picture of the counting video the film shows at a film time.
 #[track_caller]
-fn assert_frame(editor: &mut Editor, time: Duration, frame: u32) {
-    let picture = editor.picture_at(time, SMALL).unwrap();
-    let found = common::colour_at(&picture, 32, 18)[0];
-    assert!(
-        found.abs_diff(grey(frame)) <= 1,
-        "at {time:?} the grey is {found}, expected {} of frame {frame}",
-        grey(frame)
-    );
-}
-
 fn text(editor: &mut Editor, at: Duration) {
     let text = Text {
         words: "Here".into(),

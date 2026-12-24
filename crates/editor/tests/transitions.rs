@@ -4,6 +4,7 @@ mod common;
 
 use common::sound::{peak, tone_video, video_with_sound};
 use common::{BLUE, GREEN, RED, assert_colour, assert_matches_reference, colour_at};
+use common::{added, ms};
 
 use editor::{
     CHANNELS, ClipId, Edge, Edit, Editor, Item, Layout, Picture, Place, SAMPLE_RATE, Size, Text,
@@ -11,17 +12,6 @@ use editor::{
 };
 use std::path::Path;
 use std::time::Duration;
-
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
-
-fn added(editor: &mut Editor, edit: Edit) -> ClipId {
-    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-        panic!("no clip was added");
-    };
-    id
-}
 
 /// A title card of the given length behind the others.
 fn card(editor: &mut Editor, length: Duration) -> ClipId {

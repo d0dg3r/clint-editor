@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::added;
 use editor::{ClipId, Edit, EditError, Editor, Item, Size};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -67,13 +68,6 @@ fn expected(clips: &[(&str, u64, u64)], length: u64) -> (Vec<(String, u64, u64)>
 /// A film of the three videos in order.
 fn three_clips(editor: &mut Editor, test: &str) -> [ClipId; 3] {
     videos(test).map(|file| added(editor, Edit::AddMedia(file)))
-}
-
-fn added(editor: &mut Editor, edit: Edit) -> ClipId {
-    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-        panic!("no clip was added");
-    };
-    id
 }
 
 #[test]

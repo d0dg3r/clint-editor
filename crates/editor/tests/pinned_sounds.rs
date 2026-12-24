@@ -3,13 +3,9 @@
 
 mod common;
 
-use editor::{ClipId, Edge, Edit, EditError, Editor, Item, SoundId, TitleCard};
+use common::{added, ms, two_cards};
+use editor::{ClipId, Edge, Edit, EditError, Editor, Item, SoundId};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
-
-fn ms(n: u64) -> Duration {
-    Duration::from_millis(n)
-}
 
 /// A tone of `seconds`.
 fn tone(path: PathBuf, seconds: u32) -> PathBuf {
@@ -21,28 +17,6 @@ fn tone(path: PathBuf, seconds: u32) -> PathBuf {
         .unwrap();
     assert!(status.success(), "ffmpeg failed for {path:?}");
     path
-}
-
-fn clip(editor: &mut Editor, edit: Edit) -> ClipId {
-    let Some(Item::Clip(id)) = editor.apply(edit).unwrap() else {
-        panic!("no clip was added");
-    };
-    id
-}
-
-/// Two title cards of three seconds.
-fn two_cards() -> (Editor, ClipId, ClipId) {
-    let mut editor = Editor::new().unwrap();
-    let ids = [0, 3000].map(|at| {
-        clip(
-            &mut editor,
-            Edit::InsertTitleCard {
-                playhead: ms(at),
-                card: TitleCard::default(),
-            },
-        )
-    });
-    (editor, ids[0], ids[1])
 }
 
 fn sound(editor: &mut Editor, path: &Path, at: u64) -> SoundId {
@@ -145,7 +119,7 @@ fn trimming_keeps_a_pinned_sound_on_its_picture() {
     let mut editor = Editor::new().unwrap();
     let file = dir.join("red.mp4");
     common::video(&file, (64, 36), 90, common::H264, |_, _, _| common::RED);
-    let video = clip(&mut editor, Edit::AddMedia(file));
+    let video = added(&mut editor, Edit::AddMedia(file));
     side_by_side(&mut editor, &dir, 1500);
     let trim = |editor: &mut Editor, to| {
         let edge = Edge::Start;
@@ -175,7 +149,7 @@ fn splitting_sends_a_pinned_sound_to_the_half_with_its_point() {
     let (mut editor, first, _) = two_cards();
     side_by_side(&mut editor, &dir, 2000);
 
-    let second = clip(&mut editor, Edit::Split { at: ms(1000) });
+    let second = added(&mut editor, Edit::Split { at: ms(1000) });
     assert_eq!(placed(&editor), [(Some(second), 2000), (None, 2000)]);
 
     editor

@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::{sources, started};
 use editor::{Edit, EditError, Editor, OpenError, PictureError, ProjectError, SaveState, Size};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -37,22 +38,6 @@ const PREVIEW: Size = Size {
     width: 320,
     height: 180,
 };
-
-/// An editor as the app starts it.
-fn started(data: &Path) -> Editor {
-    let mut editor = Editor::new().unwrap();
-    editor.resume(data).unwrap();
-    editor
-}
-
-fn sources(editor: &Editor) -> Vec<PathBuf> {
-    let layout = editor.layout();
-    layout
-        .clips
-        .iter()
-        .filter_map(|clip| clip.source().map(Path::to_owned))
-        .collect()
-}
 
 /// The files in a folder.
 fn files_in(folder: &Path) -> Vec<PathBuf> {
