@@ -98,16 +98,20 @@ pub(super) struct Program {
     pub filter: String,
     /// The arguments that select and set up the video encoder.
     pub video: Vec<String>,
+    /// Whether the graphics card encodes, which can still fail after a good trial.
+    pub graphics_card: bool,
 }
 
 impl Program {
     /// Takes `chosen`, or else the program named in `CLINT_FFMPEG`, the one beside the app,
-    /// or the one of the system. Then picks the first encoder for `codec` that works.
+    /// or the one of the system. Then picks the first encoder for `codec` that works,
+    /// leaving out those of graphics cards unless `graphics_card`.
     pub(super) fn find(
         chosen: Option<&Path>,
         codec: Codec,
         size: Size,
         bit_rate: u64,
+        graphics_card: bool,
     ) -> Result<Program, ExportError> {
         let path = match chosen {
             Some(path) => path.to_owned(),
@@ -130,6 +134,7 @@ impl Program {
             .iter()
             .filter(|encoder| listed.split_whitespace().any(|word| word == encoder.name))
             .map(|encoder| Program::with(&path, encoder, codec, bit_rate))
+            .filter(|program| graphics_card || !program.graphics_card)
             .find(|program| program.works(size))
             .ok_or(ExportError::NoEncoder)
     }
@@ -158,6 +163,8 @@ impl Program {
             device,
             filter,
             video,
+            // The encoders of the processor are libraries, and named so.
+            graphics_card: !encoder.name.starts_with("lib"),
         }
     }
 

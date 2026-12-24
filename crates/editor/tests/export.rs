@@ -724,3 +724,29 @@ fn the_size_of_the_file_is_estimated_beforehand() {
         );
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_processor_takes_over_when_the_graphics_card_gives_up() {
+    let (editor, target) = red_film_over_an_old_one("graphics_busy");
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/busy-graphics-ffmpeg.sh");
+    let mut shares = vec![0.0];
+
+    editor
+        .export(&target)
+        .with_ffmpeg(&program)
+        .run(&AtomicBool::new(false), |share| shares.push(share))
+        .unwrap();
+
+    let video = probe(
+        &target,
+        "v",
+        "stream=codec_name,nb_read_frames:stream_tags=encoder",
+    );
+    assert_has(&video, "nb_read_frames=30");
+    assert!(video.contains("libopenh264"), "{video}");
+    assert!(
+        shares.windows(2).all(|pair| pair[0] < pair[1]),
+        "{shares:?}"
+    );
+}

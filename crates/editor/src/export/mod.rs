@@ -142,7 +142,11 @@ impl ExportJob {
         }
         let size = self.preset.size(layout.aspect_ratio);
         let bit_rate = self.preset.video_bit_rate(self.codec, size);
-        let program = Program::find(self.ffmpeg.as_deref(), self.codec, size, bit_rate)?;
+        let find = |graphics_card| {
+            let ffmpeg = self.ffmpeg.as_deref();
+            Program::find(ffmpeg, self.codec, size, bit_rate, graphics_card)
+        };
+        let program = find(true)?;
         let frames = self.film.frames().max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
@@ -150,19 +154,35 @@ impl ExportJob {
         write_sound(&self.film, &sound, cancel)?;
         let film = work.0.join("film.mp4");
         let sound_rate = self.preset.sound_bit_rate();
-        let mut encoder = Encoder::start(&program, size, &sound, sound_rate, &film)?;
-
         let mut pictures = self.film.pictures(size);
-        for frame in 0..frames {
-            if cancel.load(Ordering::Relaxed) {
-                return Err(ExportError::Cancelled);
+        // Never goes back, not even when the export starts over.
+        let mut reported = 0.0;
+        let mut encode = |program: &Program| {
+            let mut encoder = Encoder::start(program, size, &sound, sound_rate, &film)?;
+            for frame in 0..frames {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ExportError::Cancelled);
+                }
+                let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
+                encoder.picture(&picture.bgra)?;
+                // The last hundredth is the program finishing the file.
+                let share = 0.99 * (frame + 1) as f32 / frames as f32;
+                if share > reported {
+                    reported = share;
+                    progress(share);
+                }
             }
-            let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
-            encoder.picture(&picture.bgra)?;
-            // The last hundredth is the program finishing the file.
-            progress(0.99 * (frame + 1) as f32 / frames as f32);
+            encoder.finish(cancel)
+        };
+        match encode(&program) {
+            // The graphics card can be out of memory or busy by now. The processor is
+            // slower, but does without it.
+            Err(ExportError::Encoding { detail }) if program.graphics_card => {
+                eprintln!("the graphics card cannot encode: {detail}");
+                encode(&find(false)?)?;
+            }
+            result => result?,
         }
-        encoder.finish(cancel)?;
         fs::rename(&film, &target).map_err(cannot_write)?;
         progress(1.0);
         Ok(())
