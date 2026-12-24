@@ -6,12 +6,14 @@ pub mod frame;
 pub mod libraries;
 pub mod video;
 
+use std::path::Path;
+
 /// An opened file.
 struct Input(*mut ffmpeg_sys_next::AVFormatContext);
 
 impl Input {
     /// `None` if the file cannot be opened or is not in a known format.
-    fn open(path: &std::path::Path) -> Option<Input> {
+    fn open(path: &Path) -> Option<Input> {
         let name = std::ffi::CString::new(path.to_str()?).ok()?;
         unsafe {
             let mut format = std::ptr::null_mut();
@@ -48,6 +50,11 @@ impl Drop for Input {
     fn drop(&mut self) {
         unsafe { ffmpeg_sys_next::avformat_close_input(&mut self.0) }
     }
+}
+
+/// Whether the file is in a known format at all.
+pub fn opens(path: &Path) -> bool {
+    Input::open(path).is_some()
 }
 
 /// FFmpeg reports progress and file details on standard error; keep only its errors.

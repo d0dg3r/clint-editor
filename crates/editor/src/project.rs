@@ -1,5 +1,6 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::sounds::{self, Levels, PlacedSound, Sound};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -11,6 +12,8 @@ use std::time::Duration;
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Project {
     main_track: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) sounds: Vec<Sound>,
     next_id: u64,
 }
 
@@ -20,6 +23,8 @@ struct Clip {
     source: PathBuf,
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
+    #[serde(default, skip_serializing_if = "Levels::is_default")]
+    levels: Levels,
 }
 
 /// Names a clip for as long as the project exists.
@@ -33,10 +38,29 @@ impl ClipId {
     }
 }
 
+/// Names a sound for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SoundId(pub(crate) u64);
+
+impl SoundId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
+/// One of the two ends of a sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
 /// One thing in the film that can be selected, changed and deleted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Clip(ClipId),
+    Sound(SoundId),
 }
 
 /// Where everything lies in film time.
@@ -44,6 +68,8 @@ pub enum Item {
 pub struct Layout {
     /// The main track, in order. The clips follow each other without gaps.
     pub clips: Vec<PlacedClip>,
+    /// In the order they were added.
+    pub sounds: Vec<PlacedSound>,
     /// The length of the film.
     pub length: Duration,
 }
@@ -54,6 +80,8 @@ pub struct PlacedClip {
     pub source: PathBuf,
     pub start: Duration,
     pub length: Duration,
+    /// How loud its sound is.
+    pub levels: Levels,
 }
 
 impl Layout {
@@ -86,15 +114,40 @@ impl Project {
     }
 
     fn insert_clip(&mut self, at: usize, source: PathBuf, length: Duration) -> ClipId {
-        self.next_id += 1;
-        let id = ClipId(self.next_id);
-        self.main_track.insert(at, Clip { id, source, length });
+        let id = ClipId(self.new_number());
+        let levels = Levels::default();
+        self.main_track.insert(
+            at,
+            Clip {
+                id,
+                source,
+                length,
+                levels,
+            },
+        );
         id
+    }
+
+    /// Clips and sounds are named from the same numbers.
+    pub(crate) fn new_number(&mut self) -> u64 {
+        self.next_id += 1;
+        self.next_id
+    }
+
+    pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].levels)
     }
 
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.main_track.iter().map(|clip| clip.source.as_path())
+        let clips = self.main_track.iter().map(|clip| clip.source.as_path());
+        clips.chain(self.sound_sources())
+    }
+
+    /// Whether the original is used for a clip, and so must have a picture.
+    pub(crate) fn has_clip_of(&self, source: &Path) -> bool {
+        self.main_track.iter().any(|clip| clip.source == source)
     }
 
     /// Every use of the original `from` now uses `to`. The lengths stay as they are.
@@ -104,6 +157,7 @@ impl Project {
                 clip.source = to.to_owned();
             }
         }
+        self.relocate_sounds(from, to);
     }
 
     /// `None` if there is no such clip.
@@ -138,15 +192,17 @@ impl Project {
                 source: clip.source.clone(),
                 start: layout.length,
                 length: clip.length,
+                levels: clip.levels.within(clip.length),
             });
             layout.length += clip.length;
         }
+        layout.sounds = sounds::place(&self.sounds);
         layout
     }
 }
 
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.
-mod microseconds {
+pub(crate) mod microseconds {
     use serde::{Deserialize as _, Deserializer, Serializer};
     use std::time::Duration;
 

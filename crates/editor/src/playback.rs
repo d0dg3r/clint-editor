@@ -2,10 +2,10 @@
 //! takes the time from the sound that was actually pulled. So picture and sound stay
 //! together whatever the device does.
 
-use crate::PictureError;
-use crate::film::{Film, Pictures, SoundError, sample_of};
+use crate::film::{Film, Pictures, sample_of};
 use crate::media::audio::{CHANNELS, SAMPLE_RATE};
 use crate::render::{Picture, Size};
+use crate::{PictureError, SoundError, SoundMix};
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -17,6 +17,9 @@ const PICTURES_AHEAD: usize = 6;
 const SOUND_AHEAD: u64 = SAMPLE_RATE as u64 / 2;
 /// How much sound is mixed at once.
 const SOUND_PIECE: u64 = SAMPLE_RATE as u64 / 20;
+/// How much of the sound mixed ahead is still played after the sound was changed, so that
+/// there is no gap while it is mixed anew.
+const SOUND_KEPT: usize = SAMPLE_RATE as usize / 20;
 /// Playback begins when this much sound and the first picture are ready.
 const SOUND_TO_START: u64 = SAMPLE_RATE as u64 / 10;
 
@@ -73,6 +76,8 @@ struct State {
     film: Film,
     /// Counts changes of the film. Threads drop what they made for an older one.
     version: u64,
+    /// Counts changes that are only heard.
+    sound_version: u64,
     /// Counts jumps and starts. Work in progress for an older one is dropped.
     run: u64,
     quit: bool,
@@ -125,6 +130,15 @@ impl State {
         time_of(heard as u64)
     }
 
+    /// Goes on with a film that only sounds different: what was mixed ahead is mixed anew.
+    fn change_sound(&mut self, film: Film) {
+        self.film = film;
+        self.sound_version += 1;
+        let kept = (self.mixed.len() / CHANNELS).min(SOUND_KEPT);
+        self.mixed.truncate(kept * CHANNELS);
+        self.mixed_to = self.pulled + kept as u64;
+    }
+
     /// Stops at the end of the film.
     fn stop_at_end(&mut self) {
         if self.playing && self.clock() >= time_of(self.film.samples()) {
@@ -169,6 +183,7 @@ impl Player {
             state: Mutex::new(State {
                 film,
                 version: 0,
+                sound_version: 0,
                 run: 0,
                 quit: false,
                 playing: false,
@@ -211,12 +226,17 @@ impl Player {
         result
     }
 
-    /// Takes over an edited film and returns whether it differs. If so, playback pauses;
-    /// the playhead stays, unless the film ends before it. In another project it goes to
-    /// the start.
+    /// Takes over an edited film and returns whether it looks different. If so, playback
+    /// pauses; the playhead stays, unless the film ends before it. In another project it
+    /// goes to the start. A change that is only heard, such as of a volume, is heard at
+    /// once, and playback goes on.
     pub fn set_film(&mut self, film: Film) -> bool {
         self.change(|state| {
             if film.same_as(&state.film) {
+                return false;
+            }
+            if film.same_pictures(&state.film) {
+                state.change_sound(film);
                 return false;
             }
             state.position = if film.same_project(&state.film) {
@@ -498,12 +518,17 @@ fn compose_still<'a>(
 
 /// The sound thread: mixes a little ahead of the device.
 fn mix_sound(shared: &Shared) {
-    let mut mix = None;
+    let mut mix: Option<SoundMix> = None;
+    let mut heard = (0, 0);
     let mut state = shared.lock();
     while !state.quit {
-        // Files of an older film are closed, also while paused.
-        if matches!(&mix, Some((made_for, _)) if *made_for != state.version) {
-            mix = None;
+        // The mix follows every change, also while paused, and closes what is not used.
+        let newest = (state.version, state.sound_version);
+        if heard != newest {
+            heard = newest;
+            if let Some(mix) = &mut mix {
+                mix.set_film(state.film.clone());
+            }
         }
         let total = state.film.samples();
         if !state.playing || state.mixed_to >= total || state.mixed_to - state.pulled >= SOUND_AHEAD
@@ -511,20 +536,19 @@ fn mix_sound(shared: &Shared) {
             state = shared.wait(state);
             continue;
         }
-        let (version, run, start) = (state.version, state.run, state.mixed_to);
+        let (run, start) = (state.run, state.mixed_to);
         let film = state.film.clone();
         drop(state);
-        if mix.is_none() {
-            mix = Some((version, film.sound()));
-        }
+        let mix = mix.get_or_insert_with(|| film.sound());
         let count = SOUND_PIECE.min(total - start);
         let mut piece = vec![0.0; count as usize * CHANNELS];
-        let read = mix.as_mut().expect("just made").1.read(start, &mut piece);
+        let read = mix.read(start, &mut piece);
         state = shared.lock();
         if let Err(error) = read {
             state.sound_error = Some(error);
         }
-        if state.run == run {
+        // A piece for a place left, or of a sound since changed, is dropped.
+        if state.run == run && heard.1 == state.sound_version && state.mixed_to == start {
             state.mixed.extend(piece);
             state.mixed_to += count;
         }

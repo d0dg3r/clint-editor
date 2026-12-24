@@ -27,6 +27,8 @@ pub enum OpenError {
     NoVideo,
     /// There is no decoder for the video.
     UnsupportedCodec,
+    /// The file was to be a sound, and there is none to be heard in it.
+    NoSound,
 }
 
 pub struct Video {
