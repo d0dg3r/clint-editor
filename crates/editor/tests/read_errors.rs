@@ -60,16 +60,15 @@ fn an_export_fails_and_keeps_the_old_film_if_a_file_cannot_be_read_any_more() {
     let program = Path::new(env!("FFMPEG_DIR")).join("bin/ffmpeg");
     let mut broken = false;
 
-    let result =
-        editor
-            .export(&target)
-            .with_ffmpeg(program)
-            .run(&AtomicBool::new(false), |_| {
-                if !broken {
-                    break_reading(&video);
-                    broken = true;
-                }
-            });
+    let result = editor
+        .export(&target)
+        .with_ffmpeg(program)
+        .run(&AtomicBool::new(false), |_| {
+            if !broken {
+                break_reading(&video);
+                broken = true;
+            }
+        });
 
     assert_eq!(
         result,

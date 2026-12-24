@@ -130,8 +130,7 @@ impl Editor {
             .map_err(|error| {
                 eprintln!("cannot save {}: {error}", path.display());
                 cannot_save()
-            })
-            ?;
+            })?;
         let unnamed = self.unnamed();
         if self.file == unnamed
             && let Some(unnamed) = unnamed.filter(|unnamed| *unnamed != path)
@@ -150,9 +149,8 @@ impl Editor {
     fn uses(&self, path: &Path) -> bool {
         let file = path.canonicalize().ok();
         let kept = self.history.kept().chain([&self.project]);
-        kept.flat_map(Project::sources).any(|source| {
-            source == path || (file.is_some() && source.canonicalize().ok() == file)
-        })
+        kept.flat_map(Project::sources)
+            .any(|source| source == path || (file.is_some() && source.canonicalize().ok() == file))
     }
 
     /// The name the user gave the project. `None` for the unnamed one.

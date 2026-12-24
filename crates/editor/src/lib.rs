@@ -45,7 +45,7 @@ pub use project::{
     TitleCard,
 };
 pub use quality::PreviewQuality;
-pub use render::{Picture, RenderError, Size};
+pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
@@ -55,8 +55,8 @@ pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 
-use film::Machine;
 use claim::Claim;
+use film::Machine;
 use history::History;
 use media::audio::Audio;
 use media::decoder::Devices;
@@ -594,6 +594,13 @@ impl Editor {
                 path: by.to_owned(),
             })
         }
+    }
+
+    /// Lets the next picture, of whatever reader, fail as the graphics card would. For
+    /// tests: nothing on a machine has to be filled or broken for them.
+    #[doc(hidden)]
+    pub fn inject_graphics_fault(&self, fault: GraphicsFault) {
+        self.machine.renderer.inject(fault);
     }
 
     /// How saving goes. The handle stays valid and needs no access to the editor.

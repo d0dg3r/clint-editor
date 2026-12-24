@@ -83,8 +83,11 @@ error_cannot_read:
   en: "\"%{file}\" could not be read to the end. Check that its drive is still connected, then try again."
   de: "„%{file}“ konnte nicht zu Ende gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
 error_graphics:
-  en: The picture cannot be drawn. The graphics driver reports a problem.
-  de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem.
+  en: The picture cannot be drawn. The graphics driver reports a problem. Try again, or restart Clint.
+  de: Das Bild kann nicht gezeichnet werden. Der Grafiktreiber meldet ein Problem. Versuch es erneut oder starte Clint neu.
+error_graphics_memory:
+  en: The graphics card has no memory left. Close other programs that use it, then try again.
+  de: Der Speicher der Grafikkarte ist voll. Schließe andere Programme, die sie nutzen, und versuch es erneut.
 error_picture_size:
   en: This picture is too large for your graphics device.
   de: Dieses Bild ist zu groß für deine Grafikhardware.

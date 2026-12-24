@@ -5,8 +5,7 @@
 //! drawn large behind the picture. Its size does not follow the film's, so the blur is
 //! equally wide at every resolution.
 
-use super::{FORMAT, Renderer, Size};
-use wgpu::util::DeviceExt as _;
+use super::{FORMAT, Gpu, Size};
 
 /// The shorter side of the small copy, in pixels.
 const SHORT: u32 = 270;
@@ -48,7 +47,7 @@ pub(super) fn pipeline(device: &wgpu::Device) -> wgpu::RenderPipeline {
     })
 }
 
-impl Renderer {
+impl Gpu {
     /// Prepares the blurred copy of `picture`, a layer that fills a film of size `film`.
     /// The result is drawn with `draw_backdrop`.
     pub(super) fn backdrop(
@@ -57,27 +56,27 @@ impl Renderer {
         picture: &wgpu::BindGroup,
         film: Size,
     ) -> wgpu::BindGroup {
-        let size = small(film, self.gpu().device.limits().max_texture_dimension_2d);
+        let size = small(film, self.device.limits().max_texture_dimension_2d);
         let [sharp, across, soft] = [(); 3].map(|()| self.canvas(size));
-        draw(encoder, &sharp, &self.gpu().pipeline, picture);
+        draw(encoder, &sharp, &self.pipeline, picture);
         let along_rows = self.pass([1.0 / size.width as f32, 0.0], 1.0, &sharp);
-        draw(encoder, &across, &self.gpu().blur, &along_rows);
+        draw(encoder, &across, &self.blur, &along_rows);
         let along_columns = self.pass([0.0, 1.0 / size.height as f32], 1.0, &across);
-        draw(encoder, &soft, &self.gpu().blur, &along_columns);
+        draw(encoder, &soft, &self.blur, &along_columns);
         // Darker than the picture, which so stands out.
         self.pass([0.0, 0.0], 0.65, &soft)
     }
 
     /// Fills the whole target of `pass` with a prepared backdrop.
     pub(super) fn draw_backdrop(&self, pass: &mut wgpu::RenderPass, backdrop: &wgpu::BindGroup) {
-        pass.set_pipeline(&self.gpu().blur);
+        pass.set_pipeline(&self.blur);
         pass.set_bind_group(0, backdrop, &[]);
         pass.draw(0..4, 0..1);
     }
 
     /// An empty picture to draw into and read from.
     pub(super) fn canvas(&self, size: Size) -> wgpu::TextureView {
-        let texture = self.gpu().device.create_texture(&wgpu::TextureDescriptor {
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d {
                 width: size.width,
@@ -95,19 +94,13 @@ impl Renderer {
     }
 
     fn pass(&self, step: [f32; 2], brightness: f32, source: &wgpu::TextureView) -> wgpu::BindGroup {
-        let gpu = self.gpu();
+        let gpu = self;
         let uniform = Pass {
             step,
             brightness,
             pad: 0,
         };
-        let uniform = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &gpu.blur.get_bind_group_layout(0),

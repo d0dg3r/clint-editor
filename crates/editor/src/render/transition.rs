@@ -1,10 +1,9 @@
 //! The picture during a transition: the two clips are each composed as they would be on
 //! their own, on the graphics card, and then drawn into one. Texts go on top of that.
 
-use super::{Laid, Picture, RenderError, Renderer, Size, Source};
+use super::{Gpu, Laid, Picture, RenderError, Renderer, Size, Source};
 use crate::text::TextLayer;
 use crate::transition::TransitionKind;
-use wgpu::util::DeviceExt as _;
 
 /// The picture of one clip: its source on a background, and the words of a title card.
 pub(crate) struct Scene<'a> {
@@ -55,24 +54,26 @@ impl Renderer {
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
-        self.render(size, |encoder, target| {
-            let [old, new] = [(); 2].map(|()| self.canvas(size));
+        self.render(size, |gpu, encoder, target| {
+            let [old, new] = [(); 2].map(|()| gpu.canvas(size));
             for (scene, canvas) in [(from, &old), (to, &new)] {
-                self.draw_picture(encoder, canvas, scene, &[], &[], size)?;
+                gpu.draw_picture(encoder, canvas, scene, &[], &[], size)?;
             }
-            let blend = self.blend(kind, progress, &old, &new, size);
-            let overlays = self.overlay_bindings(overlays, size)?;
-            let texts = self.text_bindings(texts, size)?;
+            let blend = gpu.blend(kind, progress, &old, &new, size);
+            let overlays = gpu.overlay_bindings(overlays, size)?;
+            let texts = gpu.text_bindings(texts, size)?;
             let mut pass = super::begin_pass(encoder, target, wgpu::Color::BLACK);
-            pass.set_pipeline(&self.gpu().transition);
+            pass.set_pipeline(&gpu.transition);
             pass.set_bind_group(0, &blend, &[]);
             pass.draw(0..4, 0..1);
-            self.draw_overlays(&mut pass, &overlays);
-            self.draw_texts(&mut pass, &texts);
+            gpu.draw_overlays(&mut pass, &overlays);
+            gpu.draw_texts(&mut pass, &texts);
             Ok(())
         })
     }
+}
 
+impl Gpu {
     fn blend(
         &self,
         kind: TransitionKind,
@@ -81,20 +82,14 @@ impl Renderer {
         new: &wgpu::TextureView,
         size: Size,
     ) -> wgpu::BindGroup {
-        let gpu = self.gpu();
+        let gpu = self;
         let uniform = Blend {
             progress: progress.clamp(0.0, 1.0),
             kind: kind_number(kind),
             aspect: size.width as f32 / size.height as f32,
             pad: 0,
         };
-        let uniform = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &gpu.transition.get_bind_group_layout(0),

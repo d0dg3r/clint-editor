@@ -1,17 +1,19 @@
 //! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
 //! Preview and export both use it.
 
-use crate::drivers;
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
 use crate::media::frame::{Frame, Orientation, Plane};
 use crate::text::{Setting, TextLayer, Typesetter};
 use serde::{Deserialize, Serialize};
-use std::sync::{Mutex, PoisonError};
-use wgpu::util::DeviceExt as _;
+use std::sync::{Arc, Mutex, PoisonError};
 
 mod backdrop;
+mod device;
 mod transition;
+
+pub use device::GraphicsFault;
+use device::{Device, Gpu};
 
 pub(crate) use transition::Scene;
 
@@ -51,6 +53,8 @@ pub enum RenderError {
     NoGraphics(String),
     /// The requested or a source picture is empty or too large for the graphics device.
     UnsupportedSize,
+    /// The graphics card has no memory left, at least for now.
+    OutOfMemory,
 }
 
 #[repr(C)]
@@ -100,9 +104,11 @@ pub(crate) struct Laid<'a> {
 }
 
 pub struct Renderer {
-    /// `None` only while being dropped.
-    gpu: Option<Gpu>,
+    /// `None` after the device failed, until the next picture opens another.
+    device: Mutex<Option<Arc<Device>>>,
     typesetter: Mutex<Typesetter>,
+    /// See `GraphicsFault`.
+    fault: Mutex<Option<GraphicsFault>>,
 }
 
 #[repr(C)]
@@ -113,61 +119,37 @@ struct Over {
     pad: [f32; 3],
 }
 
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    pipeline: wgpu::RenderPipeline,
-    /// Blurs the copy behind a picture.
-    blur: wgpu::RenderPipeline,
-    /// Lays transparent pictures, such as text, on top.
-    over: wgpu::RenderPipeline,
-    /// Draws one film picture changing into another.
-    transition: wgpu::RenderPipeline,
-    sampler: wgpu::Sampler,
-}
-
-impl Drop for Renderer {
-    fn drop(&mut self) {
-        let _one_at_a_time = drivers::lock();
-        self.gpu = None;
-    }
-}
-
 impl Renderer {
     pub fn new() -> Result<Renderer, RenderError> {
-        let _one_at_a_time = drivers::lock();
-        // Vulkan and DirectX 12 first: an OpenGL adapter can be offered and then fail.
-        let (device, queue) = open_device(wgpu::Backends::PRIMARY)
-            .or_else(|_| open_device(wgpu::Backends::all()))
-            .map_err(RenderError::NoGraphics)?;
-        let module = device.create_shader_module(wgpu::include_wgsl!("picture.wgsl"));
-        let blend = Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
-        let picture_pipeline = pipeline(&device, &module, blend);
-        let module = device.create_shader_module(wgpu::include_wgsl!("over.wgsl"));
-        let over = pipeline(&device, &module, blend);
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let blur = backdrop::pipeline(&device);
-        let transition = transition::pipeline(&device);
         Ok(Renderer {
-            gpu: Some(Gpu {
-                device,
-                queue,
-                pipeline: picture_pipeline,
-                over,
-                blur,
-                transition,
-                sampler,
-            }),
+            device: Mutex::new(Some(Arc::new(Device::open()?))),
             typesetter: Mutex::new(Typesetter::new()),
+            fault: Mutex::new(None),
         })
     }
 
-    fn gpu(&self) -> &Gpu {
-        self.gpu.as_ref().expect("only taken when dropped")
+    /// Lets the next picture fail as the graphics card would.
+    pub fn inject(&self, fault: GraphicsFault) {
+        *self.fault.lock().unwrap_or_else(PoisonError::into_inner) = Some(fault);
+    }
+
+    /// The device to draw with: a new one if the last failed.
+    fn device(&self) -> Result<Arc<Device>, RenderError> {
+        let mut held = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref().is_none_or(|device| device.gpu().is_lost()) {
+            // Let go of the old one first: it may hold the memory that is needed.
+            *held = None;
+            *held = Some(Arc::new(Device::open()?));
+        }
+        Ok(held.clone().expect("just opened"))
+    }
+
+    /// Drops a device that failed, unless another one has taken its place already.
+    fn discard(&self, failed: &Arc<Device>) {
+        let mut held = self.device.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.as_ref().is_some_and(|d| Arc::ptr_eq(d, failed)) {
+            *held = None;
+        }
     }
 
     /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
@@ -195,89 +177,136 @@ impl Renderer {
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
-        self.render(size, |encoder, target| {
-            self.draw_picture(encoder, target, scene, overlays, texts, size)
+        self.render(size, |gpu, encoder, target| {
+            gpu.draw_picture(encoder, target, scene, overlays, texts, size)
         })
     }
 
-    /// Has `draw` fill a picture of `size` and reads it back into main memory.
+    /// Has `draw` fill a picture of `size` and reads it back into main memory. A device
+    /// that fails at this is given up, and the next picture gets a new one.
     fn render(
         &self,
         size: Size,
-        draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView) -> Result<(), RenderError>,
+        draw: impl FnOnce(
+            &Gpu,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+        ) -> Result<(), RenderError>,
     ) -> Result<Picture, RenderError> {
-        let gpu = self.gpu();
+        let device = self.device()?;
+        let fault = self
+            .fault
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let result = device.gpu().read_back(size, fault, draw);
+        if matches!(
+            result,
+            Err(RenderError::NoGraphics(_) | RenderError::OutOfMemory)
+        ) {
+            self.discard(&device);
+        }
+        result
+    }
+}
+
+impl Gpu {
+    fn read_back(
+        &self,
+        size: Size,
+        fault: Option<GraphicsFault>,
+        draw: impl FnOnce(
+            &Gpu,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+        ) -> Result<(), RenderError>,
+    ) -> Result<Picture, RenderError> {
         if !self.fits(size.width, size.height) {
             return Err(RenderError::UnsupportedSize);
         }
-        let extent = wgpu::Extent3d {
-            width: size.width,
-            height: size.height,
-            depth_or_array_layers: 1,
-        };
-        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let row = size.width * 4;
-        let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(stride) * u64::from(size.height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        draw(&mut encoder, &target.create_view(&Default::default()))?;
-        encoder.copy_texture_to_buffer(
-            target.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &readback,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(stride),
-                    rows_per_image: None,
-                },
-            },
-            extent,
-        );
-        gpu.queue.submit([encoder.finish()]);
-
-        let slice = readback.slice(..);
-        let (sender, receiver) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-        let lost = |e: &dyn std::fmt::Display| RenderError::NoGraphics(e.to_string());
-        gpu.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| lost(&e))?;
-        receiver
-            .recv()
-            .map_err(|e| lost(&e))?
-            .map_err(|e| lost(&e))?;
-        // Row by row, so that unoptimised builds also copy whole rows at once.
-        let mut bgra = Vec::with_capacity(row as usize * size.height as usize);
-        for line in slice.get_mapped_range().chunks(stride as usize) {
-            bgra.extend_from_slice(&line[..row as usize]);
+        if fault == Some(GraphicsFault::DeviceLost) {
+            self.device.destroy();
         }
-        Ok(Picture {
-            size,
-            bgra,
-            hardware_decoder: None,
-        })
+        let result = self.watched(|| {
+            let extent = wgpu::Extent3d {
+                width: size.width,
+                height: size.height,
+                depth_or_array_layers: 1,
+            };
+            let target = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let row = size.width * 4;
+            let stride = row.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+            let mut bytes = u64::from(stride) * u64::from(size.height);
+            // More than the device gives: nothing is taken, and the buffer is unusable,
+            // as it is when there is no memory left.
+            if fault == Some(GraphicsFault::OutOfMemory) {
+                bytes = self.device.limits().max_buffer_size + 4;
+            }
+            let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: bytes,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+
+            let mut encoder = self.device.create_command_encoder(&Default::default());
+            draw(self, &mut encoder, &target.create_view(&Default::default()))?;
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(stride),
+                        rows_per_image: None,
+                    },
+                },
+                extent,
+            );
+            self.queue.submit([encoder.finish()]);
+
+            let slice = readback.slice(..);
+            let (sender, receiver) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| {
+                let _ = sender.send(result);
+            });
+            let lost = |e: &dyn std::fmt::Display| RenderError::NoGraphics(e.to_string());
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| lost(&e))?;
+            receiver
+                .recv()
+                .map_err(|e| lost(&e))?
+                .map_err(|e| lost(&e))?;
+            // Row by row, so that unoptimised builds also copy whole rows at once.
+            let mut bgra = Vec::with_capacity(row as usize * size.height as usize);
+            for line in slice.get_mapped_range().chunks(stride as usize) {
+                bgra.extend_from_slice(&line[..row as usize]);
+            }
+            Ok(Picture {
+                size,
+                bgra,
+                hardware_decoder: None,
+            })
+        });
+        match result {
+            Err(_) if fault == Some(GraphicsFault::OutOfMemory) => Err(RenderError::OutOfMemory),
+            result => result,
+        }
     }
 
     /// Whether the graphics device can hold a picture of this size.
     fn fits(&self, width: u32, height: u32) -> bool {
-        let limit = self.gpu().device.limits().max_texture_dimension_2d;
+        let limit = self.device.limits().max_texture_dimension_2d;
         width > 0 && height > 0 && width <= limit && height <= limit
     }
 
@@ -291,7 +320,7 @@ impl Renderer {
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<(), RenderError> {
-        let gpu = self.gpu();
+        let gpu = self;
         let Scene {
             background,
             source,
@@ -373,7 +402,7 @@ impl Renderer {
 
     fn draw_overlays(&self, pass: &mut wgpu::RenderPass, overlays: &[wgpu::BindGroup]) {
         for bind_group in overlays {
-            pass.set_pipeline(&self.gpu().pipeline);
+            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..4, 0..1);
         }
@@ -398,7 +427,7 @@ impl Renderer {
 
     fn draw_texts(&self, pass: &mut wgpu::RenderPass, texts: &[wgpu::BindGroup]) {
         for bind_group in texts {
-            pass.set_pipeline(&self.gpu().over);
+            pass.set_pipeline(&self.over);
             pass.set_bind_group(0, bind_group, &[]);
             pass.draw(0..4, 0..1);
         }
@@ -418,7 +447,7 @@ impl Renderer {
         film: Size,
         overlay: Option<f32>,
     ) -> wgpu::BindGroup {
-        let gpu = self.gpu();
+        let gpu = self;
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
@@ -458,13 +487,7 @@ impl Renderer {
             alpha: (overlay.is_some() && frame.has_alpha()).into(),
             pad: [0; 2],
         };
-        let uniform = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         // Not every picture has a third and fourth plane; the shader ignores those then.
         let plane = |i: usize| wgpu::BindingResource::TextureView(&views[i.min(views.len() - 1)]);
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -501,7 +524,7 @@ impl Renderer {
 
     /// Uploads a text layer and describes where to draw it.
     fn text_binding(&self, text: &TextLayer, opacity: f32, film: Size) -> wgpu::BindGroup {
-        let gpu = self.gpu();
+        let gpu = self;
         let picture = self.upload_texture(
             text.size,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -519,13 +542,7 @@ impl Renderer {
             opacity,
             pad: [0.0; 3],
         };
-        let uniform = gpu
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: None,
-                contents: bytemuck::bytes_of(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
+        let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &gpu.over.get_bind_group_layout(0),
@@ -566,7 +583,7 @@ impl Renderer {
         data: &[u8],
         stride: u32,
     ) -> wgpu::TextureView {
-        let gpu = self.gpu();
+        let gpu = self;
         let size = wgpu::Extent3d {
             width: size.width,
             height: size.height,
@@ -659,25 +676,6 @@ fn clear_colour([r, g, b]: [u8; 3]) -> wgpu::Color {
         b: f64::from(b) / 255.0,
         a: 1.0,
     }
-}
-
-fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), String> {
-    // Honours WGPU_BACKEND and friends.
-    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
-    descriptor.backends &= backends;
-    let instance = wgpu::Instance::new(descriptor);
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-        power_preference: wgpu::PowerPreference::HighPerformance,
-        ..Default::default()
-    }))
-    .map_err(|e| e.to_string())?;
-    pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-        // Source videos may be larger than the default limit for textures. Nothing else
-        // is raised: asking for all an adapter offers fails on some drivers.
-        required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-        ..Default::default()
-    }))
-    .map_err(|e| e.to_string())
 }
 
 /// How the shader knows the effects.

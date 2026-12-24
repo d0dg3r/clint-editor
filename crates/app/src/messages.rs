@@ -57,6 +57,7 @@ pub fn render(error: &RenderError) -> String {
             eprintln!("graphics: {detail}");
             t!("error_graphics").into_owned()
         }
+        RenderError::OutOfMemory => t!("error_graphics_memory").into_owned(),
         RenderError::UnsupportedSize => t!("error_picture_size").into_owned(),
     }
 }
