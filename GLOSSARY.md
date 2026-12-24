@@ -1,4 +1,4 @@
-# rust-movie-maker
+# Clint
 
 A simple video editor for people without editing experience: videos, photos, texts and sound are lined up and exported as a film.
 

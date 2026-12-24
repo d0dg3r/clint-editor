@@ -1,0 +1,39 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug, needs-triage]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The steps to get there and what you saw. Please do not attach private videos or photos.
+      placeholder: |
+        1. Add a clip
+        2. Click ...
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Clint version
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [Linux, Windows]
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Computer and media
+      description: If you know them, the graphics card and the format of the video, such as "H.264, 4K, from an iPhone".

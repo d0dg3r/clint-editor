@@ -1,0 +1,24 @@
+name: Task
+description: Planned work, specified well enough for a person or an agent to start
+labels: [needs-triage]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What is different for the user or the project afterwards, and why. Link the spec or ADR.
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+      description: Conditions that can be checked.
+      value: |
+        - [ ]
+    validations:
+      required: true
+  - type: textarea
+    id: out
+    attributes:
+      label: Not part of this
