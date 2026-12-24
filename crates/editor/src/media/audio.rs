@@ -48,6 +48,8 @@ pub struct Audio {
     /// The time of the next input sample, unknown right after a seek.
     next_time: Option<f64>,
     ended: bool,
+    #[cfg(test)]
+    seeks: u32,
 }
 
 // The FFmpeg objects are owned by this value alone and have no thread affinity.
@@ -102,6 +104,8 @@ impl Audio {
                 later: None,
                 next_time: None,
                 ended: false,
+                #[cfg(test)]
+                seeks: 0,
                 input,
             };
             if ff::avcodec_parameters_to_context(audio.decoder, stream.codecpar) < 0 {
@@ -144,7 +148,9 @@ impl Audio {
             Some((at, samples)) => at + (samples.len() / CHANNELS) as i64,
             None => self.end(),
         };
-        if position < self.start || position > reach + READ_ON {
+        // Behind the end of the sound there is nothing to look for again.
+        let over = self.ended && self.next_time.is_some() && position >= reach;
+        if position < self.start || (position > reach + READ_ON && !over) {
             self.seek(position);
         }
         loop {
@@ -197,6 +203,10 @@ impl Audio {
     }
 
     fn seek_to(&mut self, time: f64) {
+        #[cfg(test)]
+        {
+            self.seeks += 1;
+        }
         unsafe {
             ff::av_seek_frame(
                 self.input.0,
@@ -369,10 +379,10 @@ mod tests {
     use std::process::Command;
 
     /// A second of tone, then a second more whose timestamps say it comes `jump` later.
-    fn tone_with_a_jump(jump: u32) -> std::path::PathBuf {
+    fn tone_with_a_jump(name: &str, jump: u32) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("clint-jump-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("jump.mka");
+        let file = dir.join(format!("{name}.mka"));
         let ffmpeg = Path::new(env!("FFMPEG_DIR")).join("bin");
         let status = Command::new(ffmpeg.join("ffmpeg"))
             .env("LD_LIBRARY_PATH", Path::new(env!("FFMPEG_DIR")).join("lib"))
@@ -390,7 +400,7 @@ mod tests {
     #[test]
     fn a_long_jump_in_the_timestamps_takes_no_memory() {
         const JUMP: u32 = 200;
-        let file = tone_with_a_jump(JUMP);
+        let file = tone_with_a_jump("jump", JUMP);
         let mut audio = Audio::open(&file).unwrap();
         let second = SAMPLE_RATE as usize;
         let mut largest = 0;
@@ -409,5 +419,30 @@ mod tests {
         // The sound behind the jump is still where its timestamps say.
         assert_eq!(loud, [0, JUMP + 1]);
         assert!(largest < 20 * second * CHANNELS, "{largest}");
+    }
+
+    #[test]
+    fn reading_past_the_end_of_the_sound_does_not_seek_again() {
+        let file = tone_with_a_jump("past_the_end", 0);
+        let mut audio = Audio::open(&file).expect("the file has sound");
+        let rate = i64::from(SAMPLE_RATE);
+        let mut out = vec![0.0; 4800 * CHANNELS];
+        // Longer than the sound lasts, in the pieces a film is mixed in.
+        for second in 0..3 {
+            audio.add(second * rate, &mut out);
+        }
+        audio.add(5 * rate, &mut out);
+        let seeks = audio.seeks;
+
+        for second in 6..20 {
+            audio.add(second * rate, &mut out);
+        }
+        assert_eq!(audio.seeks, seeks);
+
+        // Back into the sound, it is there again.
+        out.fill(0.0);
+        audio.add(rate / 2, &mut out);
+        assert!(out.iter().any(|sample| sample.abs() > 0.05));
+        std::fs::remove_file(&file).unwrap();
     }
 }

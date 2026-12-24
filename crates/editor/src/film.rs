@@ -187,6 +187,7 @@ impl Film {
             titles: HashMap::new(),
             overlays: HashMap::new(),
             texts: HashMap::new(),
+            unopenable: HashSet::new(),
         }
     }
 
@@ -232,6 +233,8 @@ pub struct Pictures {
     titles: HashMap<ClipId, Drawn>,
     /// The same for the texts over the picture that are shown.
     texts: HashMap<TextId, Drawn>,
+    /// Originals that `prepare` could not open, so that it does not try them on and on.
+    unopenable: HashSet<PathBuf>,
 }
 
 /// The picture of an overlay, and where it goes.
@@ -298,6 +301,7 @@ impl Pictures {
                     .any(|overlay| overlay.id == *id && overlay.source == *source)
         });
         self.film = film;
+        self.unopenable.clear();
     }
 
     pub fn set_size(&mut self, size: Size) {
@@ -331,10 +335,9 @@ impl Pictures {
             && let Some(source) = clip.source()
             && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Ok(video) = self.open(source)
+            && let Some(mut video) = self.open_ahead(source)
         {
             // Reading the first picture now also warms up the decoder.
-            let mut video = video;
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
         }
@@ -344,13 +347,25 @@ impl Pictures {
                 && overlay.start <= time + OPEN_AHEAD
                 && !self.film.missing.contains(&overlay.source)
                 && !self.overlays.contains_key(&overlay.id)
-                && let Ok(mut video) = self.open(&overlay.source)
+                && let Some(mut video) = self.open_ahead(&overlay.source)
             {
                 video.frame_at(Duration::ZERO);
                 self.overlays
                     .insert(overlay.id, (overlay.source.clone(), video));
             }
         }
+    }
+
+    /// Opens a video before it is needed, once: a failure shows where it is needed.
+    fn open_ahead(&mut self, source: &Path) -> Option<Video> {
+        if self.unopenable.contains(source) {
+            return None;
+        }
+        let video = self.open(source).ok();
+        if video.is_none() {
+            self.unopenable.insert(source.to_owned());
+        }
+        video
     }
 
     /// Decodes the pictures of the overlays shown at a film time, from back to front, and

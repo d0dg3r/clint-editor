@@ -929,3 +929,28 @@ fn only_codecs_that_an_encoder_can_write_are_offered() {
     );
     assert!(editor::writable_codecs(Some(&ffmpeg())).contains(&Codec::H264));
 }
+
+#[test]
+fn what_a_crashed_export_left_beside_the_target_is_removed_by_the_next() {
+    let dir = common::folder("export_leftovers");
+    let abandoned = dir.join(".clint-export-999999-0");
+    let running = dir.join(".clint-export-999999-1");
+    for folder in [&abandoned, &running] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("sound.raw"), [0; 8]).unwrap();
+        std::fs::write(folder.join("lock"), []).unwrap();
+    }
+    let held = std::fs::File::open(running.join("lock")).unwrap();
+    held.try_lock().unwrap();
+    let mut editor = Editor::new().unwrap();
+    let card = TitleCard::default();
+    let playhead = Duration::ZERO;
+    editor
+        .apply(Edit::InsertTitleCard { playhead, card })
+        .unwrap();
+
+    export(&editor, &dir.join("film.mp4"));
+
+    assert!(!abandoned.exists());
+    assert!(running.join("sound.raw").exists());
+}

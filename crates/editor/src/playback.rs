@@ -371,6 +371,18 @@ impl Player {
         });
     }
 
+    /// Plays on from the playhead, as after dragging it. Unlike `play` it stays paused at
+    /// the end instead of starting over.
+    pub fn resume(&mut self) {
+        let at_end = {
+            let state = self.shared.lock();
+            Film::frame_of(state.position) >= state.film.frames()
+        };
+        if !at_end {
+            self.play();
+        }
+    }
+
     pub fn pause(&mut self) {
         self.change(|state| {
             state.stop_at_end();

@@ -667,3 +667,19 @@ fn playback_ends_although_the_device_is_late_by_more_than_it_asks_for() {
 
     assert_eq!(player.position(), length);
 }
+
+#[test]
+fn playing_on_after_a_drag_to_the_end_stays_at_the_end() {
+    let (_editor, film) = two_clips("resume");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.seek(film.length());
+
+    player.resume();
+
+    assert!(!player.is_playing());
+    assert_eq!(player.position(), film.length());
+
+    player.seek(film.length() / 2);
+    player.resume();
+    assert!(player.is_playing());
+}

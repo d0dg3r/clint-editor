@@ -336,7 +336,7 @@ impl MainView {
         };
         transport.player.seek(self.playhead);
         if was_playing {
-            transport.player.play();
+            transport.player.resume();
         }
         cx.notify();
     }
@@ -568,6 +568,8 @@ impl MainView {
             return;
         };
         self.end_adjusting(window, cx);
+        // A drag that is under way cannot end its step while the editor is busy.
+        lock(&editor).end_step();
         self.busy = true;
         self.message = None;
         cx.notify();
