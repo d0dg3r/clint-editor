@@ -775,7 +775,7 @@ impl MainView {
         let playback = self
             .transport
             .as_ref()
-            .map(|transport| transport.controls(self.playhead, cx));
+            .map(|transport| transport.controls(self.playhead, self.layout.length, cx));
         div()
             .flex()
             .items_center()

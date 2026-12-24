@@ -52,9 +52,14 @@ impl Transport {
         self.player.set_film(film)
     }
 
-    /// The play button and where the playhead stands in the film.
-    pub fn controls(&self, position: Duration, cx: &mut Context<MainView>) -> impl IntoElement {
-        let length = self.player.length();
+    /// The play button and where the playhead stands in the film. The length is told: while
+    /// a clip is trimmed, the player holds a film without transitions, which is longer.
+    pub fn controls(
+        &self,
+        position: Duration,
+        length: Duration,
+        cx: &mut Context<MainView>,
+    ) -> impl IntoElement {
         let playing = self.player.is_playing() || self.dragging == Some(true);
         let label = if playing { t!("pause") } else { t!("play") };
         let play = Button::new("play")
