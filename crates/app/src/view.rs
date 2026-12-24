@@ -377,7 +377,6 @@ impl MainView {
             .child(div().flex_1())
             .child(undo)
             .child(redo)
-            .child(self.project_status(cx))
             .child(export)
     }
 
@@ -388,7 +387,12 @@ impl MainView {
             .tooltip(t!("delete_keys").into_owned())
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
-        div().flex().gap_2().child(delete)
+        div()
+            .flex()
+            .gap_2()
+            .child(delete)
+            .child(div().flex_1())
+            .child(self.project_status(cx))
     }
 }
 
