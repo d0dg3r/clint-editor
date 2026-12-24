@@ -134,15 +134,18 @@ impl Scale {
 
 /// What a clip is called on the strip and in the panel.
 pub fn clip_name(clip: &PlacedClip) -> String {
-    match &clip.kind {
+    kind_name(&clip.kind)
+}
+
+pub fn kind_name(kind: &ClipKind) -> String {
+    match kind {
         ClipKind::TitleCard(card) => match card.text.trim().lines().next() {
             Some(line) => line.to_owned(),
             None => t!("title_card").into_owned(),
         },
-        _ => clip
-            .source()
-            .map(crate::messages::file_name)
-            .unwrap_or_default(),
+        ClipKind::Video { source } | ClipKind::Photo { source } => {
+            crate::messages::file_name(source)
+        }
     }
 }
 

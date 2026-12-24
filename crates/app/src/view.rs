@@ -30,7 +30,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
+    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, RecentProject, SaveState,
+    SaveStatus,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -94,6 +95,8 @@ pub struct MainView {
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
     project: ProjectInfo,
+    /// The projects to go back to.
+    recent: Vec<RecentProject>,
     save: Option<SaveStatus>,
     ask_for_missing: bool,
     focus: FocusHandle,
@@ -121,7 +124,7 @@ enum Action {
     /// Continues where the user left off, with the app's data folder.
     Resume(PathBuf),
     Open(PathBuf),
-    OpenUnnamed,
+    NewProject,
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
@@ -145,6 +148,8 @@ struct Outcome {
     switched: bool,
     /// Files may be readable that were not before.
     found: bool,
+    /// The projects to go back to, if that may be others now.
+    recent: Option<Vec<RecentProject>>,
 }
 
 /// A button that stands out while it is the chosen one.
@@ -213,6 +218,7 @@ impl MainView {
             adjusting: false,
             export: None,
             project: ProjectInfo::default(),
+            recent: Vec::new(),
             save,
             ask_for_missing: true,
             focus,
@@ -315,7 +321,6 @@ impl MainView {
             self.can_redo = editor.can_redo();
             let project = ProjectInfo {
                 name: editor.project_name(),
-                has_unnamed: editor.has_unnamed_project(),
                 missing: editor.missing(),
             };
             (project, editor.film())
@@ -742,6 +747,9 @@ impl MainView {
             self.export = Some(bar);
         }
         self.message = outcome.message;
+        if let Some(recent) = outcome.recent {
+            self.recent = recent;
+        }
         // Names of clips mean nothing in another project.
         if outcome.switched {
             self.selection = None;
@@ -999,6 +1007,10 @@ impl MainView {
 fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut editor = lock(editor);
     let mut outcome = Outcome::default();
+    let renews_recent = matches!(
+        action,
+        Action::Resume(_) | Action::Open(_) | Action::NewProject | Action::SaveAs(_)
+    );
     let result = match action {
         Action::AddFiles { paths, playhead } => {
             report(editor.add_files(&paths, playhead), &mut outcome)
@@ -1010,23 +1022,23 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map(|_| outcome.found = true)
             .map_err(|error| messages::edit(&error)),
         Action::Resume(folder) => {
-            // Even if the last project cannot be opened, the unnamed one is.
+            // Even if the last project cannot be opened, a new one is.
             outcome.switched = true;
             editor.resume(&folder).map_err(|error| match error {
                 ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
                 error => messages::project(&error),
             })
         }
-        Action::Open(path) => editor
-            .open(&path)
-            .map(|()| outcome.switched = true)
-            .map_err(|error| messages::project(&error)),
-        Action::OpenUnnamed => {
-            let opened = editor.open_unnamed();
-            // A damaged one is set aside and an empty one is open instead.
+        Action::Open(path) => {
+            let opened = editor.open(&path);
+            // A damaged draft is set aside and an empty one is open instead.
             outcome.switched = matches!(opened, Ok(()) | Err(ProjectError::Damaged { .. }));
             opened.map_err(|error| messages::project(&error))
         }
+        Action::NewProject => editor
+            .new_project()
+            .map(|()| outcome.switched = true)
+            .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
         Action::Export {
             target,
@@ -1042,6 +1054,9 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map_err(|error| messages::project(&error)),
     };
     outcome.message = result.err();
+    if renews_recent {
+        outcome.recent = Some(editor.recent_projects());
+    }
     outcome
 }
 

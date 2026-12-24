@@ -17,6 +17,7 @@ mod playback;
 mod project;
 mod project_file;
 mod quality;
+mod recent;
 mod render;
 mod saver;
 mod sounds;
@@ -45,6 +46,7 @@ pub use project::{
     TitleCard,
 };
 pub use quality::PreviewQuality;
+pub use recent::RecentProject;
 pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};

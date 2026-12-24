@@ -591,6 +591,11 @@ impl Project {
             && self.overlays.is_empty()
     }
 
+    /// What the film begins with.
+    pub(crate) fn first_clip(&self) -> Option<&ClipKind> {
+        self.main_track.first().map(|clip| &clip.kind)
+    }
+
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
         let clips = self.main_track.iter().filter_map(|clip| clip.kind.source());

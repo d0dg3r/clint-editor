@@ -1,8 +1,10 @@
 //! The project in the window: its name and whether it is saved, opening and naming it, and
 //! the question where missing files are now.
 
+use super::strip::kind_name;
 use super::{Action, MainView, about};
 use crate::messages;
+use editor::RecentProject;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -15,16 +17,39 @@ const EXTENSION: &str = "clint";
 /// The narrowest window that shows the project's name beside the playback controls.
 const NAME_ROOM: Pixels = px(820.);
 
+/// How many projects to go back to are offered.
+pub(super) const RECENT: usize = 5;
+
+/// What a project to go back to is called: its name, or for a draft what it begins with.
+pub(super) fn recent_label(project: &RecentProject) -> String {
+    match (&project.name, &project.begins_with) {
+        (Some(name), _) => name.clone(),
+        (None, Some(kind)) => t!("draft_with", clip = kind_name(kind)).into_owned(),
+        (None, None) => t!("unnamed_project").into_owned(),
+    }
+}
+
+/// How long ago the project was changed.
+pub(super) fn recent_age(project: &RecentProject) -> String {
+    let minutes = project.changed.elapsed().unwrap_or_default().as_secs() / 60;
+    match minutes {
+        0 => t!("ago_now"),
+        1..60 => t!("ago_minutes", count = minutes),
+        60..1440 => t!("ago_hours", count = minutes / 60),
+        _ => t!("ago_days", count = minutes / 1440),
+    }
+    .into_owned()
+}
+
 /// What the window shows about the project, copied so that drawing never waits for the editor.
 #[derive(Default)]
 pub struct ProjectInfo {
     /// `None` for a project without a name.
     pub name: Option<String>,
-    pub has_unnamed: bool,
     pub missing: Vec<PathBuf>,
 }
 
-/// The app's data folder, where the project without a name is kept.
+/// The app's data folder, where the drafts are kept.
 pub fn data_folder() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join("clint"))
 }
@@ -37,6 +62,15 @@ impl MainView {
             window,
             cx,
         );
+    }
+
+    pub(super) fn open_recent(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.perform(async move { Ok(Some(Action::Open(path))) }, window, cx);
     }
 
     fn choose_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -115,8 +149,9 @@ impl MainView {
                 .child(messages::save_state(state))
         });
         let idle = !self.busy && self.editor.is_some();
-        let unnamed = self.project.name.is_none();
-        let has_unnamed = self.project.has_unnamed;
+        let recent: Vec<(String, PathBuf)> = (self.recent.iter().take(RECENT))
+            .map(|project| (recent_label(project), project.path.clone()))
+            .collect();
         let view = cx.entity();
         let menu = Button::new("project")
             .ghost()
@@ -127,24 +162,31 @@ impl MainView {
                     .listener_for(&view, |this, _, window, cx| this.choose_project(window, cx));
                 let save_as =
                     window.listener_for(&view, |this, _, window, cx| this.choose_name(window, cx));
-                let other = window.listener_for(&view, |this, _, window, cx| {
-                    this.perform(async { Ok(Some(Action::OpenUnnamed)) }, window, cx)
+                let new = window.listener_for(&view, |this, _, window, cx| {
+                    this.perform(async { Ok(Some(Action::NewProject)) }, window, cx)
                 });
-                let other_name = if has_unnamed {
-                    t!("unnamed_project_back")
-                } else {
-                    t!("new_project")
-                };
                 let item = |name: std::borrow::Cow<'_, str>| PopupMenuItem::new(name.into_owned());
-                menu.item(item(t!("open_project")).disabled(!idle).on_click(open))
-                    .item(item(t!("save_as")).disabled(!idle).on_click(save_as))
-                    // There is one project without a name, and it is the open one.
-                    .item(
-                        item(other_name)
-                            .disabled(!idle || (unnamed && !has_unnamed))
-                            .on_click(other),
+                let menu = menu
+                    .item(item(t!("new_project")).disabled(!idle).on_click(new))
+                    .item(item(t!("open_project")).disabled(!idle).on_click(open))
+                    .item(item(t!("save_as")).disabled(!idle).on_click(save_as));
+                let menu = if recent.is_empty() {
+                    menu
+                } else {
+                    menu.separator().label(t!("recent_projects").into_owned())
+                };
+                let menu = recent.iter().fold(menu, |menu, (label, path)| {
+                    let path = path.clone();
+                    let open = window.listener_for(&view, move |this, _, window, cx| {
+                        this.open_recent(path.clone(), window, cx)
+                    });
+                    menu.item(
+                        PopupMenuItem::new(label.clone())
+                            .disabled(!idle)
+                            .on_click(open),
                     )
-                    .separator()
+                });
+                menu.separator()
                     .item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
             });
         div()

@@ -1,16 +1,16 @@
 //! Which project the editor works on and where it is kept.
 //!
-//! A project without a name lives in the app's data folder, next to a note of the project
-//! that was open last.
+//! A draft, which is a project without a name, lives in the app's data folder, next to a note
+//! of the project that was open last.
 
 use crate::claim::{Claim, Taken};
 use crate::history::History;
 use crate::project::Project;
 use crate::project_file::{self, ReadError};
+use crate::recent::{self, draft, is_draft};
 use crate::{Editor, SaveState};
 use std::path::{Path, PathBuf, absolute};
 
-const UNNAMED: &str = "unnamed.clint";
 const LAST: &str = "last-project";
 
 /// Why a project was not opened or saved. No file was changed.
@@ -31,12 +31,11 @@ pub enum ProjectError {
     FileOfTheFilm {
         path: PathBuf,
     },
-    /// The project without a name could not be understood. It now lies at `kept`, and an
-    /// empty one is open.
+    /// The draft could not be understood. It now lies at `kept`, and an empty one is open.
     Damaged {
         kept: PathBuf,
     },
-    /// Another app has the project open. `path` is `None` for the project without a name.
+    /// Another app has the project open. `path` is `None` for a draft.
     InUse {
         path: Option<PathBuf>,
     },
@@ -62,7 +61,7 @@ impl std::fmt::Display for ProjectError {
                 write!(f, "{} is open elsewhere", path.display())
             }
             ProjectError::InUse { path: None } => {
-                write!(f, "the unnamed project is open elsewhere")
+                write!(f, "the draft is open elsewhere")
             }
             ProjectError::Unsaved => write!(f, "the open project is not saved"),
         }
@@ -72,21 +71,22 @@ impl std::fmt::Display for ProjectError {
 impl std::error::Error for ProjectError {}
 
 impl Editor {
-    /// Continues where the user left off: the project that was open last, or else the one
-    /// without a name in `data_folder`. From then on every change is saved.
+    /// Continues where the user left off: the project or draft in `data_folder` that was open
+    /// last. From then on every change is saved.
     ///
-    /// If the last project cannot be opened, the unnamed one is opened and the error is
-    /// returned. The next start tries the last project again. If another app has the
-    /// project open, this one starts with an empty film that has no file.
+    /// If it cannot be opened, or another app has it open, a new draft is and the error is
+    /// returned. The next start tries again.
     pub fn resume(&mut self, data_folder: &Path) -> Result<(), ProjectError> {
-        self.data_folder = Some(absolute(data_folder).unwrap_or(data_folder.to_owned()));
-        let last = std::fs::read_to_string(data_folder.join(LAST)).ok();
-        let Some(last) = last else {
-            return self.load_unnamed();
-        };
-        let opened = self.load(Path::new(&last));
-        if !matches!(opened, Ok(()) | Err(ProjectError::InUse { .. })) {
-            self.load_unnamed()?;
+        let folder = absolute(data_folder).unwrap_or(data_folder.to_owned());
+        self.data_folder = Some(folder.clone());
+        let last = std::fs::read_to_string(folder.join(LAST)).ok();
+        let last = last.map_or_else(|| draft(&folder, 1), |last| folder.join(last));
+        let opened = self.load(&last);
+        match opened {
+            Ok(()) => self.note_recent(),
+            // An empty one is open already.
+            Err(ProjectError::Damaged { .. }) => {}
+            Err(_) => self.new_draft(),
         }
         opened
     }
@@ -107,23 +107,26 @@ impl Editor {
     /// Opens another project. Missing originals do not stop this, see `missing`.
     pub fn open(&mut self, path: &Path) -> Result<(), ProjectError> {
         self.finish_saving()?;
-        self.load(path)?;
-        self.remember();
-        Ok(())
-    }
-
-    /// Goes to the project without a name: a new one, or the one left behind earlier.
-    pub fn open_unnamed(&mut self) -> Result<(), ProjectError> {
-        self.finish_saving()?;
-        let loaded = self.load_unnamed();
+        self.drop_empty_draft();
+        let loaded = self.load(path);
         if matches!(loaded, Ok(()) | Err(ProjectError::Damaged { .. })) {
             self.remember();
         }
         loaded
     }
 
-    /// Saves the project to `path` and keeps saving there. A project without a name moves;
-    /// a named one stays behind as it is.
+    /// Starts a new, empty draft. The project left behind stays as it is, see
+    /// `recent_projects`.
+    pub fn new_project(&mut self) -> Result<(), ProjectError> {
+        self.finish_saving()?;
+        self.drop_empty_draft();
+        self.new_draft();
+        self.remember();
+        Ok(())
+    }
+
+    /// Saves the project to `path` and keeps saving there. A draft moves; a named
+    /// project stays behind as it is.
     pub fn save_as(&mut self, path: &Path) -> Result<(), ProjectError> {
         let cannot_save = || ProjectError::CannotSave {
             path: path.to_owned(),
@@ -141,11 +144,8 @@ impl Editor {
                 eprintln!("cannot save {}: {error}", path.display());
                 cannot_save()
             })?;
-        let unnamed = self.unnamed();
-        if self.file == unnamed
-            && let Some(unnamed) = unnamed.filter(|unnamed| *unnamed != path)
-        {
-            let _ = std::fs::remove_file(unnamed);
+        if let Some(draft) = self.open_draft().filter(|draft| **draft != path) {
+            let _ = std::fs::remove_file(draft);
         }
         self.file = Some(path);
         self.claim = claim;
@@ -163,19 +163,13 @@ impl Editor {
             .any(|source| source == path || (file.is_some() && source.canonicalize().ok() == file))
     }
 
-    /// The name the user gave the project. `None` for the unnamed one.
+    /// The name the user gave the project. `None` for a draft.
     pub fn project_name(&self) -> Option<String> {
         let file = self.file.as_ref()?;
-        if Some(file) == self.unnamed().as_ref() {
+        if self.open_draft().is_some() {
             return None;
         }
         Some(file.file_stem()?.to_string_lossy().into_owned())
-    }
-
-    /// Whether `open_unnamed` leads back to work that was left there.
-    pub fn has_unnamed_project(&self) -> bool {
-        self.unnamed()
-            .is_some_and(|unnamed| Some(&unnamed) != self.file.as_ref() && unnamed.exists())
     }
 
     /// The originals that are not where the project says, in the order of their first use.
@@ -229,45 +223,51 @@ impl Editor {
         }
     }
 
-    fn unnamed(&self) -> Option<PathBuf> {
-        Some(self.data_folder.as_ref()?.join(UNNAMED))
+    fn is_draft(&self, path: &Path) -> bool {
+        (self.data_folder.as_ref()).is_some_and(|folder| is_draft(folder, path))
     }
 
-    fn load_unnamed(&mut self) -> Result<(), ProjectError> {
-        let unnamed = self.unnamed();
-        match &unnamed {
-            Some(path) if path.exists() => {
-                let damaged = matches!(project_file::read(path), Err(ReadError::Damaged));
-                if damaged {
-                    self.set_aside(path)
-                } else {
-                    self.load(path)
-                }
-            }
-            _ => {
-                let claim = match &unnamed {
-                    Some(path) => self.claim(path)?,
-                    None => None,
-                };
-                self.switch_to(Project::default(), unnamed, claim);
-                Ok(())
-            }
+    /// The file of the open project, if that is a draft.
+    fn open_draft(&self) -> Option<&PathBuf> {
+        self.file.as_ref().filter(|file| self.is_draft(file))
+    }
+
+    /// Goes to an empty draft of its own.
+    fn new_draft(&mut self) {
+        let free = self.data_folder.clone().and_then(|folder| {
+            (1..).find_map(|number| {
+                let path = draft(&folder, number);
+                // Another app may have one open that is not saved yet.
+                let claim = self.claim(&path).ok()?;
+                (!path.exists()).then_some((path, claim))
+            })
+        });
+        let (file, claim) = free.unzip();
+        self.switch_to(Project::default(), file, claim.flatten());
+    }
+
+    /// Before the open project is left: a draft with nothing in it is not kept.
+    fn drop_empty_draft(&self) {
+        if self.project.is_empty()
+            && let Some(draft) = self.open_draft()
+        {
+            let _ = std::fs::remove_file(draft);
         }
     }
 
-    /// Moves the damaged unnamed project out of the way, so that a new one can be made.
-    fn set_aside(&mut self, unnamed: &Path) -> Result<(), ProjectError> {
-        // Not while another app may be writing it.
-        let claim = self.claim(unnamed)?;
+    /// Moves a damaged draft out of the way, so that a new one can be made in its place.
+    fn set_aside(&mut self, draft: PathBuf, claim: Option<Claim>) -> Result<(), ProjectError> {
+        let stem = draft.file_stem().unwrap_or_default().to_string_lossy();
         let kept = (1..)
-            .map(|number| unnamed.with_file_name(format!("unnamed-damaged-{number}.clint")))
+            .map(|number| draft.with_file_name(format!("{stem}-damaged-{number}.clint")))
             .find(|kept| !kept.exists())
             .expect("there is a free number");
-        if let Err(error) = std::fs::rename(unnamed, &kept) {
-            eprintln!("cannot move {}: {error}", unnamed.display());
-            return self.load(unnamed);
+        if let Err(error) = std::fs::rename(&draft, &kept) {
+            eprintln!("cannot move {}: {error}", draft.display());
+            self.nothing_opened();
+            return Err(ProjectError::Unreadable { path: draft });
         }
-        self.switch_to(Project::default(), Some(unnamed.to_owned()), claim);
+        self.switch_to(Project::default(), Some(draft), claim);
         Err(ProjectError::Damaged { kept })
     }
 
@@ -278,7 +278,17 @@ impl Editor {
         let path = absolute(path).map_err(|_| unreadable())?;
         // Read only once no one else writes it.
         let claim = self.claim(&path)?;
-        let project = project_file::read(&path).map_err(|error| match error {
+        let is_draft = self.is_draft(&path);
+        if is_draft && !path.exists() {
+            // One that was left before there was anything in it.
+            self.switch_to(Project::default(), Some(path), claim);
+            return Ok(());
+        }
+        let project = project_file::read(&path);
+        if is_draft && matches!(project, Err(ReadError::Damaged)) {
+            return self.set_aside(path, claim);
+        }
+        let project = project.map_err(|error| match error {
             ReadError::Unreadable | ReadError::Damaged => unreadable(),
             ReadError::NewerVersion => ProjectError::NewerVersion { path: path.clone() },
         });
@@ -310,9 +320,8 @@ impl Editor {
         };
         Claim::take(data_folder, path, self.claim.as_ref()).map_err(|Taken| {
             self.nothing_opened();
-            let unnamed = self.unnamed().is_some_and(|unnamed| unnamed == path);
             ProjectError::InUse {
-                path: (!unnamed).then(|| path.to_owned()),
+                path: (!self.is_draft(path)).then(|| path.to_owned()),
             }
         })
     }
@@ -338,15 +347,17 @@ impl Editor {
 
     /// Notes which project to resume with.
     fn remember(&self) {
+        self.note_recent();
         let Some(folder) = &self.data_folder else {
             return;
         };
         let note = folder.join(LAST);
-        let named = self
-            .file
-            .as_ref()
-            .filter(|f| Some(*f) != self.unnamed().as_ref());
-        let result = match named.and_then(|file| file.to_str()) {
+        // A draft by its name alone, so that it is found when the data folder is moved.
+        let file = match self.open_draft() {
+            Some(draft) => draft.file_name().map(Path::new),
+            None => self.file.as_deref(),
+        };
+        let result = match file.and_then(Path::to_str) {
             Some(file) => project_file::replace(&note, file.as_bytes()),
             None => match std::fs::remove_file(&note) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
@@ -355,6 +366,15 @@ impl Editor {
         };
         if let Err(error) = result {
             eprintln!("cannot write {}: {error}", note.display());
+        }
+    }
+
+    /// Notes the open project among the recent ones. Drafts are found without a note.
+    fn note_recent(&self) {
+        if let (Some(folder), Some(file)) = (&self.data_folder, &self.file)
+            && !self.is_draft(file)
+        {
+            recent::note(folder, file);
         }
     }
 }
