@@ -3,6 +3,7 @@
 use super::Input;
 use super::decoder::{Decoder, Decoding, Devices};
 use super::frame::{Frame, Orientation};
+use super::heif;
 use crate::render::Size;
 use ffmpeg_sys_next as ff;
 use std::ffi::c_int;
@@ -21,7 +22,7 @@ const MAX_ERRORS: u32 = 100;
 
 /// A photo with a longer side is scaled down to this once: enough for a 4K film, and much
 /// quicker to draw.
-const LARGEST_PHOTO: u32 = 3840;
+pub(super) const LARGEST_PHOTO: u32 = 3840;
 
 /// Why a file cannot be used as a video or photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -69,6 +70,9 @@ impl Video {
         let input = Input::open(path).ok_or(OpenError::Unreadable)?;
         unsafe {
             let format = input.0;
+            if heif::is_heif(format) {
+                return Video::heif(input);
+            }
             let index = ff::av_find_best_stream(
                 format,
                 ff::AVMediaType::AVMEDIA_TYPE_VIDEO,
@@ -89,10 +93,6 @@ impl Video {
                 } else {
                     OpenError::NoVideo
                 });
-            }
-            // Phones store HEIC photos in tiles, of which FFmpeg would show only one.
-            if is_tiled_photo(format) {
-                return Err(OpenError::UnsupportedCodec);
             }
             let stream = &**(*format).streams.add(index as usize);
             let mut photo = is_still_picture(format);
@@ -141,6 +141,25 @@ impl Video {
         }
     }
 
+    /// A HEIC or AVIF photo. It is decoded at once, so that a damaged one is noticed.
+    fn heif(input: Input) -> Result<Video, OpenError> {
+        let photo = heif::read(&input)?;
+        Ok(Video {
+            input,
+            decoder: photo.decoder,
+            packet: unsafe { ff::av_packet_alloc() },
+            stream: photo.stream,
+            unit: 1.0,
+            start: 0,
+            length: Duration::ZERO,
+            orientation: photo.orientation,
+            current: None,
+            ahead: None,
+            photo: true,
+            still: Some(photo.frame),
+        })
+    }
+
     /// Whether this is a photo rather than a video.
     pub fn is_photo(&self) -> bool {
         self.photo
@@ -167,6 +186,27 @@ impl Video {
     /// The size the picture is meant to be seen in: with square pixels and the right way up.
     /// For a photo this is known only once it has been decoded.
     pub fn shape(&self) -> Size {
+        // A decoded photo is asked itself: a tiled one is larger than its stream says.
+        let (width, height, aspect) = match &self.still {
+            Some(picture) => {
+                let (width, height) = picture.size();
+                (width, height, f64::from(picture.pixel_aspect()))
+            }
+            None => self.stream_shape(),
+        };
+        let size = Size {
+            width: (f64::from(width) * aspect).round().max(1.0) as u32,
+            height: height.max(1),
+        };
+        if self.orientation.swaps_sides() {
+            size.turned()
+        } else {
+            size
+        }
+    }
+
+    /// Width, height and width of a pixel per height, as the file says for its stream.
+    fn stream_shape(&self) -> (u32, u32, f64) {
         let (width, height, aspect) = unsafe {
             let format = self.input.0;
             let stream = *(*format).streams.add(self.stream as usize);
@@ -179,15 +219,7 @@ impl Video {
         } else {
             1.0
         };
-        let size = Size {
-            width: (f64::from(width) * aspect).round().max(1.0) as u32,
-            height: height.max(1) as u32,
-        };
-        if self.orientation.swaps_sides() {
-            size.turned()
-        } else {
-            size
-        }
+        (width.max(0) as u32, height.max(0) as u32, aspect)
     }
 
     /// The name of the way to the graphics card, if it decodes this video.
@@ -376,18 +408,6 @@ fn is_text(codec: ff::AVCodecID) -> bool {
         codec,
         AV_CODEC_ID_ANSI | AV_CODEC_ID_BINTEXT | AV_CODEC_ID_XBIN | AV_CODEC_ID_IDF
     )
-}
-
-/// HEIF and AVIF photos are files of the MP4 family and say so in their first bytes.
-unsafe fn is_tiled_photo(format: *const ff::AVFormatContext) -> bool {
-    let brand = unsafe {
-        let entry = ff::av_dict_get((*format).metadata, c"major_brand".as_ptr(), null(), 0);
-        if entry.is_null() {
-            return false;
-        }
-        std::ffi::CStr::from_ptr((*entry).value).to_bytes()
-    };
-    matches!(brand, b"heic" | b"heix" | b"heif" | b"mif1" | b"avif")
 }
 
 /// Photos open as videos of one picture, in the formats `image2` and `..._pipe`.
