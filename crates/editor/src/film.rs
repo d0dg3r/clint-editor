@@ -1,0 +1,292 @@
+//! A film as it is at one moment, and its pictures and sound in any order.
+//! Preview and export both read the film through here.
+
+use crate::PictureError;
+use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::media::decoder::{Decoding, Devices};
+use crate::media::video::Video;
+use crate::project::{ClipId, Layout, PlacedClip};
+use crate::render::{Picture, Renderer, Size};
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// Pictures per second of every film.
+pub const FRAME_RATE: u32 = 30;
+
+/// Times this close to a cut count as after it, so that rounding does not move cuts.
+const SLACK: Duration = Duration::from_micros(500);
+
+/// A clip that begins within this time is opened before it is needed.
+const OPEN_AHEAD: Duration = Duration::from_secs(1);
+
+/// What all readers of a film share.
+pub(crate) struct Machine {
+    pub renderer: Arc<Renderer>,
+    pub devices: Mutex<Devices>,
+    pub decoding: Decoding,
+}
+
+/// The film at one moment. Later edits do not change it, so it can be read on any thread.
+#[derive(Clone)]
+pub struct Film {
+    pub(crate) layout: Arc<Layout>,
+    pub(crate) machine: Arc<Machine>,
+}
+
+/// Why there is no sound for a part of the film.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoundError {
+    /// The file that can no longer be opened.
+    pub path: PathBuf,
+}
+
+impl std::fmt::Display for SoundError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "cannot read the sound of {}", self.path.display())
+    }
+}
+
+impl std::error::Error for SoundError {}
+
+impl Film {
+    pub fn layout(&self) -> &Layout {
+        &self.layout
+    }
+
+    pub fn length(&self) -> Duration {
+        self.layout.length
+    }
+
+    /// How many pictures the film has.
+    pub fn frames(&self) -> u64 {
+        let nanos = self.length().saturating_sub(SLACK).as_nanos();
+        (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
+    }
+
+    /// The film time of picture number `frame`, counted from zero.
+    pub fn frame_time(frame: u64) -> Duration {
+        Duration::from_nanos(frame * 1_000_000_000 / u64::from(FRAME_RATE))
+    }
+
+    /// The number of the picture that is shown at `time`.
+    pub fn frame_of(time: Duration) -> u64 {
+        ((time + SLACK).as_nanos() * u128::from(FRAME_RATE) / 1_000_000_000) as u64
+    }
+
+    /// How many samples per channel the film's sound has.
+    pub fn samples(&self) -> u64 {
+        sample_of(self.length())
+    }
+
+    /// The pictures of the film in `size`, with their own decoders.
+    pub fn pictures(&self, size: Size) -> Pictures {
+        Pictures {
+            film: self.clone(),
+            size,
+            videos: HashMap::new(),
+        }
+    }
+
+    /// The mixed sound of the film, independent of any output device.
+    pub fn sound(&self) -> SoundMix {
+        SoundMix {
+            film: self.clone(),
+            audios: HashMap::new(),
+        }
+    }
+
+    fn clip_at(&self, time: Duration) -> Option<usize> {
+        let time = time + SLACK;
+        self.layout
+            .clips
+            .iter()
+            .position(|clip| time >= clip.start && time < clip.start + clip.length)
+    }
+}
+
+/// The number of the sample at a film time.
+pub(crate) fn sample_of(time: Duration) -> u64 {
+    ((time.as_nanos() * u128::from(SAMPLE_RATE) + 500_000_000) / 1_000_000_000) as u64
+}
+
+/// Composes pictures of a film. Times that go forwards are the fast case.
+pub struct Pictures {
+    film: Film,
+    size: Size,
+    videos: HashMap<ClipId, (PathBuf, Video)>,
+}
+
+impl Pictures {
+    pub fn film(&self) -> &Film {
+        &self.film
+    }
+
+    /// Replaces the film, keeping the decoders of clips that are still in it.
+    pub fn set_film(&mut self, film: Film) {
+        self.videos.retain(|id, (source, _)| {
+            film.layout
+                .clips
+                .iter()
+                .any(|clip| clip.id == *id && clip.source == *source)
+        });
+        self.film = film;
+    }
+
+    pub(crate) fn size(&self) -> Size {
+        self.size
+    }
+
+    pub fn set_size(&mut self, size: Size) {
+        self.size = size;
+    }
+
+    /// Picture number `frame` of the film. Black where there is no clip.
+    pub fn frame(&mut self, frame: u64) -> Result<Picture, PictureError> {
+        self.at(Film::frame_time(frame))
+    }
+
+    /// The picture shown at a film time.
+    pub fn at(&mut self, time: Duration) -> Result<Picture, PictureError> {
+        self.compose(time, false)
+    }
+
+    /// The key frame at or before a film time: quick to reach, for dragging the playhead.
+    pub fn key_frame_at(&mut self, time: Duration) -> Result<Picture, PictureError> {
+        self.compose(time, true)
+    }
+
+    /// Opens the video that follows soon after `time`, so that the cut does not stall.
+    pub fn prepare(&mut self, time: Duration) {
+        let next = self
+            .film
+            .layout
+            .clips
+            .iter()
+            .find(|clip| clip.start > time && clip.start <= time + OPEN_AHEAD);
+        if let Some(clip) = next.cloned()
+            && !self.videos.contains_key(&clip.id)
+            && let Ok(video) = self.open(&clip)
+        {
+            // Reading the first picture now also warms up the decoder.
+            let mut video = video;
+            video.frame_at(Duration::ZERO);
+            self.videos.insert(clip.id, (clip.source, video));
+        }
+    }
+
+    /// Keeps a video that was already opened for `clip`.
+    pub(crate) fn keep(&mut self, clip: ClipId, source: PathBuf, video: Video) {
+        self.videos.insert(clip, (source, video));
+    }
+
+    fn open(&self, clip: &PlacedClip) -> Result<Video, PictureError> {
+        let machine = &self.film.machine;
+        let mut devices = machine
+            .devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Video::open(&clip.source, machine.decoding, &mut devices).map_err(|_| {
+            PictureError::CannotDecode {
+                path: clip.source.clone(),
+            }
+        })
+    }
+
+    fn compose(&mut self, time: Duration, key_frame: bool) -> Result<Picture, PictureError> {
+        let layout = self.film.layout.clone();
+        let index = self.film.clip_at(time);
+        // Decoders cost memory, on the graphics card too: keep this clip's and the next.
+        if let Some(index) = index {
+            self.videos.retain(|id, _| {
+                layout.clips[index..]
+                    .iter()
+                    .take(2)
+                    .any(|clip| clip.id == *id)
+            });
+        }
+        let mut hardware_decoder = None;
+        let source = match index.map(|index| &layout.clips[index]) {
+            Some(clip) => {
+                if !self.videos.contains_key(&clip.id) {
+                    let video = self.open(clip)?;
+                    self.videos.insert(clip.id, (clip.source.clone(), video));
+                }
+                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                let local = time.saturating_sub(clip.start);
+                let frame = if key_frame {
+                    video.key_frame_at(local)
+                } else {
+                    video.frame_at(local)
+                };
+                let frame = frame
+                    .and_then(|frame| frame.into_renderable())
+                    .ok_or_else(|| PictureError::CannotDecode {
+                        path: clip.source.clone(),
+                    })?;
+                hardware_decoder = video.hardware();
+                Some((frame, video.orientation()))
+            }
+            None => None,
+        };
+        let source = source
+            .as_ref()
+            .map(|(frame, orientation)| (frame, *orientation));
+        let picture = self
+            .film
+            .machine
+            .renderer
+            .compose([0, 0, 0], source, &[], self.size)
+            .map_err(PictureError::Render)?;
+        Ok(Picture {
+            hardware_decoder,
+            ..picture
+        })
+    }
+}
+
+/// Mixes the sound of a film. Stretches that follow each other are the fast case.
+pub struct SoundMix {
+    film: Film,
+    /// `None` for a file without sound.
+    audios: HashMap<ClipId, Option<Audio>>,
+}
+
+impl SoundMix {
+    /// Fills `out` with the sound from sample number `start` on: 48 kHz, left and right
+    /// taking turns. Silent where there is no sound, also past the end of the film.
+    pub fn read(&mut self, start: u64, out: &mut [f32]) -> Result<(), SoundError> {
+        out.fill(0.0);
+        let end = start + (out.len() / CHANNELS) as u64;
+        let layout = self.film.layout.clone();
+        let mut heard = Vec::new();
+        for clip in &layout.clips {
+            let from = sample_of(clip.start);
+            let to = sample_of(clip.start + clip.length);
+            if to <= start || from >= end {
+                continue;
+            }
+            heard.push(clip.id);
+            if let Entry::Vacant(entry) = self.audios.entry(clip.id) {
+                let audio = Audio::open(&clip.source);
+                // A missing file is an error, a file without sound is not.
+                if audio.is_none() && !clip.source.is_file() {
+                    return Err(SoundError {
+                        path: clip.source.clone(),
+                    });
+                }
+                entry.insert(audio);
+            }
+            if let Some(Some(audio)) = self.audios.get_mut(&clip.id) {
+                let begin = from.max(start);
+                let part =
+                    (begin - start) as usize * CHANNELS..(to.min(end) - start) as usize * CHANNELS;
+                audio.add((begin - from) as i64, &mut out[part]);
+            }
+        }
+        self.audios.retain(|id, _| heard.contains(id));
+        Ok(())
+    }
+}

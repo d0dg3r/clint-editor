@@ -82,6 +82,12 @@ impl Frame {
         Frame(unsafe { ff::av_frame_alloc() })
     }
 
+    /// Another reference to the same picture; no pixels are copied.
+    pub(super) fn share(&self) -> Option<Frame> {
+        let copy = unsafe { ff::av_frame_clone(self.0) };
+        (!copy.is_null()).then(|| Frame(copy))
+    }
+
     pub(super) fn as_mut_ptr(&mut self) -> *mut ff::AVFrame {
         self.0
     }

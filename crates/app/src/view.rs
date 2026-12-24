@@ -8,8 +8,9 @@ mod preview;
 mod project;
 mod strip;
 
+use crate::export::{self, ExportBar};
 use crate::{messages, theme};
-use editor::{Edit, Editor, Item, Layout, SaveState, SaveStatus};
+use editor::{Edit, Editor, ExportJob, Item, Layout, SaveState, SaveStatus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
@@ -37,6 +38,8 @@ pub struct MainView {
     message: Option<String>,
     /// An action is being carried out.
     busy: bool,
+    /// The export that runs or has just ended.
+    export: Option<Entity<ExportBar>>,
     project: ProjectInfo,
     save: Option<SaveStatus>,
     ask_for_missing: bool,
@@ -56,6 +59,7 @@ enum Action {
     Open(PathBuf),
     OpenUnnamed,
     SaveAs(PathBuf),
+    Export(PathBuf),
     Relocate {
         from: PathBuf,
         to: PathBuf,
@@ -66,6 +70,8 @@ enum Action {
 #[derive(Default)]
 struct Outcome {
     message: Option<String>,
+    /// An export that is ready to run, and its target.
+    export: Option<(ExportJob, PathBuf)>,
     added: Option<Item>,
     /// Another project is open now.
     switched: bool,
@@ -101,6 +107,7 @@ impl MainView {
             strip,
             message,
             busy: false,
+            export: None,
             project: ProjectInfo::default(),
             save,
             ask_for_missing: true,
@@ -280,7 +287,36 @@ impl MainView {
         .detach();
     }
 
+    fn export_film(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The editor refuses too, but the user need not choose a file name first.
+        if !self.project.missing.is_empty() {
+            self.message = Some(messages::missing_for_export(&self.project.missing));
+            self.ask_for_missing = true;
+            cx.notify();
+            return;
+        }
+        let name = self.project.name.clone();
+        let chosen = export::choose_target(
+            &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
+            cx,
+        );
+        self.perform(
+            async move { Ok(chosen.await.transpose()?.map(Action::Export)) },
+            window,
+            cx,
+        );
+    }
+
     fn take(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((job, target)) = outcome.export {
+            let bar = cx.new(|cx| ExportBar::start(job, target, cx));
+            cx.subscribe(&bar, |this, _, _: &export::Closed, cx| {
+                this.export = None;
+                cx.notify();
+            })
+            .detach();
+            self.export = Some(bar);
+        }
         self.message = outcome.message;
         // Names of clips mean nothing in another project.
         if outcome.switched {
@@ -324,6 +360,14 @@ impl MainView {
             .tooltip(t!("redo_keys").into_owned())
             .disabled(!idle || !self.can_redo)
             .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx)));
+        let exporting = self
+            .export
+            .as_ref()
+            .is_some_and(|bar| bar.read(cx).running());
+        let export = Button::new("export")
+            .label(t!("export_film").into_owned())
+            .disabled(!idle || exporting || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.export_film(window, cx)));
         div()
             .flex()
             .flex_wrap()
@@ -333,7 +377,7 @@ impl MainView {
             .child(div().flex_1())
             .child(undo)
             .child(redo)
-            .child(self.project_status(cx))
+            .child(export)
     }
 
     /// The actions between the preview and the film strip.
@@ -343,7 +387,12 @@ impl MainView {
             .tooltip(t!("delete_keys").into_owned())
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
-        div().flex().gap_2().child(delete)
+        div()
+            .flex()
+            .gap_2()
+            .child(delete)
+            .child(div().flex_1())
+            .child(self.project_status(cx))
     }
 }
 
@@ -374,6 +423,11 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .open_unnamed()
             .map(|()| outcome.switched = true)
             .map_err(|error| messages::project(&error)),
+        // Only copies the film: it is written without holding the editor.
+        Action::Export(target) => {
+            outcome.export = Some((editor.export(&target), target));
+            Ok(())
+        }
         Action::SaveAs(path) => editor
             .save_as(&path)
             .map_err(|error| messages::project(&error)),
@@ -429,5 +483,6 @@ impl Render for MainView {
                     .or_else(|| self.preview.error.clone())
                     .map(|message| div().child(message)),
             )
+            .children(self.export.clone())
     }
 }
