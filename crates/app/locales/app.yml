@@ -198,7 +198,7 @@ close_unsaved_title:
   de: Deine Arbeit ist nicht gespeichert
 close_unsaved_text:
   en: The latest changes could not be saved. Stay and use "Save as" to keep them, or close and lose them.
-  de: Die letzten Änderungen konnten nicht gespeichert werden. Bleib hier und sichere sie mit „Speichern unter“, oder schließe und verliere sie.
+  de: Die letzten Änderungen konnten nicht gespeichert werden. Bleib hier und wähle „Speichern unter“, sonst gehen sie verloren.
 close_stay:
   en: Stay
   de: Hier bleiben
