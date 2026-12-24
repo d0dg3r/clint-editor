@@ -831,10 +831,12 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .open(&path)
             .map(|()| outcome.switched = true)
             .map_err(|error| messages::project(&error)),
-        Action::OpenUnnamed => editor
-            .open_unnamed()
-            .map(|()| outcome.switched = true)
-            .map_err(|error| messages::project(&error)),
+        Action::OpenUnnamed => {
+            let opened = editor.open_unnamed();
+            // A damaged one is set aside and an empty one is open instead.
+            outcome.switched = matches!(opened, Ok(()) | Err(ProjectError::Damaged { .. }));
+            opened.map_err(|error| messages::project(&error))
+        }
         // Only copies the film: it is written without holding the editor.
         Action::Export {
             target,

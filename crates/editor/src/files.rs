@@ -31,6 +31,11 @@ pub enum ProjectError {
     FileOfTheFilm {
         path: PathBuf,
     },
+    /// The project without a name could not be understood. It now lies at `kept`, and an
+    /// empty one is open.
+    Damaged {
+        kept: PathBuf,
+    },
     /// Another app has the project open. `path` is `None` for the project without a name.
     InUse {
         path: Option<PathBuf>,
@@ -49,6 +54,9 @@ impl std::fmt::Display for ProjectError {
             ProjectError::CannotSave { path } => write!(f, "cannot save {}", path.display()),
             ProjectError::FileOfTheFilm { path } => {
                 write!(f, "{} is a file of the film", path.display())
+            }
+            ProjectError::Damaged { kept } => {
+                write!(f, "the damaged project is now {}", kept.display())
             }
             ProjectError::InUse { path: Some(path) } => {
                 write!(f, "{} is open elsewhere", path.display())
@@ -107,9 +115,11 @@ impl Editor {
     /// Goes to the project without a name: a new one, or the one left behind earlier.
     pub fn open_unnamed(&mut self) -> Result<(), ProjectError> {
         self.finish_saving()?;
-        self.load_unnamed()?;
-        self.remember();
-        Ok(())
+        let loaded = self.load_unnamed();
+        if matches!(loaded, Ok(()) | Err(ProjectError::Damaged { .. })) {
+            self.remember();
+        }
+        loaded
     }
 
     /// Saves the project to `path` and keeps saving there. A project without a name moves;
@@ -209,7 +219,14 @@ impl Editor {
     fn load_unnamed(&mut self) -> Result<(), ProjectError> {
         let unnamed = self.unnamed();
         match &unnamed {
-            Some(path) if path.exists() => self.load(path),
+            Some(path) if path.exists() => {
+                let damaged = matches!(project_file::read(path), Err(ReadError::Damaged));
+                if damaged {
+                    self.set_aside(path)
+                } else {
+                    self.load(path)
+                }
+            }
             _ => {
                 let claim = match &unnamed {
                     Some(path) => self.claim(path)?,
@@ -221,6 +238,22 @@ impl Editor {
         }
     }
 
+    /// Moves the damaged unnamed project out of the way, so that a new one can be made.
+    fn set_aside(&mut self, unnamed: &Path) -> Result<(), ProjectError> {
+        // Not while another app may be writing it.
+        let claim = self.claim(unnamed)?;
+        let kept = (1..)
+            .map(|number| unnamed.with_file_name(format!("unnamed-damaged-{number}.clint")))
+            .find(|kept| !kept.exists())
+            .expect("there is a free number");
+        if let Err(error) = std::fs::rename(unnamed, &kept) {
+            eprintln!("cannot move {}: {error}", unnamed.display());
+            return self.load(unnamed);
+        }
+        self.switch_to(Project::default(), Some(unnamed.to_owned()), claim);
+        Err(ProjectError::Damaged { kept })
+    }
+
     fn load(&mut self, path: &Path) -> Result<(), ProjectError> {
         let unreadable = || ProjectError::Unreadable {
             path: path.to_owned(),
@@ -229,7 +262,7 @@ impl Editor {
         // Read only once no one else writes it.
         let claim = self.claim(&path)?;
         let project = project_file::read(&path).map_err(|error| match error {
-            ReadError::Unreadable => unreadable(),
+            ReadError::Unreadable | ReadError::Damaged => unreadable(),
             ReadError::NewerVersion => ProjectError::NewerVersion { path: path.clone() },
         });
         match project {

@@ -78,6 +78,9 @@ pub fn project(error: &ProjectError) -> String {
         ProjectError::FileOfTheFilm { path } => {
             t!("error_file_of_the_film", file = file_name(path))
         }
+        ProjectError::Damaged { kept } => {
+            t!("error_project_damaged", file = kept.display())
+        }
         ProjectError::InUse { path: Some(path) } => {
             t!("error_in_use", file = file_name(path))
         }

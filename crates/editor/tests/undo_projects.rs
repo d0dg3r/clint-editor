@@ -25,6 +25,14 @@ fn started(data: &Path) -> Editor {
     editor
 }
 
+/// What a restart would find now. Read from a copy: the first app still has the project.
+fn saved_clips(data: &Path) -> usize {
+    let copy = data.with_file_name("copy");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(data.join("unnamed.clint"), copy.join("unnamed.clint")).unwrap();
+    started(&copy).layout().clips.len()
+}
+
 #[test]
 fn undo_and_redo_are_saved() {
     let dir = common::folder("undo_saved");
@@ -36,11 +44,11 @@ fn undo_and_redo_are_saved() {
 
     editor.undo();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
-    assert_eq!(started(&data).layout().clips.len(), 1);
+    assert_eq!(saved_clips(&data), 1);
 
     editor.redo();
     assert_eq!(editor.save_status().wait(), SaveState::Saved);
-    assert_eq!(started(&data).layout().clips.len(), 2);
+    assert_eq!(saved_clips(&data), 2);
 }
 
 #[test]

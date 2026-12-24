@@ -599,3 +599,49 @@ fn a_second_app_leaves_the_named_project_of_the_first_alone() {
     drop(second);
     assert_eq!(started(&data).project_name().as_deref(), Some("Summer"));
 }
+
+#[test]
+fn a_damaged_unnamed_project_is_set_aside_and_a_new_one_works() {
+    let dir = common::folder("damaged_unnamed");
+    let data = dir.join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("unnamed.clint"), "{ half a fi").unwrap();
+    let kept = data.join("unnamed-damaged-1.clint");
+
+    let mut editor = Editor::new().unwrap();
+    let resumed = editor.resume(&data);
+
+    assert_eq!(resumed, Err(ProjectError::Damaged { kept: kept.clone() }));
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ half a fi");
+    editor.apply(title_card()).unwrap();
+    assert_eq!(editor.save_status().wait(), SaveState::Saved);
+    drop(editor);
+    assert_eq!(started(&data).layout().clips.len(), 1);
+
+    // A second one does not replace the first.
+    std::fs::write(data.join("unnamed.clint"), "again").unwrap();
+    let second = data.join("unnamed-damaged-2.clint");
+    assert_eq!(
+        Editor::new().unwrap().resume(&data),
+        Err(ProjectError::Damaged { kept: second })
+    );
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), "{ half a fi");
+}
+
+/// Some network drives cannot make a folder durable, although the file is saved.
+#[cfg(unix)]
+#[test]
+fn a_save_stands_although_its_folder_cannot_be_synced() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = common::folder("unsyncable");
+    let folder = dir.join("drive");
+    std::fs::create_dir(&folder).unwrap();
+    // Files can be written there, but the folder cannot be opened to sync it.
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let mut editor = Editor::new().unwrap();
+
+    let saved = editor.save_as(&folder.join("film.clint"));
+
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(saved, Ok(()));
+}

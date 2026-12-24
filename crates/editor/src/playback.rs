@@ -518,7 +518,10 @@ impl SoundFeed {
             *out = sample;
         }
         state.pulled += count;
-        if count > 0 || state.pulled >= state.film.samples() {
+        // Once all is pulled, the clock runs on from the last samples; asking for more
+        // must not set it back.
+        let all = state.pulled >= state.film.samples();
+        if count > 0 || (all && state.last_pull.is_none()) {
             state.last_pull = Some((Instant::now(), count, latency));
         }
         drop(state);
