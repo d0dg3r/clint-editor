@@ -18,7 +18,7 @@ use editor::{Edit, Editor, ExportJob, Item, Layout, SaveState, SaveStatus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
-use keys::{DeleteSelected, Deselect, Redo, TogglePlay, Undo};
+use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo};
 use project::ProjectInfo;
 use rust_i18n::t;
 use std::path::PathBuf;
@@ -61,8 +61,8 @@ pub struct MainView {
 
 /// Something the user wants done that reads files, and so takes a while.
 enum Action {
-    /// Puts videos behind the clip at the playhead, one after the other.
-    InsertVideos {
+    /// Puts videos and photos behind the clip at the playhead, one after the other.
+    AddFiles {
         paths: Vec<PathBuf>,
         playhead: Duration,
     },
@@ -151,7 +151,7 @@ impl MainView {
             let paths = measure.videos.clone();
             let playhead = Duration::ZERO;
             this.perform(
-                async move { Ok(Some(Action::InsertVideos { paths, playhead })) },
+                async move { Ok(Some(Action::AddFiles { paths, playhead })) },
                 window,
                 cx,
             );
@@ -374,6 +374,19 @@ impl MainView {
         }
     }
 
+    /// Cuts the clip at the playhead in two. With a clip selected, the second part is then.
+    fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout.clips.is_empty() {
+            return;
+        }
+        let at = self.playhead;
+        match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
+            Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            _ => {}
+        }
+    }
+
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit(window, cx, Editor::undo);
     }
@@ -410,13 +423,13 @@ impl MainView {
         .detach();
     }
 
-    fn choose_videos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let playhead = self.playhead;
         let chosen = project::choose_files(cx);
         self.perform(
             async move {
                 let paths = chosen.await?;
-                Ok((!paths.is_empty()).then_some(Action::InsertVideos { paths, playhead }))
+                Ok((!paths.is_empty()).then_some(Action::AddFiles { paths, playhead }))
             },
             window,
             cx,
@@ -533,7 +546,7 @@ impl MainView {
             .label(t!("add_video").into_owned())
             .loading(self.busy)
             .disabled(!idle)
-            .on_click(cx.listener(|this, _, window, cx| this.choose_videos(window, cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let title_card = Button::new("add-title-card")
             .label(t!("add_title_card").into_owned())
             .disabled(!idle)
@@ -576,6 +589,11 @@ impl MainView {
             .tooltip(t!("delete_keys").into_owned())
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
+        let split = Button::new("split")
+            .label(t!("split").into_owned())
+            .tooltip(t!("split_keys").into_owned())
+            .disabled(self.busy || self.layout.clips.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
         let playback = self
             .transport
             .as_ref()
@@ -585,6 +603,7 @@ impl MainView {
             .items_center()
             .gap_3()
             .children(playback)
+            .child(split)
             .child(delete)
             .child(div().flex_1())
             .child(self.project_status(cx))
@@ -595,8 +614,16 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut editor = lock(editor);
     let mut outcome = Outcome::default();
     let result = match action {
-        Action::InsertVideos { paths, playhead } => {
-            insert_videos(&mut editor, paths, playhead, &mut outcome)
+        Action::AddFiles { paths, playhead } => {
+            let added = editor.add_files(&paths, playhead);
+            // The first is selected.
+            outcome.added = added.items.first().copied();
+            let problems: Vec<String> = added.refused.iter().map(messages::edit).collect();
+            if problems.is_empty() {
+                Ok(())
+            } else {
+                Err(problems.join("\n"))
+            }
         }
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
@@ -630,40 +657,6 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     outcome
 }
 
-/// Those that can be added are, whatever happens to the others. Undo takes them all out.
-fn insert_videos(
-    editor: &mut Editor,
-    paths: Vec<PathBuf>,
-    mut playhead: Duration,
-    outcome: &mut Outcome,
-) -> Result<(), String> {
-    let mut problems = Vec::new();
-    editor.begin_step();
-    for path in paths {
-        match editor.apply(Edit::InsertVideo { path, playhead }) {
-            Ok(added) => {
-                // The first is selected; the next one goes behind this one.
-                outcome.added = outcome.added.or(added);
-                let layout = editor.layout();
-                if let Some(clip) = layout
-                    .clips
-                    .iter()
-                    .find(|clip| Some(Item::Clip(clip.id)) == added)
-                {
-                    playhead = clip.start;
-                }
-            }
-            Err(error) => problems.push(messages::edit(&error)),
-        }
-    }
-    editor.end_step();
-    if problems.is_empty() {
-        Ok(())
-    } else {
-        Err(problems.join("\n"))
-    }
-}
-
 /// A panic in an earlier task must not lock the user out of the film.
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
@@ -692,6 +685,7 @@ impl Render for MainView {
                     this.delete_selected(window, cx)
                 }),
             )
+            .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
@@ -709,7 +703,7 @@ impl Render for MainView {
             .children(self.missing_files(cx))
             .child(middle)
             .child(self.controls(cx))
-            .child(self.film_strip(window, cx))
+            .child(self.film_area(window, cx))
             .children(
                 self.message
                     .clone()

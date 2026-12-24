@@ -4,7 +4,7 @@ use super::panel::Section;
 use super::strip::seconds;
 use super::{MainView, lock};
 use crate::messages;
-use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
+use editor::{ClipId, ClipKind, Edit, PlacedClip, SHOWN_LENGTH, TextStyle, TitleCard};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -22,8 +22,9 @@ const BACKGROUNDS: [[u8; 3]; 6] = [
     [0xc7, 0x9a, 0x3b],
     [0x16, 0x1a, 0x1d],
 ];
-/// What the length slider offers, in seconds.
-const LENGTHS: (f32, f32, f32) = (1.0, 30.0, 0.5);
+/// The shortest length the slider offers and its steps, in seconds.
+const SHORTEST: f32 = 1.0;
+const STEP: f32 = 0.5;
 
 /// The controls of the panel that keep a state of their own.
 pub struct TitleCardControls {
@@ -39,8 +40,8 @@ pub struct TitleCardControls {
 impl TitleCardControls {
     pub fn new(window: &mut Window, cx: &mut Context<MainView>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6));
-        let (min, max, step) = LENGTHS;
-        let length = cx.new(|_| SliderState::new().min(min).max(max).step(step));
+        let longest = SHOWN_LENGTH.end().as_secs_f32();
+        let length = cx.new(|_| SliderState::new().min(SHORTEST).max(longest).step(STEP));
         let events = [
             cx.subscribe_in(&text, window, |this, text, event, window, cx| match event {
                 InputEvent::Change => {

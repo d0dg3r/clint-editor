@@ -3,7 +3,7 @@
 mod common;
 
 use common::{assert_colour, assert_matches_reference, colour_at};
-use editor::{ClipId, ClipKind, Edit, Editor, Item, Picture, Size, TextStyle, TitleCard};
+use editor::{ClipId, ClipKind, Edge, Edit, Editor, Item, Picture, Size, TextStyle, TitleCard};
 use std::time::Duration;
 
 const PREVIEW: Size = Size {
@@ -137,7 +137,7 @@ fn the_length_of_a_title_card_can_be_set() {
     assert_eq!(set(&mut editor, seconds(7.5)), (seconds(7.5), seconds(7.5)));
     // Never so short that it cannot be seen or so long that it is a mistake.
     assert_eq!(set(&mut editor, Duration::ZERO).0, seconds(0.2));
-    assert_eq!(set(&mut editor, seconds(1e9)).0, seconds(3600.0));
+    assert_eq!(set(&mut editor, seconds(1e9)).0, seconds(60.0));
 }
 
 #[test]
@@ -256,4 +256,26 @@ fn a_card_without_text_shows_only_its_background() {
             .chunks(4)
             .all(|p| p == [TEAL[2], TEAL[1], TEAL[0], 255])
     );
+}
+
+#[test]
+fn a_title_card_is_trimmed_and_split_like_a_photo() {
+    let mut editor = Editor::new().unwrap();
+    let written = card("Chapter", TextStyle::Box);
+    let clip = add(&mut editor, written.clone());
+
+    editor
+        .apply(Edit::Trim {
+            clip,
+            edge: Edge::End,
+            to: seconds(5.0),
+        })
+        .unwrap();
+    assert_eq!(editor.layout().length, seconds(5.0));
+    editor.apply(Edit::Split { at: seconds(2.0) }).unwrap();
+
+    let layout = editor.layout();
+    let parts: Vec<_> = layout.clips.iter().map(|c| (&c.kind, c.length)).collect();
+    let kind = ClipKind::TitleCard(written);
+    assert_eq!(parts, [(&kind, seconds(2.0)), (&kind, seconds(3.0))]);
 }

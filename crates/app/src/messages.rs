@@ -22,10 +22,16 @@ pub fn edit(error: &EditError) -> String {
                 OpenError::Unreadable => t!("error_unreadable", file = file),
                 OpenError::NoVideo => t!("error_no_video", file = file),
                 OpenError::UnsupportedCodec => t!("error_unsupported", file = file),
+                OpenError::Sound => t!("error_sound_file", file = file),
             }
             .into_owned()
         }
         EditError::Gone => t!("error_gone").into_owned(),
+        EditError::FixedLength => t!("error_fixed_length").into_owned(),
+        EditError::OtherKind { path } => {
+            t!("error_other_kind", file = file_name(path)).into_owned()
+        }
+        EditError::NoRoomToSplit => t!("error_no_room_to_split").into_owned(),
     }
 }
 

@@ -121,7 +121,7 @@ impl Film {
         self.layout
             .clips
             .iter()
-            .position(|clip| time >= clip.start && time < clip.start + clip.length)
+            .position(|clip| time >= clip.start && time < clip.end())
     }
 }
 
@@ -200,7 +200,7 @@ impl Pictures {
         {
             // Reading the first picture now also warms up the decoder.
             let mut video = video;
-            video.frame_at(Duration::ZERO);
+            video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
         }
     }
@@ -261,11 +261,13 @@ impl Pictures {
                         self.videos.insert(clip.id, (source.clone(), video));
                     }
                     let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
-                    let local = time.saturating_sub(clip.start);
+                    let point = clip.content_at(time);
                     let frame = if key_frame {
-                        video.key_frame_at(local)
+                        // A key picture from before the clip's content would show what is
+                        // trimmed away.
+                        video.key_frame_at(point, clip.content.start)
                     } else {
-                        video.frame_at(local)
+                        video.frame_at(point)
                     };
                     let frame =
                         frame
@@ -331,7 +333,7 @@ impl SoundMix {
                 continue;
             };
             let from = sample_of(clip.start);
-            let to = sample_of(clip.start + clip.length);
+            let to = sample_of(clip.end());
             if to <= start || from >= end || self.film.missing.contains(source) {
                 continue;
             }
@@ -349,7 +351,9 @@ impl SoundMix {
                 let begin = from.max(start);
                 let part =
                     (begin - start) as usize * CHANNELS..(to.min(end) - start) as usize * CHANNELS;
-                audio.add((begin - from) as i64, &mut out[part]);
+                // Where in the source the first of these samples lies.
+                let trimmed = sample_of(clip.content_at(clip.start));
+                audio.add((trimmed + begin - from) as i64, &mut out[part]);
             }
         }
         self.audios.retain(|id, _| heard.contains(id));

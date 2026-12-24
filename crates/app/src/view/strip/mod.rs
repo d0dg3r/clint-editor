@@ -1,9 +1,12 @@
 //! The film strip below the preview: lanes above each other on one scale of film time, with
 //! the playhead across them. It takes the drags that move the playhead and reorder clips.
+//! The trim bar above it shows the source of the selected clip.
 
 mod main_track;
 mod ruler;
 mod thumbnails;
+mod trim;
+mod trim_bar;
 
 use super::{MARGIN, MainView};
 use editor::{ClipKind, Item, PlacedClip, Thumbnails};
@@ -13,6 +16,8 @@ use main_track::{DragClip, Landing};
 use ruler::Scrub;
 use rust_i18n::t;
 use std::time::Duration;
+use trim::{DragTrim, Trimming};
+use trim_bar::ScrubSource;
 
 /// A shorter film does not fill the whole width, so that clips stay a handy size.
 const SHORTEST_SHOWN: f32 = 8.;
@@ -22,6 +27,8 @@ pub struct Strip {
     thumbnails: thumbnails::Cache,
     /// Where the clip being dragged would land.
     landing: Option<Landing>,
+    /// The handle held to trim a clip.
+    trimming: Option<Trimming>,
 }
 
 impl Strip {
@@ -29,6 +36,7 @@ impl Strip {
         Strip {
             thumbnails: thumbnails::Cache::new(maker),
             landing: None,
+            trimming: None,
         }
     }
 
@@ -84,13 +92,52 @@ pub fn seconds(length: Duration) -> String {
 }
 
 impl MainView {
-    pub(super) fn film_strip(
+    /// The trim bar, while a clip is selected, and the film strip below it.
+    pub(super) fn film_area(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let width = window.viewport_size().width - MARGIN * 2.;
-        let scale = Scale::fit(self.layout.length, width);
+        let scale = self
+            .strip
+            .trimming
+            .map_or_else(|| Scale::fit(self.layout.length, width), |held| held.strip);
+        // Both show thumbnails, which are kept for as long as one of them does.
+        self.strip.thumbnails.begin();
+        let trim_bar = self.trim_bar(scale, window, cx);
+        let film_strip = self.film_strip(scale, window, cx);
+        self.strip.thumbnails.finish(window, cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<DragTrim>, window, cx| {
+                    this.trim_to(event.event.position.x, window, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<ScrubSource>, window, cx| {
+                    this.seek_source(event.event.position.x, window, cx);
+                }),
+            )
+            // Wherever the mouse is let go.
+            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.end_trim(window, cx)))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.end_trim(window, cx)),
+            )
+            .children(trim_bar)
+            .child(film_strip)
+    }
+
+    fn film_strip(
+        &mut self,
+        scale: Scale,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let ruler = self.ruler(scale, cx);
         let main_track = self.main_track(scale, window, cx);
         let playhead = div()

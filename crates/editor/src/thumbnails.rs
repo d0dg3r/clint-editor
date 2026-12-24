@@ -53,8 +53,13 @@ impl Thumbnails {
             .frame_at(time)
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
+        let orientation = video.orientation();
+        // A photo needs no decoder to be kept, and its picture is large.
+        if video.is_photo() {
+            self.videos.remove(source);
+        }
         self.renderer
-            .compose([0, 0, 0], Some((&frame, video.orientation())), &[], size)
+            .compose([0, 0, 0], Some((&frame, orientation)), &[], size)
             .map_err(PictureError::Render)
     }
 }

@@ -43,6 +43,8 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 ## Layout
 
 - `crates/editor`: headless. The only way the interface reads or changes a film; no GPUI. Private modules: `project` (pure data), `history` (undo), `film` (pictures and sound of the film at any time), `playback` (the player), `media` (FFmpeg), `render` (wgpu), `files`/`project_file`/`saver` (the project on disk), `export` (runs the `ffmpeg` program; `export/program.rs` alone chooses program and encoder, `CLINT_FFMPEG` overrides it). Every change is a variant of `Edit`, carried out in `Editor::apply`. Anything else that changes the project, such as undo, ends in `Editor::changed()`, which saves it. `Thumbnails` and `Film` (a snapshot with `pictures()` and `sound()`) work apart from the editor, so that they can run on another thread. Film time is played by `Player`, which takes a new `Film` after every change.
+- A clip's `ClipKind` says what it is made of; only videos and photos have a source file (`source()` is an `Option`). Photos open as a `Video` of one picture, so everything that reads pictures serves both.
+- Files from the user are added with `Editor::add_files` (`import.rs`), which names each one it refuses.
 - New field in the project file: add it in `project.rs` with `#[serde(default)]`, so older files open. `VERSION` in `project_file.rs` stays 1 until version 1 is released; after that, raise it whenever what is written changes, because an older app would drop the new part on its next save.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
 - `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English; editor errors become sentences in `messages.rs`.
@@ -51,6 +53,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 ## Adding to the editor
 
 - **An edit:** a variant of `Edit`, carried out in `Editor::carry_out` by a method of `Project` that changes nothing when it fails. Undo and redo then work by themselves. Anything a user can select is a variant of `Item`; `apply` returns what it added.
+- **Film time and a clip's content** (ADR 0001 anchors, speed) are converted only by `PlacedClip` (`content_at`, `film_time`, `content_length`, in `project.rs`). Readers of a source, such as pictures and sound, go through it, never through `time - clip.start`.
 - **One drag or slider movement is one undo step:** call `begin_step` before each of its edits (repeating it is harmless) and `end_step` on release. An edit on release, such as dropping a clip, needs neither.
 - **In the window:** a quick change goes through `MainView::edit` or `apply` (`view.rs`), one that reads files is an `Action` run by `perform`. Both refresh layout, selection, preview and save status.
 - **The preview** shows the `Player`'s pictures; the interface never composes one itself. Move the playhead with `MainView::set_playhead`.
