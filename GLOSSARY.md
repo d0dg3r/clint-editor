@@ -1,0 +1,49 @@
+# rust-movie-maker
+
+A simple video editor for people without editing experience: videos, photos, texts and sound are lined up and exported as a film.
+
+## Language
+
+**Film**:
+The result that a project produces and that gets exported.
+_Avoid_: Movie, sequence
+
+**Project**:
+The editable description of a film. It refers to original files and does not contain them.
+_Avoid_: Film (for the file)
+
+**Film time**:
+A position in the finished film, measured from its start.
+_Avoid_: Timecode, absolute time
+
+**Main track**:
+The single row of clips that follow each other without gaps. It determines the order and the length of the film.
+_Avoid_: Storyboard, timeline, video track 1
+
+**Clip**:
+A video, a photo or a title card on the main track.
+_Avoid_: Scene, element
+
+**Title card**:
+A clip that shows only text on a background.
+_Avoid_: Title, text clip
+
+**Transition**:
+The change from one clip to the next, during which both overlap. It shortens the film by its own duration.
+_Avoid_: Crossfade (as the general term)
+
+**Overlay**:
+A video or image that lies above the main track, for example picture-in-picture or a logo. It belongs to its anchor clip.
+_Avoid_: PiP, second video track
+
+**Text**:
+Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip.
+_Avoid_: Caption, subtitle
+
+**Sound**:
+An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap.
+_Avoid_: Music (as the general term), soundtrack, audio clip
+
+**Anchor clip**:
+The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
+_Avoid_: Parent clip
