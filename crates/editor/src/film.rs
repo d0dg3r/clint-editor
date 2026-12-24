@@ -1,6 +1,7 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
+use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
@@ -41,12 +42,24 @@ pub struct Film {
 }
 
 impl Film {
-    /// Whether both look and sound the same.
-    pub(crate) fn same_as(&self, other: &Film) -> bool {
+    /// Whether both sound the same and differ at most in the looks of clips.
+    pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
+        let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
+            let mut a = a.clone();
+            a.look = b.look;
+            a == *b
+        };
+        let (mine, theirs) = (&self.layout.clips, &other.layout.clips);
         self.same_project(other)
-            && self.layout.clips == other.layout.clips
+            && mine.len() == theirs.len()
+            && mine.iter().zip(theirs).all(same_but_look)
             && self.layout.sounds == other.layout.sounds
             && self.missing == other.missing
+    }
+
+    /// Whether both look and sound the same.
+    pub(crate) fn same_as(&self, other: &Film) -> bool {
+        self.same_but_looks(other) && self.layout.clips == other.layout.clips
     }
 
     /// Whether both look the same, however they sound.
@@ -250,6 +263,9 @@ impl Pictures {
             });
         }
         let mut hardware_decoder = None;
+        let mut look = Look::default();
+        // The picture of the source, which picks its grain and scratches.
+        let mut number = 0;
         let mut card = None;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => match &clip.kind {
@@ -265,6 +281,9 @@ impl Pictures {
                     }
                     let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
                     let point = clip.content_at(time);
+                    look = clip.look;
+                    // Grain belongs to the content, so that trimming leaves it as it was.
+                    number = Film::frame_of(point);
                     let frame = if key_frame {
                         // A key picture from before the clip's content would show what is
                         // trimmed away.
@@ -303,6 +322,8 @@ impl Pictures {
             .compose(
                 card.unwrap_or_default(),
                 source,
+                look,
+                number,
                 words.as_slice(),
                 self.size,
             )

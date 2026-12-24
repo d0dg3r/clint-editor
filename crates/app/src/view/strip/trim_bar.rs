@@ -77,6 +77,7 @@ impl MainView {
         let tiles = self.strip.thumbnails.tiles(
             &clip.kind,
             Duration::ZERO..clip.source_length,
+            clip.look,
             (width, HEIGHT),
             scale,
             window,

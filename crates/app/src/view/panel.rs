@@ -18,8 +18,12 @@ pub(super) struct Section {
 }
 
 impl MainView {
-    pub(super) fn panel(&mut self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?, cx)?;
+    pub(super) fn panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
@@ -61,13 +65,14 @@ impl MainView {
 
     /// The heading and the sections for a selection.
     fn panel_contents(
-        &self,
+        &mut self,
         selection: Item,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(String, Vec<Section>)> {
         match selection {
             Item::Clip(id) => {
-                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;
+                let clip = self.layout.clips.iter().find(|clip| clip.id == id)?.clone();
                 let length = Section {
                     title: t!("length").into_owned(),
                     body: div()
@@ -83,17 +88,19 @@ impl MainView {
                         })
                         .into_any_element(),
                 };
-                let mut sections = vec![length];
-                match &clip.kind {
-                    ClipKind::Video { .. } => sections.extend(self.level_sections(clip.levels)),
-                    ClipKind::Photo { .. } => {}
-                    ClipKind::TitleCard(card) => {
-                        let mut all = self.title_card_sections(card, cx);
-                        all.append(&mut sections);
-                        return Some((t!("title_card").into_owned(), all));
-                    }
+                if let ClipKind::TitleCard(card) = &clip.kind {
+                    let mut sections = self.title_card_sections(card, cx);
+                    sections.push(length);
+                    return Some((t!("title_card").into_owned(), sections));
                 }
-                Some((clip_name(clip), sections))
+                let title = clip_name(&clip);
+                let mut sections = vec![length];
+                if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.extend(self.level_sections(clip.levels));
+                }
+                let look = self.look_sections(&clip, window, cx);
+                sections.extend(look.map(|(title, body)| Section { title, body }));
+                Some((title, sections))
             }
             Item::Sound(id) => {
                 let sound = self.layout.sounds.iter().find(|sound| sound.id == id)?;

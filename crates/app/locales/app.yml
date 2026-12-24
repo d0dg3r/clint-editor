@@ -208,6 +208,54 @@ error_export:
 error_export_missing:
   en: "The film cannot be exported while files are missing: %{files}"
   de: "Der Film kann nicht exportiert werden, solange Dateien fehlen: %{files}"
+effect:
+  en: Effect
+  de: Effekt
+effect_none:
+  en: Original
+  de: Original
+effect_black_and_white:
+  en: Black and white
+  de: Schwarzweiß
+effect_sepia:
+  en: Sepia
+  de: Sepia
+effect_warm:
+  en: Warm
+  de: Warm
+effect_cool:
+  en: Cool
+  de: Kühl
+effect_vivid:
+  en: Vivid
+  de: Kräftig
+effect_faded:
+  en: Faded
+  de: Verblasst
+effect_film_noir:
+  en: Film noir
+  de: Film noir
+effect_old_film:
+  en: Old film
+  de: Alter Film
+effect_soft:
+  en: Soft
+  de: Weich
+effect_dream:
+  en: Dream
+  de: Traum
+adjustments:
+  en: Adjust colours
+  de: Farben anpassen
+brightness:
+  en: Brightness
+  de: Helligkeit
+contrast:
+  en: Contrast
+  de: Kontrast
+saturation:
+  en: Saturation
+  de: Sättigung
 add_title_card:
   en: Title card
   de: Titelkarte

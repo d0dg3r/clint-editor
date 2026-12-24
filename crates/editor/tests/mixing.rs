@@ -636,3 +636,23 @@ fn the_sound_of_a_video_can_be_added_as_a_sound() {
     assert_eq!(editor.layout().clips.len(), 1);
     assert_loudness(&whole(&editor), 1.0, 0.5);
 }
+
+#[test]
+fn a_change_of_sounds_asks_for_no_new_picture_and_is_no_change_of_looks() {
+    let dir = common::folder("mix_not_seen");
+    let mut editor = silent_film(&dir, 5);
+    let size = Size {
+        width: 64,
+        height: 36,
+    };
+    let mut player = editor::Player::new(editor.film(), size);
+    player.show(secs(1.0));
+
+    let id = add_sound(&mut editor, tone(&dir.join("a.wav"), 2, 500, 0.5), 0.0);
+    assert!(!player.set_film(editor.film()));
+    player.play();
+    let to = secs(2.0);
+    editor.apply(Edit::MoveSound { sound: id, to }).unwrap();
+    assert!(!player.set_film(editor.film()));
+    assert!(player.is_playing());
+}

@@ -1,6 +1,7 @@
 //! The project model: pure data and rules, without any media access.
 
 use crate::EditError;
+use crate::look::Look;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::text::TextStyle;
 use serde::{Deserialize, Serialize};
@@ -43,6 +44,8 @@ struct Clip {
     trim: Option<Trim>,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    #[serde(default)]
+    look: Look,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -199,6 +202,7 @@ pub struct PlacedClip {
     pub content: Range<Duration>,
     /// The length of the whole source.
     pub source_length: Duration,
+    pub look: Look,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -281,6 +285,7 @@ impl Project {
             length,
             trim: None,
             levels: Levels::default(),
+            look: Look::default(),
         };
         self.main_track.insert(at, clip);
         id
@@ -419,6 +424,12 @@ impl Project {
         Some(())
     }
 
+    /// How a clip looks, to change it. `None` if there is no such clip.
+    pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].look)
+    }
+
     /// `None` if there is no title card with this name.
     pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
         let index = self.index_of(id)?;
@@ -451,6 +462,7 @@ impl Project {
                 content,
                 source_length: clip.length,
                 levels: clip.levels.within(length),
+                look: clip.look,
             });
             layout.length += length;
         }

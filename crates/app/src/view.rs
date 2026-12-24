@@ -4,6 +4,7 @@
 
 pub mod keys;
 mod levels;
+mod look;
 mod media;
 mod panel;
 mod preview;
@@ -47,6 +48,7 @@ pub struct MainView {
     /// Why the film is silent.
     sound_problem: Option<String>,
     strip: strip::Strip,
+    look: look::LookPanel,
     title_card: title_card::TitleCardControls,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
@@ -110,6 +112,7 @@ impl MainView {
             editor.as_ref().map(Editor::thumbnails),
             editor.as_ref().map(Editor::waveforms),
         );
+        let look = look::LookPanel::new(editor.as_ref().map(Editor::thumbnails), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
@@ -141,6 +144,7 @@ impl MainView {
             measure: Measure::from_arguments(),
             sound_problem,
             strip,
+            look,
             title_card: title_card::TitleCardControls::new(window, cx),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
@@ -218,6 +222,7 @@ impl MainView {
             (project, editor.film())
         };
         self.show_project(project, window);
+        self.strip.hold_thumbnails(self.look.dragging);
         self.watch_saving(cx);
         let gone = match self.selection {
             Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
@@ -269,6 +274,8 @@ impl MainView {
     /// Shows the exact picture where the drag or click ended, and plays on if the film was
     /// playing.
     fn end_scrub(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // A slider whose panel disappeared under the mouse never reports its release.
+        self.end_look_step(cx);
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -549,6 +556,7 @@ impl MainView {
         }
         if outcome.switched || outcome.found {
             self.strip.retry_thumbnails();
+            self.look.retry();
         }
         self.film_changed(window, cx);
         if let Some(item) = outcome.added {
@@ -720,7 +728,7 @@ impl Render for MainView {
             .flex()
             .gap_3()
             .child(self.preview.element(self.layout.clips.is_empty(), cx))
-            .children(self.panel(cx));
+            .children(self.panel(window, cx));
         div()
             .key_context(keys::CONTEXT)
             .track_focus(&self.focus)
