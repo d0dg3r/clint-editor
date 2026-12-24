@@ -1,5 +1,6 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::look::Look;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -20,6 +21,8 @@ struct Clip {
     source: PathBuf,
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
+    #[serde(default)]
+    look: Look,
 }
 
 /// Names a clip for as long as the project exists.
@@ -54,6 +57,7 @@ pub struct PlacedClip {
     pub source: PathBuf,
     pub start: Duration,
     pub length: Duration,
+    pub look: Look,
 }
 
 impl Layout {
@@ -88,7 +92,14 @@ impl Project {
     fn insert_clip(&mut self, at: usize, source: PathBuf, length: Duration) -> ClipId {
         self.next_id += 1;
         let id = ClipId(self.next_id);
-        self.main_track.insert(at, Clip { id, source, length });
+        let look = Look::default();
+        let clip = Clip {
+            id,
+            source,
+            length,
+            look,
+        };
+        self.main_track.insert(at, clip);
         id
     }
 
@@ -121,6 +132,12 @@ impl Project {
         Some(())
     }
 
+    /// How a clip looks, to change it. `None` if there is no such clip.
+    pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].look)
+    }
+
     /// Keeps a project taken from the history from giving out a name a second time.
     pub(crate) fn keep_names_of(&mut self, other: &Project) {
         self.next_id = self.next_id.max(other.next_id);
@@ -138,6 +155,7 @@ impl Project {
                 source: clip.source.clone(),
                 start: layout.length,
                 length: clip.length,
+                look: clip.look,
             });
             layout.length += clip.length;
         }

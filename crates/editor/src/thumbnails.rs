@@ -1,10 +1,11 @@
 //! Small pictures of sources, for the film strip. They are made apart from the editor, with
 //! decoders of their own, so that the interface can have them made while it goes on working.
 
+use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::Renderer;
-use crate::{Picture, PictureError, Size};
+use crate::{Film, Picture, PictureError, Size};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,11 +24,13 @@ impl Thumbnails {
         }
     }
 
-    /// The picture at a time from the start of the source, fitted into `size`.
+    /// The picture at a time from the start of the source, fitted into `size` and looking
+    /// like `look`.
     pub fn picture(
         &mut self,
         source: &Path,
         time: Duration,
+        look: Look,
         size: Size,
     ) -> Result<Picture, PictureError> {
         let cannot = || PictureError::CannotDecode {
@@ -45,7 +48,12 @@ impl Thumbnails {
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
         self.renderer
-            .compose(Some((&frame, video.orientation())), size)
+            .compose(
+                Some((&frame, video.orientation())),
+                look,
+                Film::frame_of(time),
+                size,
+            )
             .map_err(PictureError::Render)
     }
 }

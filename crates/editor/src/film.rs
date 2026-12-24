@@ -2,6 +2,7 @@
 //! Preview and export both read the film through here.
 
 use crate::PictureError;
+use crate::look::Look;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
@@ -56,11 +57,23 @@ impl std::fmt::Display for SoundError {
 impl std::error::Error for SoundError {}
 
 impl Film {
+    /// Whether both sound the same and differ at most in the looks of clips.
+    pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
+        let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
+            let mut a = a.clone();
+            a.look = b.look;
+            a == *b
+        };
+        let (mine, theirs) = (&self.layout.clips, &other.layout.clips);
+        self.same_project(other)
+            && mine.len() == theirs.len()
+            && mine.iter().zip(theirs).all(same_but_look)
+            && self.missing == other.missing
+    }
+
     /// Whether both look and sound the same.
     pub(crate) fn same_as(&self, other: &Film) -> bool {
-        self.same_project(other)
-            && self.layout.clips == other.layout.clips
-            && self.missing == other.missing
+        self.same_but_looks(other) && self.layout.clips == other.layout.clips
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -219,6 +232,9 @@ impl Pictures {
             });
         }
         let mut hardware_decoder = None;
+        let mut look = Look::default();
+        // Counted within the clip, so that moving a clip leaves its grain as it was.
+        let mut number = 0;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => {
                 if self.film.missing.contains(&clip.source) {
@@ -232,6 +248,8 @@ impl Pictures {
                 }
                 let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
                 let local = time.saturating_sub(clip.start);
+                look = clip.look;
+                number = Film::frame_of(local);
                 let frame = if key_frame {
                     video.key_frame_at(local)
                 } else {
@@ -254,7 +272,7 @@ impl Pictures {
             .film
             .machine
             .renderer
-            .compose(source, self.size)
+            .compose(source, look, number, self.size)
             .map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder,

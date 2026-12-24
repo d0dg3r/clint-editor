@@ -73,6 +73,8 @@ struct State {
     film: Film,
     /// Counts changes of the film. Threads drop what they made for an older one.
     version: u64,
+    /// Counts changes of looks alone, which only the pictures care about.
+    looks: u64,
     /// Counts jumps and starts. Work in progress for an older one is dropped.
     run: u64,
     quit: bool,
@@ -169,6 +171,7 @@ impl Player {
             state: Mutex::new(State {
                 film,
                 version: 0,
+                looks: 0,
                 run: 0,
                 quit: false,
                 playing: false,
@@ -211,12 +214,24 @@ impl Player {
         result
     }
 
-    /// Takes over an edited film and returns whether it differs. If so, playback pauses;
-    /// the playhead stays, unless the film ends before it. In another project it goes to
-    /// the start.
+    /// Takes over an edited film and returns whether the picture at the playhead has to
+    /// be asked for again. An edit pauses playback; the playhead stays, unless the film
+    /// ends before it. In another project it goes to the start.
+    ///
+    /// A change of looks alone does not pause: playback and its sound go on, and the
+    /// pictures that follow have the new look.
     pub fn set_film(&mut self, film: Film) -> bool {
         self.change(|state| {
             if film.same_as(&state.film) {
+                return false;
+            }
+            if state.playing && film.same_but_looks(&state.film) {
+                state.film = film;
+                state.looks += 1;
+                // The pictures made ahead still look as before.
+                state.ahead.clear();
+                state.next_frame = Film::frame_of(state.clock());
+                state.last_frame = None;
                 return false;
             }
             state.position = if film.same_project(&state.film) {
@@ -417,11 +432,11 @@ impl SoundFeed {
 
 /// The picture thread: still pictures for the playhead, and pictures ahead of playback.
 fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
-    let mut version = 0;
+    let mut version = (0, 0);
     let mut state = shared.lock();
     while !state.quit {
-        if state.version != version {
-            version = state.version;
+        if (state.version, state.looks) != version {
+            version = (state.version, state.looks);
             pictures.set_film(state.film.clone());
         }
         if let Some(wanted) = state.wanted.take() {
@@ -444,7 +459,7 @@ fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
             drop(state);
             let picture = pictures.frame(frame);
             state = shared.lock();
-            if state.run == run {
+            if state.run == run && (state.version, state.looks) == version {
                 state.next_frame = frame + 1;
                 state.ahead.push_back((frame, picture));
             }

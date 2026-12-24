@@ -3,7 +3,9 @@ mod common;
 use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
-use editor::{CHANNELS, Edit, Editor, ExportError, Item, PictureError, SAMPLE_RATE, Size};
+use editor::{
+    Adjustments, CHANNELS, Edit, Editor, Effect, ExportError, Item, PictureError, SAMPLE_RATE, Size,
+};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -122,12 +124,17 @@ fn a_film_is_exported_in_full_hd_with_h264_and_sound() {
         .unwrap();
     assert!((duration - 3.0).abs() < 0.1, "{duration} s long");
 
-    // The pictures are those of the preview.
-    for frame in [0, 29, 59, 60, 89] {
+    assert_pictures_match_the_preview(&mut editor, &target, &[0, 29, 59, 60, 89]);
+}
+
+/// The pictures of an exported file are those of the preview.
+#[track_caller]
+fn assert_pictures_match_the_preview(editor: &mut Editor, target: &Path, frames: &[u32]) {
+    for &frame in frames {
         // The middle of the frame's time, safe from rounding.
         let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
         let preview = editor.picture_at(time, FULL_HD).unwrap();
-        let exported = decoded(&target, frame);
+        let exported = decoded(target, frame);
         let total: u64 = (preview.bgra.as_chunks::<4>().0.iter())
             .zip(exported.as_chunks::<3>().0)
             .flat_map(|(p, e)| {
@@ -142,6 +149,71 @@ fn a_film_is_exported_in_full_hd_with_h264_and_sound() {
         let mean = total as f64 / exported.len() as f64;
         assert!(mean < 2.0, "frame {frame} differs by {mean:.2} on average");
     }
+}
+
+#[test]
+fn effects_and_adjustments_are_exported_as_the_preview_shows_them() {
+    let dir = common::folder("export_looks");
+    let mut editor = film(&dir);
+    let clips: Vec<_> = editor.layout().clips.iter().map(|clip| clip.id).collect();
+    let adjustments = Adjustments {
+        brightness: 30,
+        contrast: 20,
+        saturation: -40,
+    };
+    let edits = [
+        Edit::SetEffect {
+            clip: clips[0],
+            effect: Some(Effect::OldFilm),
+        },
+        Edit::SetAdjustments {
+            clip: clips[1],
+            adjustments,
+        },
+        Edit::SetEffect {
+            clip: clips[1],
+            effect: Some(Effect::Dream),
+        },
+    ];
+    for edit in edits {
+        editor.apply(edit).unwrap();
+    }
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    assert_pictures_match_the_preview(&mut editor, &target, &[75]);
+    // Encoding smooths film grain, so the old film is compared as seen from a distance.
+    for frame in [0, 45] {
+        let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
+        let preview = editor.picture_at(time, FULL_HD).unwrap();
+        let shown = preview.bgra.as_chunks::<4>().0;
+        let shown = block_means(shown.iter().map(|p| [p[2], p[1], p[0]]));
+        let exported = decoded(&target, frame);
+        let exported = block_means(exported.as_chunks::<3>().0.iter().copied());
+        let apart = (shown.iter().zip(&exported))
+            .map(|(a, b)| (a - b).abs())
+            .sum::<f64>()
+            / shown.len() as f64;
+        assert!(
+            apart < 2.0,
+            "frame {frame} differs by {apart:.2} on average"
+        );
+    }
+}
+
+/// The mean colour of each square of 16 pixels of a full HD picture.
+fn block_means(pixels: impl Iterator<Item = [u8; 3]>) -> Vec<f64> {
+    let mut sums = vec![0u32; 120 * 68 * 3];
+    for (i, pixel) in pixels.enumerate() {
+        let block = (i / 1920 / 16) * 120 + i % 1920 / 16;
+        for (channel, value) in pixel.into_iter().enumerate() {
+            sums[block * 3 + channel] += u32::from(value);
+        }
+    }
+    // The last row of blocks is only half as high and left out.
+    sums.truncate(120 * 67 * 3);
+    sums.into_iter().map(|sum| f64::from(sum) / 256.0).collect()
 }
 
 /// A short film of one red clip, and an earlier film at the target.

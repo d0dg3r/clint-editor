@@ -5,6 +5,7 @@ mod export;
 mod files;
 mod film;
 mod history;
+mod look;
 mod media;
 mod playback;
 mod project;
@@ -16,6 +17,7 @@ mod thumbnails;
 pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
+pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
@@ -49,6 +51,17 @@ pub enum Edit {
     Delete(Item),
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
+    /// Gives a clip a picture effect, or takes it away.
+    SetEffect {
+        clip: ClipId,
+        effect: Option<Effect>,
+    },
+    /// Sets brightness, contrast and saturation of a clip. Values beyond the limits of
+    /// [`Adjustments`] count as the limit.
+    SetAdjustments {
+        clip: ClipId,
+        adjustments: Adjustments,
+    },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -227,6 +240,15 @@ impl Editor {
             }
             Edit::MoveClip { clip, to } => {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetEffect { clip, effect } => {
+                self.project.look_mut(clip).ok_or(EditError::Gone)?.effect = effect;
+                Ok(None)
+            }
+            Edit::SetAdjustments { clip, adjustments } => {
+                let look = self.project.look_mut(clip).ok_or(EditError::Gone)?;
+                look.adjustments = adjustments.clamped();
                 Ok(None)
             }
             Edit::Relocate { from, to } => {
