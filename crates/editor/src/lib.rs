@@ -163,6 +163,10 @@ pub enum Edit {
         clip: ClipId,
         transition: Option<Transition>,
     },
+    /// Changes what the transition behind a clip looks like and leaves its length, also
+    /// where the clips are too short for it at the moment. Without one, adds one of the
+    /// usual length.
+    SetTransitionKind { clip: ClipId, kind: TransitionKind },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -472,6 +476,10 @@ impl Editor {
             }
             Edit::SetTransition { clip, transition } => {
                 self.project.set_transition(clip, transition)?;
+                Ok(None)
+            }
+            Edit::SetTransitionKind { clip, kind } => {
+                self.project.set_transition_kind(clip, kind)?;
                 Ok(None)
             }
             Edit::Delete(Item::Transition(clip)) => {

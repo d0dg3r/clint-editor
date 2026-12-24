@@ -432,3 +432,28 @@ fn overlays_and_the_words_of_title_cards_do_not_change_places_during_a_transitio
     let apart = (before.bgra.iter().zip(&during.bgra)).filter(|(a, b)| a.abs_diff(**b) > 3);
     assert_eq!(apart.count(), 0);
 }
+
+#[test]
+fn choosing_another_kind_does_not_make_a_shortened_transition_permanent() {
+    let (mut editor, [first, second, _]) = film();
+    fade(&mut editor, first, ms(2000));
+    let trim = |editor: &mut Editor, length| {
+        editor
+            .apply(Edit::SetLength {
+                clip: second,
+                length,
+            })
+            .unwrap();
+    };
+    trim(&mut editor, ms(1000));
+    assert_eq!(placed(&editor.layout())[0], (0, 500));
+
+    let kind = TransitionKind::Wipe;
+    editor
+        .apply(Edit::SetTransitionKind { clip: first, kind })
+        .unwrap();
+    trim(&mut editor, ms(4000));
+
+    let transition = editor.layout().clips[0].transition.unwrap();
+    assert_eq!((transition.kind, transition.length), (kind, ms(2000)));
+}

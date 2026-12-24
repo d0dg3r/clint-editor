@@ -123,12 +123,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let length = self.transition_of(clip).map(|t| t.length);
-        let transition = Some(Transition {
-            kind,
-            length: length.unwrap_or(Transition::default().length),
-        });
-        self.apply(Edit::SetTransition { clip, transition }, window, cx);
+        self.apply(Edit::SetTransitionKind { clip, kind }, window, cx);
         self.play_transition(clip, cx);
     }
 

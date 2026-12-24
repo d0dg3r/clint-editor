@@ -8,7 +8,7 @@ use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
-use crate::transition::{TRANSITION_LENGTH, Transition};
+use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -678,6 +678,17 @@ impl Project {
             transition
         });
         Ok(())
+    }
+
+    pub(crate) fn set_transition_kind(
+        &mut self,
+        id: ClipId,
+        kind: TransitionKind,
+    ) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        let mut transition = self.main_track[index].transition.unwrap_or_default();
+        transition.kind = kind;
+        self.set_transition(id, Some(transition))
     }
 
     /// The same film with a cut wherever it has a transition.
