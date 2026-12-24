@@ -10,11 +10,13 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-/// The size the preview is composed in.
-const PREVIEW: Size = Size {
-    width: 1920,
-    height: 1080,
-};
+/// The resolution the preview is composed in, as the shorter side of the picture.
+const PREVIEW: u32 = 1080;
+
+/// The size the preview of this film is composed in.
+fn preview_size(film: &Film) -> Size {
+    film.layout().aspect_ratio.size(PREVIEW)
+}
 
 pub struct Transport {
     // Dropped first: it pulls from the player.
@@ -29,7 +31,8 @@ pub struct Transport {
 impl Transport {
     /// Also returns why there is no sound, if so.
     pub fn new(film: Film) -> (Transport, Option<String>) {
-        let player = Player::new(film, PREVIEW);
+        let size = preview_size(&film);
+        let player = Player::new(film, size);
         let (output, silent_because) = Output::open(player.sound_feed());
         let transport = Transport {
             output,
@@ -38,6 +41,12 @@ impl Transport {
             was_playing: false,
         };
         (transport, silent_because)
+    }
+
+    /// Takes over an edited film, see `Player::set_film`.
+    pub fn set_film(&mut self, film: Film) -> bool {
+        self.player.set_size(preview_size(&film));
+        self.player.set_film(film)
     }
 
     /// The play button and where the playhead stands in the film.

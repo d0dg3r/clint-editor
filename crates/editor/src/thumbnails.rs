@@ -4,8 +4,8 @@
 use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::render::Renderer;
-use crate::{Film, Picture, PictureError, Size, TitleCard};
+use crate::render::{Renderer, Source};
+use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,27 +29,21 @@ impl Thumbnails {
         let words = self.renderer.text(&card.text, card.style, size);
         let words = words.as_ref().map(|layer| (layer, 1.0));
         self.renderer
-            .compose(
-                card.background,
-                None,
-                Look::default(),
-                0,
-                words.as_slice(),
-                size,
-            )
+            .compose(card.background, None, words.as_slice(), size)
             .map_err(PictureError::Render)
     }
 
-    /// The picture at a time from the start of the source, fitted into `size` and looking
-    /// like `look`.
+    /// The picture at a time from the start of the source, turned by so many quarters
+    /// clockwise, fitted into `size` with black beside it and looking like `look`.
     pub fn picture(
         &mut self,
         source: &Path,
         time: Duration,
+        rotation: u8,
         look: Look,
         size: Size,
     ) -> Result<Picture, PictureError> {
-        let mut pictures = self.pictures(source, time, &[look], size)?;
+        let mut pictures = self.pictures(source, time, rotation, &[look], size)?;
         Ok(pictures.pop().expect("one for each look"))
     }
 
@@ -58,6 +52,7 @@ impl Thumbnails {
         &mut self,
         source: &Path,
         time: Duration,
+        rotation: u8,
         looks: &[Look],
         size: Size,
     ) -> Result<Vec<Picture>, PictureError> {
@@ -75,7 +70,7 @@ impl Thumbnails {
             .frame_at(time)
             .and_then(|frame| frame.into_renderable())
             .ok_or_else(cannot)?;
-        let orientation = video.orientation();
+        let orientation = video.orientation().turned(rotation);
         // A photo needs no decoder to be kept, and its picture is large.
         if video.is_photo() {
             self.videos.remove(source);
@@ -84,15 +79,15 @@ impl Thumbnails {
         looks
             .iter()
             .map(|&look| {
+                let source = Source {
+                    frame: &frame,
+                    orientation,
+                    borders: Borders::Black,
+                    look,
+                    number,
+                };
                 self.renderer
-                    .compose(
-                        [0, 0, 0],
-                        Some((&frame, orientation)),
-                        look,
-                        number,
-                        &[],
-                        size,
-                    )
+                    .compose([0, 0, 0], Some(source), &[], size)
                     .map_err(PictureError::Render)
             })
             .collect()

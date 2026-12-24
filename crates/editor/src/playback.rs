@@ -74,6 +74,8 @@ impl Shared {
 
 struct State {
     film: Film,
+    /// The size pictures are composed in.
+    size: Size,
     /// Counts changes of the film. Threads drop what they made for an older one.
     version: u64,
     /// Counts changes that are only heard.
@@ -184,6 +186,7 @@ impl Player {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 film,
+                size,
                 version: 0,
                 sound_version: 0,
                 looks: 0,
@@ -272,6 +275,23 @@ impl Player {
             state.still = None;
             true
         })
+    }
+
+    /// Composes pictures in another size from now on, for a film of another aspect ratio.
+    /// Playback goes on; while paused, `show` asks for the picture anew.
+    pub fn set_size(&mut self, size: Size) {
+        self.change(|state| {
+            if size == state.size {
+                return;
+            }
+            state.position = state.clock();
+            state.size = size;
+            state.version += 1;
+            state.still = None;
+            if state.playing {
+                state.restart();
+            }
+        });
     }
 
     pub fn length(&self) -> Duration {
@@ -463,6 +483,7 @@ fn compose_pictures(shared: &Shared, mut pictures: Pictures) {
         if (state.version, state.looks) != version {
             version = (state.version, state.looks);
             pictures.set_film(state.film.clone());
+            pictures.set_size(state.size);
         }
         if let Some(wanted) = state.wanted.take() {
             state.composing_still = true;

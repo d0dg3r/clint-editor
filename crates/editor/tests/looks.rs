@@ -3,7 +3,10 @@
 mod common;
 
 use common::{RED, assert_matches_reference, colour_at};
-use editor::{Adjustments, Edge, Edit, EditError, Editor, Effect, Item, Look, Size};
+use editor::{
+    Adjustments, AspectRatio, Borders, ClipId, Edge, Edit, EditError, Editor, Effect, Item, Look,
+    Size,
+};
 use std::path::Path;
 use std::time::Duration;
 
@@ -344,25 +347,70 @@ fn a_thumbnail_can_show_a_look() {
     };
 
     let picture = thumbnails
-        .picture(&file, Duration::ZERO, look, PREVIEW)
+        .picture(&file, Duration::ZERO, 0, look, PREVIEW)
         .unwrap();
 
     let [r, g, b] = colour_at(&picture, 320, 180);
     assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "{r} {g} {b}");
 }
 
-/// Bars beside a tall video are not part of the picture.
-#[test]
-fn a_look_leaves_the_black_bars_black() {
-    let file = common::folder("look_bars").join("tall.mp4");
+/// A tall video in a wide film, which leaves room beside it.
+fn tall_in_wide(name: &str, borders: Borders) -> (Editor, ClipId) {
+    let file = common::folder(name).join("tall.mp4");
     common::video(&file, (180, 320), 5, common::H264, |_, _, _| RED);
     let (mut editor, clip) = editor_with(&file);
+    let wide = Edit::SetAspectRatio(AspectRatio::Wide);
+    editor.apply(wide).unwrap();
+    editor.apply(Edit::SetBorders { clip, borders }).unwrap();
+    (editor, clip)
+}
+
+/// Black bars beside a tall video are not part of the picture.
+#[test]
+fn a_look_leaves_the_black_bars_black() {
+    let (mut editor, clip) = tall_in_wide("look_bars", Borders::Black);
     let effect = Some(Effect::Faded);
     editor.apply(Edit::SetEffect { clip, effect }).unwrap();
 
     let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
 
     common::assert_colour(&picture, 40, 180, [0; 3]);
+}
+
+/// The blurred borders are a copy of the picture, looks included.
+#[test]
+fn a_look_shows_in_the_blurred_borders_too() {
+    let (mut editor, clip) = tall_in_wide("look_blur", Borders::Blur);
+    let effect = Some(Effect::BlackAndWhite);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+
+    let picture = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
+
+    let [r, g, b] = colour_at(&picture, 40, 180);
+    assert!(r.abs_diff(g) <= 2 && g.abs_diff(b) <= 2, "{r} {g} {b}");
+    assert!(r > 10, "not black: {r}");
+}
+
+/// Vignette and grain belong to what is seen, not to what cropping cuts off.
+#[test]
+fn a_cropped_picture_has_the_look_of_one_that_fills_the_film() {
+    let (mut editor, clip) = tall_in_wide("look_crop", Borders::Crop);
+    let file = common::folder("look_full").join("wide.mp4");
+    common::video(&file, (320, 180), 5, common::H264, |_, _, _| RED);
+    let (mut full, full_clip) = editor_with(&file);
+    let effect = Some(Effect::FilmNoir);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+    let edit = Edit::SetEffect {
+        clip: full_clip,
+        effect,
+    };
+    full.apply(edit).unwrap();
+
+    let cropped = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
+    let filling = full.picture_at(Duration::ZERO, PREVIEW).unwrap();
+
+    let apart = difference(&cropped, &filling);
+    assert!(apart < 1.0, "differs by {apart:.2} on average");
 }
 
 #[test]
@@ -417,7 +465,7 @@ fn a_photo_takes_effects_and_adjustments_like_a_video() {
     let looks = [Look::default(), editor.layout().clips[0].look];
     let previews = editor
         .thumbnails()
-        .pictures(&file, Duration::ZERO, &looks, REFERENCE)
+        .pictures(&file, Duration::ZERO, 0, &looks, REFERENCE)
         .unwrap();
     assert!(difference(&previews[0], &plain) < 1.0);
     assert!(difference(&previews[1], &brighter) < 1.0);

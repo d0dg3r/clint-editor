@@ -50,6 +50,8 @@ impl Adjustment {
 struct Subject {
     source: PathBuf,
     time: Duration,
+    /// Quarter turns of the clip.
+    rotation: u8,
     size: (u32, u32),
 }
 
@@ -147,7 +149,7 @@ impl MainView {
     ) -> [(String, AnyElement); 2] {
         if let Some(source) = clip.source() {
             let time = clip.content_at(clip.start + clip.length / 2);
-            self.make_previews(source.to_owned(), time, window, cx);
+            self.make_previews(source.to_owned(), time, clip.rotation, window, cx);
         }
         [
             (
@@ -298,6 +300,7 @@ impl MainView {
         source: PathBuf,
         // The middle of a clip tells more than its first picture, which is often black.
         time: Duration,
+        rotation: u8,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -308,6 +311,7 @@ impl MainView {
         let subject = Subject {
             source,
             time,
+            rotation,
             size: (pixels(PREVIEW_WIDTH), pixels(PREVIEW_HEIGHT)),
         };
         if self.look.subject.as_ref() == Some(&subject) {
@@ -332,7 +336,7 @@ impl MainView {
                 })
                 .collect();
             lock(&maker)
-                .pictures(&wanted.source, wanted.time, &looks, size)
+                .pictures(&wanted.source, wanted.time, wanted.rotation, &looks, size)
                 .map_err(|error| eprintln!("effect preview: {error}"))
                 .map(|pictures| pictures.into_iter().map(render_image).collect())
                 .unwrap_or_default()

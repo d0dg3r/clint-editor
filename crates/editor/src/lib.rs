@@ -4,6 +4,7 @@ mod drivers;
 mod export;
 mod files;
 mod film;
+mod framing;
 mod history;
 mod import;
 mod look;
@@ -22,6 +23,7 @@ mod waveforms;
 pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures};
+pub use framing::{AspectRatio, Borders};
 pub use import::Added;
 pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
@@ -109,6 +111,13 @@ pub enum Edit {
     /// Says how long a photo or title card is shown. The length is kept within
     /// `SHOWN_LENGTH`.
     SetLength { clip: ClipId, length: Duration },
+    /// Gives the film another width in relation to its height. Until this is used, the first
+    /// video or photo selects it.
+    SetAspectRatio(AspectRatio),
+    /// Says what fills the space a clip's picture leaves empty.
+    SetBorders { clip: ClipId, borders: Borders },
+    /// Turns a video or photo by a quarter clockwise.
+    Rotate { clip: ClipId },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -286,13 +295,15 @@ impl Editor {
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
             Edit::AddVideo(path) => {
-                let (kind, length) = self.import(&path)?;
+                let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.append_clip(kind, length);
+                self.project.set_shape(id, shape);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertVideo { path, playhead } => {
-                let (kind, length) = self.import(&path)?;
+                let (kind, length, shape) = self.import(&path)?;
                 let id = self.project.insert_after(playhead, kind, length);
+                self.project.set_shape(id, shape);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertTitleCard { playhead, card } => {
@@ -308,6 +319,20 @@ impl Editor {
             }
             Edit::SetLength { clip, length } => {
                 self.project.set_length(clip, length)?;
+                Ok(None)
+            }
+            Edit::SetAspectRatio(ratio) => {
+                self.project.set_aspect_ratio(ratio);
+                Ok(None)
+            }
+            Edit::SetBorders { clip, borders } => {
+                self.project
+                    .set_borders(clip, borders)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Rotate { clip } => {
+                self.project.rotate(clip).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::Delete(Item::Clip(clip)) => {
@@ -369,8 +394,9 @@ impl Editor {
         }
     }
 
-    /// Opens a file to be added: what clip it becomes, and how long that is at first.
-    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration), EditError> {
+    /// Opens a file to be added: what clip it becomes, how long that is at first, and the
+    /// shape of its picture.
+    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration, Size), EditError> {
         let source = absolute(path).unwrap_or_else(|_| path.to_owned());
         let mut video = self.open_video(&source)?;
         let added = if video.is_photo() {
@@ -394,7 +420,9 @@ impl Editor {
             (kind, video.length())
         };
         self.found.insert(source);
-        Ok(added)
+        // Asked last: a photo notes with its picture how it was held.
+        let (kind, length) = added;
+        Ok((kind, length, video.shape()))
     }
 
     /// Opens a file for its sound: its path as it is kept, and how long it sounds.
@@ -418,13 +446,15 @@ impl Editor {
     }
 
     /// Whether `by` can be used for the original `original`: opened as what that is used
-    /// as in the film.
-    fn can_replace(&self, original: &Path, by: &Path) -> Result<(), EditError> {
+    /// as in the film. The opened video or photo, or `None` for a sound.
+    fn can_replace(&self, original: &Path, by: &Path) -> Result<Option<Video>, EditError> {
         if !self.project.has_clip_of(original) {
-            return self.open_sound(by).map(drop);
+            self.open_sound(by)?;
+            return Ok(None);
         }
-        if self.same_kind(original, &self.open_video(by)?) {
-            Ok(())
+        let video = self.open_video(by)?;
+        if self.same_kind(original, &video) {
+            Ok(Some(video))
         } else {
             Err(EditError::OtherKind {
                 path: by.to_owned(),
@@ -452,16 +482,23 @@ impl Editor {
     }
 
     /// A file is somewhere else now: in the film and in everything undo can bring back.
-    fn moved(&mut self, from: &Path, to: &Path) {
-        self.project.relocate(from, to);
-        self.history.relocate(from, to);
+    fn moved(&mut self, from: &Path, to: &Path, video: Option<Video>) {
+        let shape = video.map(|mut video| {
+            // A photo notes with its picture how it was held.
+            if video.is_photo() {
+                video.frame_at(Duration::ZERO);
+            }
+            video.shape()
+        });
+        self.project.relocate(from, to, shape);
+        self.history.relocate(from, to, shape);
     }
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
-        self.can_replace(from, &to)?;
+        let video = self.can_replace(from, &to)?;
         let others = self.missing();
-        self.moved(from, &to);
+        self.moved(from, &to, video);
         self.found.insert(to.clone());
         // A moved folder takes all its files along.
         let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
@@ -473,8 +510,8 @@ impl Editor {
                 && let Some(name) = other.file_name()
             {
                 let found = new.join(name);
-                if self.can_replace(&other, &found).is_ok() {
-                    self.moved(&other, &found);
+                if let Ok(video) = self.can_replace(&other, &found) {
+                    self.moved(&other, &found, video);
                     self.found.insert(found);
                 }
             }

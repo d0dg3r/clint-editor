@@ -17,6 +17,8 @@ struct Layer {
     effect: u32,
     // Which picture of the source this is, for grain and scratches.
     number: u32,
+    // Width per height of the part of the picture that is seen.
+    seen: f32,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -28,15 +30,19 @@ struct Layer {
 struct Corner {
     @builtin(position) position: vec4f,
     @location(0) uv: vec2f,
-    // The place within the picture as it is shown, from 0 to 1.
+    // The place within the part of the picture that is seen, from 0 to 1. Cropping cuts
+    // nothing off vignettes and scratches this way.
     @location(1) shown: vec2f,
 }
 
 @vertex
 fn corner(@builtin(vertex_index) index: u32) -> Corner {
     let shown = vec2f(f32(index & 1u), f32(index >> 1u));
-    let p = layer.rect.xy + shown * layer.rect.zw;
-    let centred = shown - 0.5;
+    // A picture that is cropped reaches beyond the film; only what is within is drawn.
+    let low = max(layer.rect.xy, vec2f(0.0));
+    let high = min(layer.rect.xy + layer.rect.zw, vec2f(1.0));
+    let p = mix(low, high, shown);
+    let centred = (p - layer.rect.xy) / layer.rect.zw - 0.5;
     let uv = vec2f(dot(layer.turn_u, centred), dot(layer.turn_v, centred)) + 0.5;
     return Corner(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv, shown);
 }
@@ -127,7 +133,7 @@ fn noise(x: u32, y: u32, z: u32) -> f32 {
 
 // Film grain on a grid of 360 cells down the picture, whatever its resolution.
 fn grain(shown: vec2f, strength: f32) -> f32 {
-    let cell = vec2u(shown * vec2f(layer.adjust.w, 1.0) * 360.0);
+    let cell = vec2u(shown * vec2f(layer.seen, 1.0) * 360.0);
     return (noise(cell.x, cell.y, layer.number) - 0.5) * strength;
 }
 

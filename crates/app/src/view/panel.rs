@@ -95,6 +95,7 @@ impl MainView {
                 }
                 let title = clip_name(&clip);
                 let mut sections = vec![length];
+                sections.extend(self.framing_sections(&clip, cx));
                 if matches!(clip.kind, ClipKind::Video { .. }) {
                     sections.extend(self.level_sections(clip.levels));
                 }

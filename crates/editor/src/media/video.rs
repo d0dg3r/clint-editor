@@ -4,6 +4,7 @@ use super::Input;
 use super::decoder::{Decoder, Decoding, Devices};
 use super::frame::{Frame, Orientation};
 use super::heif;
+use crate::render::Size;
 use ffmpeg_sys_next as ff;
 use std::ffi::c_int;
 use std::path::Path;
@@ -182,6 +183,45 @@ impl Video {
 
     pub fn orientation(&self) -> Orientation {
         self.orientation
+    }
+
+    /// The size the picture is meant to be seen in: with square pixels and the right way up.
+    /// For a photo this is known only once it has been decoded.
+    pub fn shape(&self) -> Size {
+        // A decoded photo is asked itself: a tiled one is larger than its stream says.
+        let (width, height, aspect) = match &self.still {
+            Some(picture) => {
+                let (width, height) = picture.size();
+                (width, height, f64::from(picture.pixel_aspect()))
+            }
+            None => self.stream_shape(),
+        };
+        let size = Size {
+            width: (f64::from(width) * aspect).round().max(1.0) as u32,
+            height: height.max(1),
+        };
+        if self.orientation.swaps_sides() {
+            size.turned()
+        } else {
+            size
+        }
+    }
+
+    /// Width, height and width of a pixel per height, as the file says for its stream.
+    fn stream_shape(&self) -> (u32, u32, f64) {
+        let (width, height, aspect) = unsafe {
+            let format = self.input.0;
+            let stream = *(*format).streams.add(self.stream as usize);
+            let aspect = ff::av_guess_sample_aspect_ratio(format, stream, null_mut());
+            let parameters = &*(*stream).codecpar;
+            (parameters.width, parameters.height, aspect)
+        };
+        let aspect = if aspect.num > 0 && aspect.den > 0 {
+            f64::from(aspect.num) / f64::from(aspect.den)
+        } else {
+            1.0
+        };
+        (width.max(0) as u32, height.max(0) as u32, aspect)
     }
 
     /// The name of the way to the graphics card, if it decodes this video.

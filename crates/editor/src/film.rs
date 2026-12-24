@@ -1,12 +1,13 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
+use crate::framing::Borders;
 use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
-use crate::render::{Picture, Renderer, Size};
+use crate::render::{Picture, Renderer, Size, Source};
 use crate::text::{TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -51,6 +52,7 @@ impl Film {
         };
         let (mine, theirs) = (&self.layout.clips, &other.layout.clips);
         self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
             && mine.len() == theirs.len()
             && mine.iter().zip(theirs).all(same_but_look)
             && self.layout.sounds == other.layout.sounds
@@ -80,7 +82,9 @@ impl Film {
                 })
                 .collect()
         };
-        self.same_project(other) && seen(self) == seen(other)
+        self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
+            && seen(self) == seen(other)
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -263,6 +267,7 @@ impl Pictures {
             });
         }
         let mut hardware_decoder = None;
+        let mut borders = Borders::default();
         let mut look = Look::default();
         // The picture of the source, which picks its grain and scratches.
         let mut number = 0;
@@ -298,7 +303,8 @@ impl Pictures {
                                 path: source.clone(),
                             })?;
                     hardware_decoder = video.hardware();
-                    Some((frame, video.orientation()))
+                    borders = clip.borders;
+                    Some((frame, video.orientation().turned(clip.rotation)))
                 }
                 ClipKind::TitleCard(shown) => {
                     self.draw_title(shown);
@@ -312,9 +318,13 @@ impl Pictures {
             .and(self.title.as_ref())
             .and_then(|title| title.layer.as_ref())
             .map(|layer| (layer, 1.0));
-        let source = source
-            .as_ref()
-            .map(|(frame, orientation)| (frame, *orientation));
+        let source = source.as_ref().map(|(frame, orientation)| Source {
+            frame,
+            orientation: *orientation,
+            borders,
+            look,
+            number,
+        });
         let picture = self
             .film
             .machine
@@ -322,8 +332,6 @@ impl Pictures {
             .compose(
                 card.unwrap_or_default(),
                 source,
-                look,
-                number,
                 words.as_slice(),
                 self.size,
             )

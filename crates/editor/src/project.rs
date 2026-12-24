@@ -1,9 +1,10 @@
 //! The project model: pure data and rules, without any media access.
 
-use crate::EditError;
+use crate::framing::fills;
 use crate::look::Look;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::text::TextStyle;
+use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
@@ -28,6 +29,12 @@ pub(crate) struct Project {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sounds: Vec<Sound>,
     next_id: u64,
+    /// The aspect ratio the user chose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    chosen_ratio: Option<AspectRatio>,
+    /// The one the first video or photo selected, which counts until the user chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    first_ratio: Option<AspectRatio>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -42,6 +49,14 @@ struct Clip {
     /// The part of the source that is shown. `None` for the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trim: Option<Trim>,
+    /// The size the source's picture is meant to be seen in. `None` in older files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shape: Option<Size>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    borders: Borders,
+    /// Quarter turns clockwise, 0 to 3.
+    #[serde(default, skip_serializing_if = "is_default")]
+    rotation: u8,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
     #[serde(default)]
@@ -185,6 +200,8 @@ pub struct Layout {
     pub sounds: Vec<PlacedSound>,
     /// The length of the film.
     pub length: Duration,
+    /// The width of the film's picture in relation to its height.
+    pub aspect_ratio: AspectRatio,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -202,6 +219,13 @@ pub struct PlacedClip {
     pub content: Range<Duration>,
     /// The length of the whole source.
     pub source_length: Duration,
+    /// The size the source's picture is meant to be seen in, before the clip's rotation.
+    /// `None` if that was not noted.
+    pub shape: Option<Size>,
+    /// What is seen where the picture does not fill the film.
+    pub borders: Borders,
+    /// Quarter turns clockwise, 0 to 3.
+    pub rotation: u8,
     pub look: Look,
 }
 
@@ -255,6 +279,28 @@ impl Layout {
     pub fn clip(&self, id: ClipId) -> Option<&PlacedClip> {
         self.clips.iter().find(|clip| clip.id == id)
     }
+
+    /// Whether a clip's picture leaves part of the film's empty, so that its border setting
+    /// makes a difference. Also true where the shape of the picture is not known.
+    pub fn has_borders(&self, id: ClipId) -> bool {
+        let Some(clip) = self.clip(id) else {
+            return false;
+        };
+        if clip.source().is_none() {
+            return false;
+        }
+        let Some(mut shape) = clip.shape else {
+            return true;
+        };
+        if clip.rotation % 2 == 1 {
+            shape = shape.turned();
+        }
+        let (width, height) = self.aspect_ratio.parts();
+        !fills(
+            shape.width as f32 / shape.height as f32,
+            width as f32 / height as f32,
+        )
+    }
 }
 
 impl Project {
@@ -284,11 +330,54 @@ impl Project {
             kind,
             length,
             trim: None,
+            shape: None,
+            borders: Borders::default(),
+            rotation: 0,
             levels: Levels::default(),
             look: Look::default(),
         };
         self.main_track.insert(at, clip);
         id
+    }
+
+    /// Notes the shape of a new clip's picture. In a film without another video or photo
+    /// it selects the aspect ratio.
+    pub(crate) fn set_shape(&mut self, id: ClipId, shape: Size) {
+        let others =
+            (self.main_track.iter()).any(|clip| clip.id != id && clip.kind.source().is_some());
+        if let Some(index) = self.index_of(id) {
+            self.main_track[index].shape = Some(shape);
+            if !others {
+                self.first_ratio = Some(AspectRatio::nearest(shape));
+            }
+        }
+    }
+
+    fn aspect_ratio(&self) -> AspectRatio {
+        self.chosen_ratio.or(self.first_ratio).unwrap_or_default()
+    }
+
+    pub(crate) fn set_aspect_ratio(&mut self, ratio: AspectRatio) {
+        // Choosing what an existing film has already would be a step that changes nothing.
+        if ratio != self.aspect_ratio() || self.main_track.is_empty() {
+            self.chosen_ratio = Some(ratio);
+        }
+    }
+
+    /// `None` if there is no such clip.
+    pub(crate) fn set_borders(&mut self, id: ClipId, borders: Borders) -> Option<()> {
+        let index = self.index_of(id)?;
+        self.main_track[index].borders = borders;
+        Some(())
+    }
+
+    /// Turns a video or photo by a quarter clockwise. `None` if there is no such clip.
+    pub(crate) fn rotate(&mut self, id: ClipId) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        clip.kind.source()?;
+        clip.rotation = (clip.rotation + 1) % 4;
+        Some(())
     }
 
     fn new_name(&mut self) -> ClipId {
@@ -378,13 +467,15 @@ impl Project {
         clips.any(|clip| clip.kind.source() == Some(source))
     }
 
-    /// Every use of the original `from` now uses `to`. The lengths stay as they are.
-    pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
+    /// Every use of the original `from` now uses `to`; clips take its picture's shape, which
+    /// a sound has none of. The lengths stay as they are.
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Option<Size>) {
         for clip in &mut self.main_track {
             if let Some(source) = clip.kind.source_mut()
                 && source == from
             {
                 *source = to.to_owned();
+                clip.shape = shape;
             }
         }
         self.relocate_sounds(from, to);
@@ -450,7 +541,10 @@ impl Project {
     }
 
     pub(crate) fn layout(&self) -> Layout {
-        let mut layout = Layout::default();
+        let mut layout = Layout {
+            aspect_ratio: self.aspect_ratio(),
+            ..Layout::default()
+        };
         for clip in &self.main_track {
             let content = clip.content();
             let length = content.end - content.start;
@@ -461,6 +555,9 @@ impl Project {
                 length,
                 content,
                 source_length: clip.length,
+                shape: clip.shape,
+                borders: clip.borders,
+                rotation: clip.rotation % 4,
                 levels: clip.levels.within(length),
                 look: clip.look,
             });
@@ -469,6 +566,11 @@ impl Project {
         layout.sounds = sounds::place(&self.sounds);
         layout
     }
+}
+
+/// Left out of the project file.
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
 }
 
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.
