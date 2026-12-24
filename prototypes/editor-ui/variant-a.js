@@ -1,0 +1,19 @@
+// PROTOTYPE variant A "Everything in view": proportional strip, every lane always visible, act on what you clicked.
+const V={};
+V.A={ name:['Alles im Blick','Everything in view'],
+  pps(){ return S.lock||S.zoom*(innerWidth-40)/Math.max(8,total()*1.08); }, xOf(x){ return x*V.A.pps(); }, tOf(x){ return x/V.A.pps(); },
+  html(){ const p=V.A.pps(), L=lay(), T=total(), w=Math.max(innerWidth-40, Math.max(T,...S.P.sounds.map(s=>soundStart(s)+s.dur))*p+60), pn=sections();
+    const step=[1,2,5,10,30,60].find(s=>s*p>55)||60; let ticks=''; for(let i=0;i<=T+.01;i+=step) ticks+=`<i style="left:${i*p}px">${fmt(i)}</i>`;
+    const lane=(kind,list)=>{ const R=rows(list,itemStart), n=Math.max(0,...R.map(r=>r.r+1)); return n?`<div class="lane" style="height:${n*28}px">${R.map(({it,a,b,r})=>{ const cut=Math.max(0,b-T); return `<div class="bar ${kind}${isSel(kind,it.id)}" data-drag="item" data-id="${it.id}" style="left:${a*p}px;width:${it.dur*p}px;top:${(n-1-r)*28}px">${ic(kind)}<span data-label="${it.id}">${esc(it.text||it.name)}</span>${cut?`<em style="width:${cut*p}px"></em>`:''}<b data-drag="itemR" data-id="${it.id}"></b></div>`; }).join('')}</div>`:''; };
+    const SR=rows(S.P.sounds,soundStart), sn=Math.max(1,...SR.map(r=>r.r+1));
+    return `<div class="win vA"><header>${btn('add','media',t('media'),{arg:'media'})}${btn('add','card',t('card'),{arg:'card'})}${btn('add','text',t('text'),{arg:'text'})}${btn('add','overlay',t('overlay'),{arg:'overlay'})}${btn('add','sound',t('sound'),{arg:'sound'})}<span class="grow"></span>${undoBtns()}${exportBtn()}</header>
+    <main>${stage()}${pn?`<aside class="panel" data-keep="panel">${panelHead(pn)}${pn.list.map(([id,l,h])=>`<section>${l?`<h3>${l}</h3>`:''}${h}</section>`).join('')}</aside>`:''}</main>
+    <div class="transport">${playBtn()}<span class="time"><b data-time></b> / ${fmt(T)}</span>${btn('split','split',t('split'))}${btn('del','del',t('del'),{off:!S.sel})}<span class="grow"></span>${ratioSel()}<label class="zoom">${t('zoom')}<input type="range" data-view="zoom" min="1" max="6" step=".1" value="${S.zoom}"></label></div>
+    <div class="strip" data-keep="strip"><div class="inner" style="width:${w}px">
+      <div class="ruler" data-drag="seek" style="width:${T*p}px">${ticks}</div>
+      ${lane('text',S.P.items.filter(i=>i.kind==='text'))}${lane('overlay',S.P.items.filter(i=>i.kind==='overlay'))}
+      <div class="lane mainlane">${L.map(l=>`<div class="clip${isSel('clip',l.c.id)}" data-clip="${l.c.id}" data-drag="clip" data-id="${l.c.id}" style="left:${l.start*p}px;width:${dur(l.c)*p-2}px">${film(l.c,dur(l.c)*p,68,l.c.in,l.c.speed/p)}<span class="cap" data-label="${l.c.id}">${esc(l.c.kind==='card'?l.c.text:l.c.name)}</span><b class="hl" data-drag="trimL" data-id="${l.c.id}" data-cps="${p/l.c.speed}"></b><b class="hr" data-drag="trimR" data-id="${l.c.id}" data-cps="${p/l.c.speed}"></b></div>`).join('')}
+        ${L.slice(0,-1).map(l=>{ const d=tdur(l.i); return `<button class="seam${l.c.trans?' has':''}${isSel('trans',l.c.id)}" data-act="sel" data-arg="trans:${l.c.id}" title="${t('transition')}" style="left:${(l.end-d/2)*p}px">${ic(l.c.trans?'trans':'plus')}</button>`; }).join('')}</div>
+      <div class="lane" style="height:${sn*34}px">${SR.map(({it,a,b,r})=>{ const cut=Math.max(0,b-T); return `<div class="bar sound${isSel('sound',it.id)}" data-drag="sound" data-id="${it.id}" style="left:${a*p}px;width:${it.dur*p}px;top:${r*34}px">${wave(it.seed)}${ic(it.pin?'pin':'sound')}<span>${esc(it.name)}</span>${cut?`<em style="width:${Math.min(cut,it.dur)*p}px"></em>`:''}<b data-drag="soundR" data-id="${it.id}"></b></div>`; }).join('')}</div>
+      <div class="ph" data-ph><u data-bubble></u></div></div></div></div>`; },
+  tick(){ const e=document.querySelector('[data-ph]'); if(!e) return; const x=S.time*V.A.pps(); e.style.left=x+'px'; const s=document.querySelector('.strip'); if(S.playing&&(x>s.scrollLeft+s.clientWidth-60||x<s.scrollLeft)) s.scrollLeft=x-80; } };
