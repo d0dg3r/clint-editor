@@ -1,10 +1,15 @@
+# Pull requests are tested on Linux only, so that nobody waits for Windows, which takes several
+# times as long. Windows follows on main and before every release and nightly build.
+# To test a branch on both systems: gh workflow run test.yml --ref <branch>
 name: Test
 
 on:
   push:
     branches: [main]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+  workflow_call:
 
 # A newer run of the same branch makes the older one pointless.
 concurrency:
@@ -25,9 +30,9 @@ jobs:
       # Both systems report, even if the other one already failed.
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "windows-2025"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 45 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -55,6 +60,8 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
+          # Pull requests read the cache of main. Their own would push it out of the 10 GB limit.
+          save-if: ${{ github.event_name != 'pull_request' }}
 
       - name: Restore the FFmpeg download
         id: ffmpeg

@@ -36,7 +36,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 ```
 
-CI (`.github/workflows/test.yml`) runs the last three on Linux and Windows.
+CI (`.github/workflows/test.yml`) runs the last three: on Linux for pull requests, on Linux and Windows for `main`. For a change that may behave differently on Windows, start both on your branch: `gh workflow run test.yml --ref <branch>`.
 
 Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On Linux also the packages listed in the workflow; on Windows the MSVC build tools and LLVM. Never link a system FFmpeg: it is often GPL (ADR 0003), and a test fails if anything but an LGPL build is loaded.
 
