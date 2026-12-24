@@ -5,9 +5,9 @@ use super::MainView;
 use super::strip::{clip_name, seconds};
 use crate::messages::file_name;
 use editor::{ClipKind, Item};
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::Slider;
+use gpui_kit::component::{ActiveTheme as _, IconName};
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -26,7 +26,7 @@ impl MainView {
         let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
         let close = Button::new("close-panel")
             .ghost()
-            .label("✕")
+            .icon(IconName::Close)
             .tooltip(t!("close_keys").into_owned())
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)));
         let heading = div()
@@ -35,7 +35,14 @@ impl MainView {
             .gap_2()
             .p_2()
             .pl_3()
-            .child(div().flex_1().min_w_0().truncate().child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
             .child(close);
         let line = cx.theme().border;
         let sections = sections.into_iter().map(|section| {
@@ -46,7 +53,12 @@ impl MainView {
                 .p_3()
                 .border_t_1()
                 .border_color(line)
-                .child(div().text_sm().child(section.title))
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(section.title),
+                )
                 .child(section.body)
         });
         Some(
@@ -56,6 +68,7 @@ impl MainView {
                 .flex_none()
                 .min_h_0()
                 .overflow_y_scroll()
+                .rounded_lg()
                 .border_1()
                 .border_color(line)
                 .child(heading)

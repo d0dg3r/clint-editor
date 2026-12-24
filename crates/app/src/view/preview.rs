@@ -21,6 +21,8 @@ impl Preview {
             .flex()
             .items_center()
             .justify_center()
+            .rounded_lg()
+            .overflow_hidden()
             .bg(cx.theme().muted);
         match &self.picture {
             Some(picture) => area.child(

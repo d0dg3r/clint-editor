@@ -82,14 +82,45 @@ impl MainView {
         );
     }
 
-    /// The menu that opens and names projects, and tells about the app.
-    pub(super) fn project_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The project's name and whether it is saved. It opens the menu that opens and names
+    /// projects, and tells about the app.
+    pub(super) fn project_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let name = self
+            .project
+            .name
+            .clone()
+            .unwrap_or_else(|| t!("unnamed_project").into_owned());
+        let state = self.save.as_ref().map(|save| save.state());
+        // A narrow window has no room for the name.
+        let roomy = window.viewport_size().width >= NAME_ROOM;
+        let shown = if roomy {
+            name
+        } else {
+            t!("project").into_owned()
+        };
+        // Where there is no room, only that saving failed is said.
+        let state = state.filter(|state| roomy || *state == editor::SaveState::Failed);
+        let state = state.map(|state| {
+            div()
+                .flex_none()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .when(state == editor::SaveState::Failed, |label| {
+                    label.text_color(cx.theme().danger)
+                })
+                .child(messages::save_state(state))
+        });
         let idle = !self.busy && self.editor.is_some();
         let unnamed = self.project.name.is_none();
         let has_unnamed = self.project.has_unnamed;
         let view = cx.entity();
-        Button::new("project")
-            .label(t!("project").into_owned())
+        let menu = Button::new("project")
+            .ghost()
+            .child(div().max_w(px(180.)).truncate().child(shown))
             .dropdown_caret(true)
             .dropdown_menu(move |menu, window, _| {
                 let open = window
@@ -115,38 +146,14 @@ impl MainView {
                     )
                     .separator()
                     .item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
-            })
-    }
-
-    /// The project's name and whether it is saved.
-    pub(super) fn project_status(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let name = self
-            .project
-            .name
-            .clone()
-            .unwrap_or_else(|| t!("unnamed_project").into_owned());
-        let state = self.save.as_ref().map(|save| save.state());
+            });
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_2()
-            .min_w_0()
-            // A narrow window has room for whether it is saved only.
-            .children(
-                (window.viewport_size().width >= NAME_ROOM).then(|| div().truncate().child(name)),
-            )
-            .children(state.map(|state| {
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .when(state == editor::SaveState::Failed, |label| {
-                        label.text_color(cx.theme().danger)
-                    })
-                    .child(messages::save_state(state))
-            }))
+            .gap_1()
+            .children(state)
+            .child(menu)
     }
 
     /// Asks where missing files are now. The question can wait.

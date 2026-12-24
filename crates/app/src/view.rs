@@ -32,23 +32,32 @@ use crate::{messages, theme};
 use editor::{
     Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, SaveState, SaveStatus,
 };
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Disableable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use keys::{DeleteSelected, Deselect, Redo, Split, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut};
+use keys::{
+    DeleteSelected, Deselect, NextFrame, NextSecond, PreviousFrame, PreviousSecond, Redo, Split,
+    ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
+};
 use project::ProjectInfo;
 use rust_i18n::t;
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// The space around the window's content.
 const MARGIN: Pixels = px(12.);
-/// A narrower window has no room for the word on the play button.
+/// A narrower window has no room for words beside playback.
 const NARROW: Pixels = px(700.);
+/// A narrower window has no room for words on every button that adds something.
+const ADD_ROOM: Pixels = px(1000.);
+/// How many pictures a second of the film has.
+const FRAMES_PER_SECOND: u32 = 30;
 
 pub struct MainView {
     /// Shared with the background tasks that decode. `None` without usable graphics.
@@ -390,6 +399,11 @@ impl MainView {
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        // Nothing old may lie over the film while it plays.
+        if !self.busy {
+            self.message = None;
+        }
+        self.deleted_with_clip = None;
         if let Some(transport) = &mut self.transport
             && transport.dragging.is_none()
         {
@@ -769,38 +783,41 @@ impl MainView {
         }
     }
 
-    /// The actions on top.
-    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The actions on top: what can be added, the project, and the way out as a film.
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let idle = !self.busy && self.editor.is_some();
-        let add = Button::new("add-media")
-            .primary()
-            .label(t!("add_media").into_owned())
+        let has_clips = !self.layout.clips.is_empty();
+        let width = window.viewport_size().width;
+        let add = |id: &'static str, icon: IconName, label: Cow<'_, str>| {
+            let button = Button::new(id).icon(icon).disabled(!idle);
+            if width < ADD_ROOM {
+                button.tooltip(label.into_owned())
+            } else {
+                button.label(label.into_owned())
+            }
+        };
+        let media = add("add-media", IconName::ImagePlus, t!("add_media"))
             .loading(self.busy)
-            .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
-        let add_sound = Button::new("add-sound")
-            .label(t!("add_sound").into_owned())
-            .disabled(!idle)
+        let sound = add("add-sound", IconName::Music, t!("add_sound"))
             .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
-        let title_card = Button::new("add-title-card")
-            .label(t!("add_title_card").into_owned())
-            .disabled(!idle)
+        let title_card = add("add-title-card", IconName::Captions, t!("add_title_card"))
             .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
-        let text = Button::new("add-text")
-            .label(t!("text").into_owned())
-            .disabled(!idle || self.layout.clips.is_empty())
+        let text = add("add-text", IconName::Type, t!("text"))
+            .disabled(!idle || !has_clips)
             .on_click(cx.listener(|this, _, window, cx| this.add_text(window, cx)));
-        let overlay = Button::new("add-overlay")
-            .label(t!("overlay").into_owned())
-            .disabled(!idle || self.layout.clips.is_empty())
+        let overlay = add("add-overlay", IconName::Layers2, t!("overlay"))
+            .disabled(!idle || !has_clips)
             .on_click(cx.listener(|this, _, window, cx| this.choose_overlays(window, cx)));
         let undo = Button::new("undo")
-            .label(t!("undo").into_owned())
+            .ghost()
+            .icon(IconName::Undo2)
             .tooltip(t!("undo_keys").into_owned())
             .disabled(!idle || !self.can_undo)
             .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)));
         let redo = Button::new("redo")
-            .label(t!("redo").into_owned())
+            .ghost()
+            .icon(IconName::Redo2)
             .tooltip(t!("redo_keys").into_owned())
             .disabled(!idle || !self.can_redo)
             .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx)));
@@ -809,20 +826,24 @@ impl MainView {
             .as_ref()
             .is_some_and(|bar| bar.read(cx).running());
         let export = Button::new("export")
-            .label(t!("export_film").into_owned())
-            .disabled(!idle || exporting || self.layout.clips.is_empty())
+            .icon(IconName::Clapperboard)
+            .label(t!("start_export").into_owned())
+            .tooltip(t!("export_film").into_owned())
+            .disabled(!idle || exporting || !has_clips)
             .on_click(cx.listener(|this, _, window, cx| this.export_film(window, cx)));
+        // One button stands out: the next step. In an empty film that is on the start screen.
+        let export = if has_clips { export.primary() } else { export };
         div()
             .flex()
-            .flex_wrap()
+            .items_center()
             .gap_2()
-            .child(add)
-            .child(add_sound)
+            .child(media)
+            .child(sound)
             .child(title_card)
             .child(text)
             .child(overlay)
-            .child(self.project_menu(cx))
             .child(div().flex_1())
+            .child(self.project_menu(window, cx))
             .child(undo)
             .child(redo)
             .child(export)
@@ -849,33 +870,129 @@ impl MainView {
         )
     }
 
-    /// The actions between the preview and the film strip.
-    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let delete = Button::new("delete")
-            .label(t!("delete").into_owned())
-            .tooltip(t!("delete_keys").into_owned())
-            .disabled(self.busy || self.selection.is_none())
-            .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
-        let split = Button::new("split")
-            .label(t!("split").into_owned())
+    /// The actions between the preview and the film strip, with playback in the middle.
+    fn controls(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let wordless = window.viewport_size().width < NARROW;
+        let act = |id: &'static str, icon: IconName, label: Cow<'_, str>| {
+            let button = Button::new(id).ghost().icon(icon);
+            if wordless {
+                button
+            } else {
+                button.label(label.into_owned())
+            }
+        };
+        let split = act("split", IconName::SquareSplitHorizontal, t!("split"))
             .tooltip(t!("split_keys").into_owned())
             .disabled(self.busy || self.layout.clips.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
-        let playback = self.transport.as_ref().map(|transport| {
-            let narrow = window.viewport_size().width < NARROW;
-            transport.controls(self.playhead, self.layout.length, narrow, cx)
-        });
+        let delete = act("delete", IconName::Trash, t!("delete"))
+            .tooltip(t!("delete_keys").into_owned())
+            .disabled(self.busy || self.selection.is_none())
+            .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
+        let playback = self
+            .transport
+            .as_ref()
+            .map(|transport| transport.controls(self.playhead, self.layout.length, cx));
+        // Both sides grow alike, which keeps playback in the middle.
+        let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
         div()
             .flex()
             .items_center()
             .gap_2()
+            .child(side().child(split).child(delete))
             .children(playback)
-            .child(split)
-            .child(delete)
-            .child(self.aspect_picker(cx))
-            .child(div().flex_1())
-            .child(self.zoom_buttons(window, cx))
-            .child(self.project_status(window, cx))
+            .child(
+                side()
+                    .justify_end()
+                    .child(self.aspect_picker(cx))
+                    .child(self.zoom_buttons(window, cx)),
+            )
+    }
+
+    /// What the window has to say, over the lower end of the preview, so that nothing moves.
+    fn notices(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let card = |cx: &App| {
+            div()
+                // Long texts wrap in a small window.
+                .min_w_0()
+                .max_w(px(640.))
+                .px_3()
+                .py_2()
+                .rounded_lg()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .text_color(cx.theme().popover_foreground)
+                .shadow_md()
+        };
+        let deleted = self.deleted_notice(cx);
+        let close = |id: &'static str, hide: fn(&mut Self)| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .icon(IconName::X)
+                .tooltip(t!("close").into_owned())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    hide(this);
+                    cx.notify();
+                }))
+        };
+        let row = |content: AnyElement, close: Option<Button>| {
+            card(cx)
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(content)
+                .children(close)
+        };
+        let said = |text: String| div().flex_1().min_w_0().child(text).into_any_element();
+        let mut notices: Vec<Div> = Vec::new();
+        if let Some(notice) = deleted {
+            let close = close("close-deleted", |this| this.deleted_with_clip = None);
+            notices.push(row(notice.into_any_element(), Some(close)));
+        }
+        if let Some(message) = self.message.clone() {
+            // While files are read there is nothing to close, only to wait for.
+            let close = (!self.busy).then(|| close("close-message", |this| this.message = None));
+            notices.push(row(said(message), close));
+        } else if let Some(error) = self.preview.error.clone() {
+            notices.push(row(said(error), None));
+        }
+        if let Some(problem) = self.sound_problem.clone() {
+            let close = close("close-sound-problem", |this| this.sound_problem = None);
+            notices.push(row(said(problem), Some(close)));
+        }
+        if notices.is_empty() {
+            return None;
+        }
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(12.))
+                .px_3()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .children(
+                    notices
+                        .into_iter()
+                        .map(|notice| div().w_full().flex().justify_center().child(notice)),
+                ),
+        )
+    }
+
+    /// Moves the playhead by `frames` pictures of the film.
+    fn step_frames(&mut self, frames: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let way = Duration::from_secs(1) * frames.unsigned_abs() / FRAMES_PER_SECOND;
+        let to = if frames < 0 {
+            self.playhead.saturating_sub(way)
+        } else {
+            self.playhead + way
+        };
+        self.set_playhead(to, window, cx);
     }
 }
 
@@ -964,6 +1081,14 @@ impl Render for MainView {
         } else {
             self.preview_with_handles(cx).into_any_element()
         };
+        let stage = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .child(stage)
+            .children(self.notices(cx));
         let middle = div()
             .flex_1()
             .min_h_0()
@@ -987,6 +1112,24 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_to_fit(cx)))
+            .on_action(
+                cx.listener(|this, _: &PreviousFrame, window, cx| this.step_frames(-1, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &NextFrame, window, cx| this.step_frames(1, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PreviousSecond, window, cx| {
+                this.step_frames(-(FRAMES_PER_SECOND as i32), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextSecond, window, cx| {
+                this.step_frames(FRAMES_PER_SECOND as i32, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToStart, window, cx| {
+                this.set_playhead(Duration::ZERO, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToEnd, window, cx| {
+                this.set_playhead(this.layout.length, window, cx)
+            }))
             .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
             .on_mouse_up_out(
                 MouseButton::Left,
@@ -1012,23 +1155,11 @@ impl Render for MainView {
             .p(MARGIN)
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .children(self.missing_files(cx))
             .child(middle)
             .child(self.controls(window, cx))
             .child(self.film_area(window, cx))
-            .children(self.deleted_notice(cx))
-            .children(
-                self.message
-                    .clone()
-                    .or_else(|| self.preview.error.clone())
-                    .map(|message| div().child(message)),
-            )
-            .children(
-                self.sound_problem
-                    .clone()
-                    .map(|problem| div().child(problem)),
-            )
             .children(self.export.clone())
     }
 }

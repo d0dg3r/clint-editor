@@ -4,10 +4,11 @@
 use crate::messages::decimal;
 use crate::sound::Output;
 use crate::view::MainView;
+use crate::view::keys::ToStart;
 use editor::{Film, Player, Size};
-use gpui_kit::component::button::Button;
-use gpui_kit::component::{Disableable as _, IconName};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
@@ -62,37 +63,42 @@ impl Transport {
         &self,
         position: Duration,
         length: Duration,
-        // Without room for words, the play button has its sign only.
-        narrow: bool,
         cx: &mut Context<MainView>,
     ) -> impl IntoElement {
         let playing = self.player.is_playing() || self.dragging == Some(true);
-        let (label, hint) = if playing {
-            (t!("pause"), t!("pause_keys"))
+        let (icon, hint) = if playing {
+            (IconName::Pause, t!("pause_keys"))
         } else {
-            (t!("play"), t!("play_keys"))
+            (IconName::Play, t!("play_keys"))
         };
         let play = Button::new("play")
+            .primary()
+            .rounded(px(20.))
+            .size(px(40.))
+            .icon(icon)
             .tooltip(hint.into_owned())
-            .map(|button| {
-                if narrow {
-                    button.icon(if playing {
-                        IconName::Pause
-                    } else {
-                        IconName::Play
-                    })
-                } else {
-                    button.label(label.into_owned()).min_w(px(96.))
-                }
-            })
             .disabled(length.is_zero())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
+        let to_start = Button::new("to-start")
+            .ghost()
+            .icon(IconName::SkipBack)
+            .tooltip(t!("to_start_keys").into_owned())
+            .disabled(position.is_zero())
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(ToStart), cx));
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .gap_3()
+            .gap_2()
+            .child(to_start)
             .child(play)
-            .child(div().child(format!("{} / {}", clock(position), clock(length))))
+            .child(
+                div().flex().gap_1().child(clock(position)).child(
+                    div()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(format!("/ {}", clock(length))),
+                ),
+            )
     }
 }
 
