@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{ClipKind, Look, Size, Thumbnails, TitleCard};
+use editor::{ClipKind, Look, PlacedClip, Size, Thumbnails, TitleCard};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -28,6 +28,8 @@ enum Subject {
 struct Key {
     subject: Subject,
     millis: u64,
+    /// Quarter turns of the clip.
+    rotation: u8,
     size: (u32, u32),
     look: Look,
 }
@@ -67,17 +69,17 @@ impl Cache {
         self.missing.clear();
     }
 
-    /// The pictures that fill this width with a part of a source, each showing the source
-    /// where it lies.
+    /// The pictures that fill this width with a part of a clip's source, each showing the
+    /// source where it lies, turned and looking as the clip does.
     pub fn tiles(
         &mut self,
-        kind: &ClipKind,
+        clip: &PlacedClip,
         content: Range<Duration>,
-        look: Look,
         (width, height): (Pixels, Pixels),
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
+        let (kind, rotation, look) = (&clip.kind, clip.rotation, clip.look);
         let subject = match kind {
             ClipKind::TitleCard(card) => Subject::Card(card.clone()),
             _ => match kind.source() {
@@ -98,6 +100,7 @@ impl Cache {
                 let key = Key {
                     subject: subject.clone(),
                     millis: if still { 0 } else { time / STEP * STEP },
+                    rotation,
                     size: (pixels(tile), pixels(height)),
                     look,
                 };
@@ -119,7 +122,9 @@ impl Cache {
         let nearest = self
             .pictures
             .iter()
-            .filter(|(other, picture)| other.subject == key.subject && picture.is_some())
+            .filter(|(other, picture)| {
+                other.subject == key.subject && other.rotation == key.rotation && picture.is_some()
+            })
             // Better the right look than the right moment, and better the right effect than
             // none, as when a slider has just been moved.
             .min_by_key(|(other, _)| {
@@ -165,7 +170,9 @@ impl Cache {
             };
             let time = Duration::from_millis(key.millis);
             let picture = match &key.subject {
-                Subject::Source(source) => lock(&maker).picture(source, time, key.look, size),
+                Subject::Source(source) => {
+                    lock(&maker).picture(source, time, key.rotation, key.look, size)
+                }
                 Subject::Card(card) => lock(&maker).title_card(card, size),
             };
             let picture = picture

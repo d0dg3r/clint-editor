@@ -3,7 +3,9 @@
 mod common;
 
 use common::{assert_colour, assert_matches_reference, colour_at};
-use editor::{ClipId, ClipKind, Edge, Edit, Editor, Item, Picture, Size, TextStyle, TitleCard};
+use editor::{
+    AspectRatio, ClipId, ClipKind, Edge, Edit, Editor, Item, Picture, Size, TextStyle, TitleCard,
+};
 use std::time::Duration;
 
 const PREVIEW: Size = Size {
@@ -205,6 +207,26 @@ fn a_long_line_is_wrapped_and_shown_completely() {
         assert!(top > 0 && bottom < 359, "{style:?}: {top}..{bottom}");
         // Several lines, not one.
         assert!(bottom - top > 70, "{style:?}: only {}", bottom - top);
+    }
+}
+
+#[test]
+fn a_title_card_stays_readable_in_an_upright_film() {
+    let upright = AspectRatio::Tall.size(360);
+    let long = "A very long line of words that cannot fit across the picture ".repeat(3);
+    for style in TextStyle::ALL {
+        let mut editor = Editor::new().unwrap();
+        add(&mut editor, card(&long, style));
+        let tall = Edit::SetAspectRatio(AspectRatio::Tall);
+        editor.apply(tall).unwrap();
+
+        let picture = editor.picture_at(Duration::ZERO, upright).unwrap();
+
+        let [left, top, right, bottom] = drawn(&picture);
+        assert!(left > 5 && right < 354, "{style:?}: {left}..{right}");
+        assert!(top > 0 && bottom < 639, "{style:?}: {top}..{bottom}");
+        // Wrapped to the narrow picture, at the same size as in a wide one.
+        assert!(bottom - top > 150, "{style:?}: only {}", bottom - top);
     }
 }
 

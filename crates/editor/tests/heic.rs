@@ -3,7 +3,9 @@
 mod common;
 
 use common::{BLUE, GREEN, RED, YELLOW, assert_colour};
-use editor::{ClipKind, Edit, EditError, Editor, Film, OpenError, Picture, Size};
+use editor::{
+    AspectRatio, Borders, ClipKind, Edit, EditError, Editor, Film, OpenError, Picture, Size,
+};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -23,7 +25,19 @@ fn shown(file: &Path) -> Picture {
     editor.apply(Edit::AddVideo(file.to_owned())).unwrap();
     let kind = editor.layout().clips[0].kind.clone();
     assert!(matches!(kind, ClipKind::Photo { .. }), "{kind:?}");
+    in_wide_with_bars(&mut editor);
     editor.picture_at(Duration::ZERO, PREVIEW).unwrap()
+}
+
+/// The film takes the first clip's shape; these tests look at the whole photo, in 16:9.
+fn in_wide_with_bars(editor: &mut Editor) {
+    let wide = Edit::SetAspectRatio(AspectRatio::Wide);
+    editor.apply(wide).unwrap();
+    let clips: Vec<_> = editor.layout().clips.iter().map(|clip| clip.id).collect();
+    for clip in clips {
+        let borders = Borders::Black;
+        editor.apply(Edit::SetBorders { clip, borders }).unwrap();
+    }
 }
 
 /// The test photos are 600 by 400: in the preview 540 by 360, with black bars of 50.
@@ -58,6 +72,21 @@ fn a_tiled_heic_photo_appears_whole() {
 fn a_tiled_avif_photo_appears_whole() {
     let picture = shown(&test_file("tiled.avif"));
     assert_upright_quarters(&picture, [RED, GREEN, BLUE, YELLOW]);
+}
+
+/// The shape is that of the whole photo as it was held, not of one of its square tiles.
+#[test]
+fn a_tiled_photo_selects_the_ratio_of_the_whole_photo() {
+    for (name, ratio) in [
+        ("tiled.heic", AspectRatio::Standard),
+        ("tiled.avif", AspectRatio::Standard),
+        ("rotated.heic", AspectRatio::Tall),
+    ] {
+        let mut editor = Editor::new().unwrap();
+        editor.apply(Edit::AddVideo(test_file(name))).unwrap();
+
+        assert_eq!(editor.layout().aspect_ratio, ratio, "{name}");
+    }
 }
 
 /// Turned by a quarter, the photo is 240 by 360 in the preview, in the middle.
@@ -168,6 +197,7 @@ fn a_heic_photo_is_trimmed_split_saved_and_exported_like_any_photo() {
     editor.apply(Edit::SetLength { clip, length }).unwrap();
     let at = Duration::from_secs(1);
     editor.apply(Edit::Split { at }).unwrap();
+    in_wide_with_bars(&mut editor);
     editor.save_as(&project).unwrap();
     editor.save_status().wait();
     let mut editor = Editor::new().unwrap();
@@ -192,6 +222,7 @@ fn a_heic_photo_is_trimmed_split_saved_and_exported_like_any_photo() {
     assert_upright_quarters(&shown_video(&target), [RED, GREEN, BLUE, YELLOW]);
 }
 
+/// The exported film is 16:9, so it fills the preview as it is.
 fn shown_video(file: &Path) -> Picture {
     let mut editor = Editor::new().unwrap();
     editor.apply(Edit::AddVideo(file.to_owned())).unwrap();

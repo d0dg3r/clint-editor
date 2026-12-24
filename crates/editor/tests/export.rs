@@ -4,8 +4,8 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
 use editor::{
-    Adjustments, CHANNELS, Edit, Editor, Effect, ExportError, Item, PictureError, SAMPLE_RATE,
-    Size, TextStyle, TitleCard,
+    Adjustments, AspectRatio, Borders, CHANNELS, Edit, Editor, Effect, ExportError, Item,
+    PictureError, SAMPLE_RATE, Size, TextStyle, TitleCard,
 };
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -72,7 +72,7 @@ fn assert_has(report: &str, line: &str) {
     );
 }
 
-/// One picture of a file as `ffmpeg` decodes it, red, green, blue.
+/// One picture of a full HD file, upright or not, as `ffmpeg` decodes it: red, green, blue.
 fn decoded(file: &Path, frame: u32) -> Vec<u8> {
     let output = common::tool("ffmpeg")
         .arg("-i")
@@ -125,16 +125,22 @@ fn a_film_is_exported_in_full_hd_with_h264_and_sound() {
         .unwrap();
     assert!((duration - 3.0).abs() < 0.1, "{duration} s long");
 
-    assert_pictures_match_the_preview(&mut editor, &target, &[0, 29, 59, 60, 89]);
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[0, 29, 59, 60, 89]);
 }
 
 /// The pictures of an exported file are those of the preview.
 #[track_caller]
-fn assert_pictures_match_the_preview(editor: &mut Editor, target: &Path, frames: &[u32]) {
+fn assert_pictures_match_the_preview(
+    editor: &mut Editor,
+    target: &Path,
+    size: Size,
+    frames: &[u32],
+) {
+    // The pictures are those of the preview.
     for &frame in frames {
         // The middle of the frame's time, safe from rounding.
         let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
-        let preview = editor.picture_at(time, FULL_HD).unwrap();
+        let preview = editor.picture_at(time, size).unwrap();
         let exported = decoded(target, frame);
         let total: u64 = (preview.bgra.as_chunks::<4>().0.iter())
             .zip(exported.as_chunks::<3>().0)
@@ -150,6 +156,39 @@ fn assert_pictures_match_the_preview(editor: &mut Editor, target: &Path, frames:
         let mean = total as f64 / exported.len() as f64;
         assert!(mean < 2.0, "frame {frame} differs by {mean:.2} on average");
     }
+}
+
+#[test]
+fn a_film_is_exported_in_its_aspect_ratio_with_borders_and_rotation() {
+    let dir = common::folder("export_tall");
+    let mut editor = film(&dir);
+    let clips: Vec<_> = editor.layout().clips.iter().map(|clip| clip.id).collect();
+    let edits = [
+        Edit::SetAspectRatio(AspectRatio::Tall),
+        // The quarters stay wide: a blurred copy above and below. The blue is turned
+        // upright, with black beside it.
+        Edit::Rotate { clip: clips[1] },
+        Edit::SetBorders {
+            clip: clips[1],
+            borders: Borders::Black,
+        },
+    ];
+    for edit in edits {
+        editor.apply(edit).unwrap();
+    }
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let video = probe(&target, "v", "stream=width,height,nb_read_frames");
+    assert_has(&video, "width=1080");
+    assert_has(&video, "height=1920");
+    assert_has(&video, "nb_read_frames=90");
+    let upright = Size {
+        width: 1080,
+        height: 1920,
+    };
+    assert_pictures_match_the_preview(&mut editor, &target, upright, &[0, 45, 75]);
 }
 
 #[test]
@@ -183,7 +222,7 @@ fn effects_and_adjustments_are_exported_as_the_preview_shows_them() {
 
     export(&editor, &target);
 
-    assert_pictures_match_the_preview(&mut editor, &target, &[75]);
+    assert_pictures_match_the_preview(&mut editor, &target, FULL_HD, &[75]);
     // Encoding smooths film grain, so the old film is compared as seen from a distance.
     for frame in [0, 45] {
         let time = Duration::from_secs_f64(f64::from(frame) / 30.0);

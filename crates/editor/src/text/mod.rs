@@ -207,6 +207,9 @@ impl Typesetter {
                 ((1.0 - below) * film_height - height).round(),
             ),
         };
+        // Wherever it was put, and whatever shape the film has, it stays in the picture.
+        let left = left.clamp(0.0, (film_width - width).max(0.0));
+        let top = top.clamp(0.0, (film_height - height).max(0.0));
         Some(Arranged {
             look,
             font_size,

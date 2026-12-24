@@ -2,7 +2,10 @@
 
 mod common;
 
-use editor::{ClipId, Edge, Edit, EditError, Editor, Item, Picture, Size, Text, TextId, TitleCard};
+use editor::{
+    AspectRatio, ClipId, Edge, Edit, EditError, Editor, Item, Picture, Size, Text, TextId,
+    TextStyle, TitleCard,
+};
 use std::path::Path;
 use std::time::Duration;
 
@@ -319,7 +322,7 @@ fn texts_and_their_anchors_survive_saving() {
     let second = card(&mut editor, 3000);
     let written = Text {
         words: "Grüße\naus Zürich".into(),
-        style: editor::TextStyle::LowerThird,
+        style: TextStyle::LowerThird,
         position: Some([0.25, 0.75]),
         scale: 1.5,
         length: ms(1500),
@@ -393,7 +396,7 @@ fn a_text_during_a_fade_looks_as_in_its_reference_picture() {
     editor.apply(Edit::SetTitleCard { clip, card }).unwrap();
     let id = text(&mut editor, ms(0), "Grüße aus Zürich");
     let to = Text {
-        style: editor::TextStyle::Box,
+        style: TextStyle::Box,
         position: Some([0.35, 0.7]),
         scale: 1.4,
         fade_in: ms(1000),
@@ -434,4 +437,27 @@ fn the_player_asks_for_a_new_picture_when_only_a_text_changed() {
     editor.apply(Edit::SetText { text: id, to }).unwrap();
     assert!(player.set_film(editor.film()), "its words changed");
     assert!(!player.set_film(editor.film()), "nothing changed");
+}
+
+#[test]
+fn a_text_stays_inside_the_picture_in_every_aspect_ratio() {
+    let (mut editor, _, _) = two_cards();
+    text(&mut editor, ms(0), "Grüße aus Zürich");
+    let mut shown = editor.layout().texts[0].text.clone();
+    for ratio in AspectRatio::ALL {
+        let size = ratio.size(180);
+        for (style, position, scale) in [
+            (TextStyle::Plain, Some([0.0, 0.0]), 1.0),
+            (TextStyle::Box, Some([1.0, 1.0]), 3.0),
+            (TextStyle::Big, Some([1.0, 0.0]), 3.0),
+            (TextStyle::LowerThird, None, 3.0),
+        ] {
+            (shown.style, shown.position, shown.scale) = (style, position, scale);
+            let [left, top, width, height] = editor.text_area(&shown, size).unwrap();
+            assert!(
+                left >= 0.0 && top >= 0.0 && left + width <= 1.001 && top + height <= 1.001,
+                "{ratio:?} {style:?}: {left} {top} {width} {height}"
+            );
+        }
+    }
 }

@@ -5,7 +5,8 @@ use super::panel::Section;
 use super::strip::seconds;
 use super::{MainView, lock};
 use crate::messages;
-use editor::{Edit, Item, PlacedText, SHOWN_LENGTH, Size, TEXT_SCALE, Text, TextId, TextStyle};
+use editor::Size;
+use editor::{Edit, Item, PlacedText, SHOWN_LENGTH, TEXT_SCALE, Text, TextId, TextStyle};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
@@ -15,11 +16,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-/// The shape of the film's picture, as the preview composes it.
-const FILM: Size = Size {
-    width: 1920,
-    height: 1080,
-};
+/// The shorter side of the picture the preview composes, as in `transport.rs`.
+const PREVIEW: u32 = 1080;
 /// The longest fade the sliders offer.
 const LONGEST_FADE: f32 = 5.;
 const GRIP: Pixels = px(14.);
@@ -97,7 +95,7 @@ pub struct TextControls {
     /// Where the preview is in the window, as of the last drawing.
     preview: Option<Bounds<Pixels>>,
     /// Where the selected text lies on the picture, and what that was measured for.
-    area: Option<(Text, Option<[f32; 4]>)>,
+    area: Option<(Text, Size, Option<[f32; 4]>)>,
     held: Option<Held>,
     _events: Vec<Subscription>,
 }
@@ -276,16 +274,27 @@ impl MainView {
         sections
     }
 
+    /// The size of the film's picture, whose shape the user chooses.
+    fn film_size(&self) -> Size {
+        self.layout.aspect_ratio.size(PREVIEW)
+    }
+
     /// Where the selected text lies on the picture. Measured only when it has changed, and
     /// not while the editor is busy with files.
     fn selected_area(&mut self) -> Option<[f32; 4]> {
         let text = self.selected_text()?.text.clone();
-        if self.texts.area.as_ref().is_none_or(|(of, _)| *of != text) {
+        let size = self.film_size();
+        if self
+            .texts
+            .area
+            .as_ref()
+            .is_none_or(|(of, at, _)| *of != text || *at != size)
+        {
             let editor = self.editor.clone().filter(|_| !self.busy)?;
-            let area = lock(&editor).text_area(&text, FILM);
-            self.texts.area = Some((text, area));
+            let area = lock(&editor).text_area(&text, size);
+            self.texts.area = Some((text, size, area));
         }
-        self.texts.area.as_ref()?.1
+        self.texts.area.as_ref()?.2
     }
 
     /// Whether the selected text is in the picture the preview shows.
@@ -338,7 +347,8 @@ impl MainView {
     /// Where the film's picture lies within the preview: left, top, width and height.
     fn picture_in_preview(&self) -> Option<[Pixels; 4]> {
         let size = self.texts.preview?.size;
-        let shape = FILM.width as f32 / FILM.height as f32;
+        let film = self.film_size();
+        let shape = film.width as f32 / film.height as f32;
         let width = size.width.min(size.height * shape);
         let height = width / shape;
         Some([

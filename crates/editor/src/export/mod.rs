@@ -12,10 +12,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
 
-const SIZE: Size = Size {
-    width: 1920,
-    height: 1080,
-};
+/// The resolution of the export, as the shorter side of the picture.
+const RESOLUTION: u32 = 1080;
 
 /// Why a film was not exported. The target is then as it was before.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,7 +90,7 @@ impl ExportJob {
         self
     }
 
-    /// Writes the film in 1080p at 30 pictures a second, H.264 with AAC sound, in full
+    /// Writes the film in 1080p and its own aspect ratio at 30 pictures a second, H.264 with AAC sound, in full
     /// quality. It goes into a file next to the target first, which replaces the target
     /// only when it is complete.
     ///
@@ -134,9 +132,10 @@ impl ExportJob {
         let sound = work.0.join("sound.raw");
         write_sound(&self.film, &sound, cancel)?;
         let film = work.0.join("film.mp4");
-        let mut encoder = Encoder::start(&program, &sound, &film)?;
+        let size = layout.aspect_ratio.size(RESOLUTION);
+        let mut encoder = Encoder::start(&program, size, &sound, &film)?;
 
-        let mut pictures = self.film.pictures(SIZE);
+        let mut pictures = self.film.pictures(size);
         for frame in 0..frames {
             if cancel.load(Ordering::Relaxed) {
                 return Err(ExportError::Cancelled);
@@ -217,11 +216,16 @@ struct Encoder {
 }
 
 impl Encoder {
-    fn start(program: &Program, sound: &Path, film: &Path) -> Result<Encoder, ExportError> {
+    fn start(
+        program: &Program,
+        size: Size,
+        sound: &Path,
+        film: &Path,
+    ) -> Result<Encoder, ExportError> {
         let mut child = program::command(&program.path)
             .args(["-hide_banner", "-loglevel", "error", "-nostats"])
             .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
-            .args(["-s", &format!("{}x{}", SIZE.width, SIZE.height)])
+            .args(["-s", &format!("{}x{}", size.width, size.height)])
             .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
             .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string()])
             .args(["-ac", &CHANNELS.to_string(), "-i"])

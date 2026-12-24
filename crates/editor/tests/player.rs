@@ -4,8 +4,8 @@
 mod common;
 
 use editor::{
-    Adjustments, CHANNELS, Edit, Editor, Effect, Film, Item, PictureError, Player, SAMPLE_RATE,
-    Shown, Size, TextStyle, TitleCard,
+    Adjustments, AspectRatio, CHANNELS, Edit, Editor, Effect, Film, Item, PictureError, Player,
+    SAMPLE_RATE, Shown, Size, TextStyle, TitleCard,
 };
 use std::time::{Duration, Instant};
 
@@ -370,6 +370,45 @@ fn a_film_that_did_not_change_keeps_playing() {
     editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
     assert!(player.set_film(editor.film()));
     assert!(!player.is_playing());
+}
+
+#[test]
+fn a_new_aspect_ratio_changes_the_film_and_the_size_of_its_pictures() {
+    let (mut editor, film) = two_clips("new_ratio");
+    let mut player = Player::new(film, SMALL);
+    player.show(Duration::ZERO);
+    assert_eq!(next_picture(&mut player).picture.unwrap().size, SMALL);
+
+    editor
+        .apply(Edit::SetAspectRatio(AspectRatio::Square))
+        .unwrap();
+    let size = editor.layout().aspect_ratio.size(180);
+    player.set_size(size);
+    assert!(player.set_film(editor.film()));
+    player.show(Duration::ZERO);
+
+    let picture = next_picture(&mut player).picture.unwrap();
+    assert_eq!(picture.size, size);
+}
+
+#[test]
+fn playback_goes_on_in_a_new_size() {
+    let (_editor, film) = two_clips("resize_playing");
+    let mut player = Player::new(film, SMALL);
+    player.play();
+    listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(300)
+    });
+    let half = Size {
+        width: 160,
+        height: 90,
+    };
+
+    player.set_size(half);
+    let after = listen(&mut player, |player| !player.is_playing());
+
+    let last = &after.pictures.last().expect("pictures").1;
+    assert_eq!(last.picture.as_ref().unwrap().size, half);
 }
 
 #[test]

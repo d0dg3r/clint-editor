@@ -223,6 +223,30 @@ error_export:
 error_export_missing:
   en: "The film cannot be exported while files are missing: %{files}"
   de: "Der Film kann nicht exportiert werden, solange Dateien fehlen: %{files}"
+aspect_ratio:
+  en: Aspect ratio
+  de: Seitenverhältnis
+picture:
+  en: Picture
+  de: Bild
+rotate:
+  en: Rotate
+  de: Drehen
+rotate_hint:
+  en: Turn a quarter clockwise
+  de: Eine Vierteldrehung im Uhrzeigersinn
+empty_borders:
+  en: Empty borders
+  de: Leere Ränder
+borders_blur:
+  en: Blurred
+  de: Unscharf
+borders_crop:
+  en: Crop
+  de: Zuschneiden
+borders_black:
+  en: Black
+  de: Schwarz
 effect:
   en: Effect
   de: Effekt

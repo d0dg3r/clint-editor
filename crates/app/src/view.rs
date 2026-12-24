@@ -2,6 +2,7 @@
 //! The film itself is only read and changed through the editor: quick changes by way of
 //! `edit`, everything that reads files as an `Action`, off the interface thread.
 
+mod framing;
 pub mod keys;
 mod levels;
 mod look;
@@ -245,7 +246,7 @@ impl MainView {
             return;
         };
         // Saving, for one, changes nothing to see, and playback goes on.
-        if transport.player.set_film(film) {
+        if transport.set_film(film) {
             transport.dragging = None;
             self.set_playhead(self.playhead, window, cx);
         }
@@ -698,6 +699,7 @@ impl MainView {
             .children(playback)
             .child(split)
             .child(delete)
+            .child(self.aspect_picker(cx))
             .child(div().flex_1())
             .child(self.project_status(cx))
     }
