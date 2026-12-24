@@ -1,18 +1,22 @@
 //! The window's content and its view state: what is selected and where the playhead is.
-//! The film itself is only read and changed through the editor, always by way of `edit`.
+//! The film itself is only read and changed through the editor: quick changes by way of
+//! `edit`, everything that reads files as an `Action`, off the interface thread.
 
 pub mod keys;
 mod panel;
 mod preview;
+mod project;
 mod strip;
 
 use crate::{messages, theme};
-use editor::{Edit, Editor, Item, Layout};
+use editor::{Edit, Editor, Item, Layout, SaveState, SaveStatus};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
 use keys::{DeleteSelected, Deselect, Redo, Undo};
+use project::ProjectInfo;
 use rust_i18n::t;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -31,10 +35,42 @@ pub struct MainView {
     preview: preview::Preview,
     strip: strip::Strip,
     message: Option<String>,
-    /// Files are being added.
+    /// An action is being carried out.
     busy: bool,
+    project: ProjectInfo,
+    save: Option<SaveStatus>,
+    ask_for_missing: bool,
     focus: FocusHandle,
     _appearance: Subscription,
+}
+
+/// Something the user wants done that reads files, and so takes a while.
+enum Action {
+    /// Puts a video behind the clip at the playhead.
+    InsertVideo {
+        path: PathBuf,
+        playhead: Duration,
+    },
+    /// Continues where the user left off, with the app's data folder.
+    Resume(PathBuf),
+    Open(PathBuf),
+    OpenUnnamed,
+    SaveAs(PathBuf),
+    Relocate {
+        from: PathBuf,
+        to: PathBuf,
+    },
+}
+
+/// What an action leaves for the window to do.
+#[derive(Default)]
+struct Outcome {
+    message: Option<String>,
+    added: Option<Item>,
+    /// Another project is open now.
+    switched: bool,
+    /// Files may be readable that were not before.
+    found: bool,
 }
 
 impl MainView {
@@ -46,7 +82,15 @@ impl MainView {
         let strip = strip::Strip::new(editor.as_ref().map(Editor::thumbnails));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        Self {
+        let save = editor.as_ref().map(Editor::save_status);
+        // The last change must be on disk before the app ends.
+        if let Some(save) = save.clone() {
+            window.on_window_should_close(cx, move |_, _| {
+                save.wait();
+                true
+            });
+        }
+        let mut this = Self {
             editor: editor.map(|editor| Arc::new(Mutex::new(editor))),
             layout: Layout::default(),
             can_undo: false,
@@ -57,15 +101,25 @@ impl MainView {
             strip,
             message,
             busy: false,
+            project: ProjectInfo::default(),
+            save,
+            ask_for_missing: true,
             focus,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 theme::follow_system(window, cx)
             }),
+        };
+        match project::data_folder() {
+            Some(folder) => {
+                this.perform(async move { Ok(Some(Action::Resume(folder))) }, window, cx)
+            }
+            None => this.message = Some(t!("error_data_folder").into_owned()),
         }
+        this
     }
 
-    /// Runs `change` on the editor and brings the window up to date with the film. Every
-    /// change goes through here; nothing happens while files are being added.
+    /// Runs a quick `change` on the editor and brings the window up to date with the film.
+    /// Nothing happens while an action is being carried out.
     fn edit<T>(
         &mut self,
         window: &mut Window,
@@ -87,12 +141,19 @@ impl MainView {
         let Some(editor) = self.editor.clone() else {
             return;
         };
-        {
+        let project = {
             let editor = lock(&editor);
             self.layout = editor.layout();
             self.can_undo = editor.can_undo();
             self.can_redo = editor.can_redo();
-        }
+            ProjectInfo {
+                name: editor.project_name(),
+                has_unnamed: editor.has_unnamed_project(),
+                missing: editor.missing(),
+            }
+        };
+        self.show_project(project, window);
+        self.watch_saving(cx);
         if let Some(Item::Clip(id)) = self.selection
             && !self.layout.clips.iter().any(|clip| clip.id == id)
         {
@@ -133,53 +194,82 @@ impl MainView {
         self.edit(window, cx, Editor::redo);
     }
 
+    fn show_project(&mut self, project: ProjectInfo, window: &mut Window) {
+        // Another question than before is asked again, even if the last one was put off.
+        if project.missing != self.project.missing {
+            self.ask_for_missing = true;
+        }
+        self.project = project;
+        window.set_window_title(&match &self.project.name {
+            Some(name) => format!("{name} – {}", t!("window_title")),
+            None => t!("window_title").into_owned(),
+        });
+    }
+
+    /// Shows "saved" once that is true.
+    fn watch_saving(&self, cx: &mut Context<Self>) {
+        let Some(save) = self.save.clone() else {
+            return;
+        };
+        if save.state() != SaveState::Saving {
+            return;
+        }
+        let wait = cx.background_executor().spawn(async move { save.wait() });
+        cx.spawn(async move |this, cx| {
+            wait.await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
+    }
+
     fn choose_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let playhead = self.playhead;
+        let chosen = project::choose_file(cx);
+        self.perform(
+            async move {
+                Ok(chosen
+                    .await?
+                    .map(|path| Action::InsertVideo { path, playhead }))
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Waits for the user's choice, carries it out in the background and shows the result.
+    fn perform(
+        &mut self,
+        choice: impl Future<Output = Result<Option<Action>, String>> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(editor) = self.editor.clone() else {
             return;
         };
         self.busy = true;
         self.message = None;
         cx.notify();
-        let playhead = self.playhead;
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
         cx.spawn_in(window, async move |this, cx| {
-            let added = match chosen.await {
-                Ok(Ok(Some(paths))) => match paths.into_iter().next() {
-                    Some(path) => {
-                        this.update(cx, |this, cx| {
-                            this.message = Some(t!("loading").into_owned());
-                            cx.notify();
-                        })
-                        .ok();
-                        let task = cx.background_executor().spawn(async move {
-                            lock(&editor)
-                                .apply(Edit::InsertVideo { path, playhead })
-                                .map_err(|error| messages::edit(&error))
-                        });
-                        task.await
-                    }
-                    None => Ok(None),
-                },
-                // Closed without a choice.
-                Ok(Ok(None)) | Err(_) => Ok(None),
-                Ok(Err(error)) => {
-                    eprintln!("file dialog: {error}");
-                    Err(t!("error_dialog").into_owned())
+            let outcome = match choice.await {
+                Ok(Some(action)) => {
+                    this.update(cx, |this, cx| {
+                        this.message = Some(t!("loading").into_owned());
+                        cx.notify();
+                    })
+                    .ok();
+                    let task = cx
+                        .background_executor()
+                        .spawn(async move { carry_out(&editor, action) });
+                    Ok(Some(task.await))
                 }
+                Ok(None) => Ok(None),
+                Err(message) => Err(message),
             };
             this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 this.message = None;
-                match added {
-                    Ok(Some(item)) => {
-                        this.film_changed(window, cx);
-                        this.show_added(item, window, cx);
-                    }
+                match outcome {
+                    Ok(Some(outcome)) => this.take(outcome, window, cx),
                     Ok(None) => {}
                     Err(message) => this.message = Some(message),
                 }
@@ -188,6 +278,22 @@ impl MainView {
             .ok();
         })
         .detach();
+    }
+
+    fn take(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.message = outcome.message;
+        // Names of clips mean nothing in another project.
+        if outcome.switched {
+            self.selection = None;
+            self.playhead = Duration::ZERO;
+        }
+        if outcome.switched || outcome.found {
+            self.strip.retry_thumbnails();
+        }
+        self.film_changed(window, cx);
+        if let Some(item) = outcome.added {
+            self.show_added(item, window, cx);
+        }
     }
 
     /// Selects what was just added and puts the playhead at its start.
@@ -220,11 +326,14 @@ impl MainView {
             .on_click(cx.listener(|this, _, window, cx| this.redo(window, cx)));
         div()
             .flex()
+            .flex_wrap()
             .gap_2()
             .child(add)
+            .child(self.project_buttons(cx))
             .child(div().flex_1())
             .child(undo)
             .child(redo)
+            .child(self.project_status(cx))
     }
 
     /// The actions between the preview and the film strip.
@@ -236,6 +345,41 @@ impl MainView {
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
         div().flex().gap_2().child(delete)
     }
+}
+
+fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
+    let mut editor = lock(editor);
+    let mut outcome = Outcome::default();
+    let result = match action {
+        Action::InsertVideo { path, playhead } => editor
+            .apply(Edit::InsertVideo { path, playhead })
+            .map(|added| outcome.added = added)
+            .map_err(|error| messages::edit(&error)),
+        Action::Relocate { from, to } => editor
+            .apply(Edit::Relocate { from, to })
+            .map(|_| outcome.found = true)
+            .map_err(|error| messages::edit(&error)),
+        Action::Resume(folder) => {
+            // Even if the last project cannot be opened, the unnamed one is.
+            outcome.switched = true;
+            editor
+                .resume(&folder)
+                .map_err(|error| messages::project(&error))
+        }
+        Action::Open(path) => editor
+            .open(&path)
+            .map(|()| outcome.switched = true)
+            .map_err(|error| messages::project(&error)),
+        Action::OpenUnnamed => editor
+            .open_unnamed()
+            .map(|()| outcome.switched = true)
+            .map_err(|error| messages::project(&error)),
+        Action::SaveAs(path) => editor
+            .save_as(&path)
+            .map_err(|error| messages::project(&error)),
+    };
+    outcome.message = result.err();
+    outcome
 }
 
 /// A panic in an earlier task must not lock the user out of the film.
@@ -254,7 +398,7 @@ impl Render for MainView {
             .min_h_0()
             .flex()
             .gap_3()
-            .child(self.preview.element(cx))
+            .child(self.preview.element(self.layout.clips.is_empty(), cx))
             .children(self.panel(cx));
         div()
             .key_context(keys::CONTEXT)
@@ -275,9 +419,15 @@ impl Render for MainView {
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
             .child(self.header(cx))
+            .children(self.missing_files(cx))
             .child(middle)
             .child(self.controls(cx))
             .child(self.film_strip(window, cx))
-            .children(self.message.clone().map(|message| div().child(message)))
+            .children(
+                self.message
+                    .clone()
+                    .or_else(|| self.preview.error.clone())
+                    .map(|message| div().child(message)),
+            )
     }
 }

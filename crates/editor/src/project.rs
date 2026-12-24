@@ -1,24 +1,29 @@
 //! The project model: pure data and rules, without any media access.
 
-use std::path::PathBuf;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// The editable description of a film. A copy of it is the complete state before an edit.
-#[derive(Debug, Clone, Default, PartialEq)]
+///
+/// It is also what the project file holds, see `project_file`. A new field needs
+/// `#[serde(default)]`, so that older files still open.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Project {
     main_track: Vec<Clip>,
     next_id: u64,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Clip {
     id: ClipId,
     source: PathBuf,
+    #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
 }
 
 /// Names a clip for as long as the project exists.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ClipId(u64);
 
 impl ClipId {
@@ -87,6 +92,20 @@ impl Project {
         id
     }
 
+    /// The originals the film is made of.
+    pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
+        self.main_track.iter().map(|clip| clip.source.as_path())
+    }
+
+    /// Every use of the original `from` now uses `to`. The lengths stay as they are.
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
+        for clip in &mut self.main_track {
+            if clip.source == from {
+                clip.source = to.to_owned();
+            }
+        }
+    }
+
     /// `None` if there is no such clip.
     pub(crate) fn delete_clip(&mut self, id: ClipId) -> Option<()> {
         let index = self.index_of(id)?;
@@ -123,5 +142,19 @@ impl Project {
             layout.length += clip.length;
         }
         layout
+    }
+}
+
+/// A length of time as a whole number of microseconds, the finest FFmpeg tells.
+mod microseconds {
+    use serde::{Deserialize as _, Deserializer, Serializer};
+    use std::time::Duration;
+
+    pub fn serialize<S: Serializer>(value: &Duration, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(u64::try_from(value.as_micros()).unwrap_or(u64::MAX))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Duration, D::Error> {
+        u64::deserialize(deserializer).map(Duration::from_micros)
     }
 }

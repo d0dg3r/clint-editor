@@ -1,0 +1,424 @@
+//! Projects on disk: saving, reopening, missing originals and newer versions.
+
+mod common;
+
+use editor::{Edit, EditError, Editor, OpenError, PictureError, ProjectError, SaveState, Size};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+fn clip_video(path: &Path, colour: [u8; 3]) {
+    common::video(path, (320, 180), 30, common::H264, move |_, _, _| colour);
+}
+
+#[test]
+fn a_named_project_is_reopened_as_it_was_left() {
+    let dir = common::folder("reopened");
+    let (red, blue) = (dir.join("red.mp4"), dir.join("blue.mp4"));
+    clip_video(&red, common::RED);
+    clip_video(&blue, common::BLUE);
+    let project = dir.join("holiday.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(red)).unwrap();
+    editor.save_as(&project).unwrap();
+    // A change after naming is saved by itself.
+    editor.apply(Edit::AddVideo(blue)).unwrap();
+    let left = editor.layout();
+    drop(editor);
+
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+
+    assert_eq!(editor.layout().clips, left.clips);
+    assert_eq!(editor.layout().length, left.length);
+    assert_eq!(editor.project_name().as_deref(), Some("holiday"));
+}
+
+const PREVIEW: Size = Size {
+    width: 320,
+    height: 180,
+};
+
+/// An editor as the app starts it.
+fn started(data: &Path) -> Editor {
+    let mut editor = Editor::new().unwrap();
+    editor.resume(data).unwrap();
+    editor
+}
+
+fn sources(editor: &Editor) -> Vec<PathBuf> {
+    let layout = editor.layout();
+    layout.clips.into_iter().map(|clip| clip.source).collect()
+}
+
+/// All files below a folder.
+fn files_in(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+        .map(|entries| entries.map(|entry| entry.unwrap().path()).collect())
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+fn colour_at_time(editor: &mut Editor, seconds: f64) -> [u8; 3] {
+    let time = Duration::from_secs_f64(seconds);
+    common::colour_at(&editor.picture_at(time, PREVIEW).unwrap(), 160, 90)
+}
+
+#[test]
+fn a_project_without_a_name_is_found_again_after_a_restart() {
+    let dir = common::folder("unnamed");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let data = dir.join("data");
+
+    let mut editor = started(&data);
+    assert!(editor.layout().clips.is_empty());
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    assert_eq!(editor.save_status().wait(), SaveState::Saved);
+    drop(editor);
+
+    let editor = started(&data);
+    assert_eq!(sources(&editor), [red]);
+    assert_eq!(editor.project_name(), None);
+}
+
+#[test]
+fn naming_a_project_moves_it_and_the_next_start_continues_there() {
+    let dir = common::folder("naming");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let data = dir.join("data");
+    let named = dir.join("elsewhere").join("Summer.clint");
+    let mut editor = started(&data);
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+
+    editor.save_as(&named).unwrap();
+
+    assert!(named.exists());
+    assert!(!editor.has_unnamed_project());
+    drop(editor);
+    let mut editor = started(&data);
+    assert_eq!(editor.project_name().as_deref(), Some("Summer"));
+    assert_eq!(sources(&editor), std::slice::from_ref(&red));
+    // The unnamed project is a fresh one again.
+    editor.open_unnamed().unwrap();
+    assert!(editor.layout().clips.is_empty());
+    assert_eq!(editor.project_name(), None);
+    drop(editor);
+    assert_eq!(started(&data).project_name(), None);
+}
+
+#[test]
+fn opening_another_project_keeps_the_unnamed_one_reachable() {
+    let dir = common::folder("left_behind");
+    let (red, blue) = (dir.join("red.mp4"), dir.join("blue.mp4"));
+    clip_video(&red, common::RED);
+    clip_video(&blue, common::BLUE);
+    let named = dir.join("other.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    editor.save_as(&named).unwrap();
+    drop(editor);
+    let mut editor = started(&dir.join("data"));
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+
+    editor.open(&named).unwrap();
+
+    assert_eq!(sources(&editor), [blue]);
+    assert!(editor.has_unnamed_project());
+    editor.open_unnamed().unwrap();
+    assert_eq!(sources(&editor), [red]);
+}
+
+#[test]
+fn the_project_is_readable_json_that_only_refers_to_the_originals() {
+    let dir = common::folder("readable");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let original = std::fs::read(&red).unwrap();
+    let project = dir.join("film.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.save_as(&project).unwrap();
+
+    let text = std::fs::read_to_string(&project).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+
+    assert!(text.lines().count() > 5, "{text}");
+    assert_eq!(json["version"], 1);
+    assert_eq!(json["main_track"][0]["source"], red.to_str().unwrap());
+    assert!(text.len() < 1000);
+    assert_eq!(std::fs::read(&red).unwrap(), original);
+}
+
+#[test]
+fn a_save_replaces_the_file_as_a_whole() {
+    let dir = common::folder("replaced");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let project = dir.join("film.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.save_as(&project).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    // A second name for the same data on disk shows whether it was written into.
+    let witness = dir.join("witness");
+    std::fs::hard_link(&project, &witness).unwrap();
+
+    editor.apply(Edit::AddVideo(red)).unwrap();
+    assert_eq!(editor.save_status().wait(), SaveState::Saved);
+
+    assert_eq!(std::fs::read(&witness).unwrap(), before);
+    assert_ne!(std::fs::read(&project).unwrap(), before);
+}
+
+#[test]
+fn a_save_that_does_not_work_leaves_the_previous_version() {
+    let dir = common::folder("interrupted");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let project = dir.join("film.clint");
+    let other = dir.join("other.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.save_as(&project).unwrap();
+    editor.save_as(&other).unwrap();
+    editor.open(&project).unwrap();
+    let before = std::fs::read(&project).unwrap();
+    // The new version is first written here, which a folder of that name prevents.
+    let in_the_way = dir.join("film.clint.tmp");
+    std::fs::create_dir(&in_the_way).unwrap();
+
+    editor.apply(Edit::AddVideo(red)).unwrap();
+
+    assert_eq!(editor.save_status().wait(), SaveState::Failed);
+    assert_eq!(std::fs::read(&project).unwrap(), before);
+    // Leaving would lose the change.
+    assert_eq!(editor.open(&other), Err(ProjectError::Unsaved));
+    assert_eq!(editor.layout().clips.len(), 2);
+    // Storing it elsewhere gets out of this.
+    editor.save_as(&dir.join("rescued.clint")).unwrap();
+    assert_eq!(editor.save_status().state(), SaveState::Saved);
+    editor.open(&other).unwrap();
+}
+
+#[test]
+fn a_project_from_a_newer_version_is_refused_and_stays_unchanged() {
+    let dir = common::folder("newer");
+    let newer = dir.join("newer.clint");
+    let contents = r#"{ "version": 2, "tracks": { "something": "new" } }"#;
+    std::fs::write(&newer, contents).unwrap();
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let mut editor = started(&dir.join("data"));
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+
+    let refused = editor.open(&newer);
+
+    assert_eq!(
+        refused,
+        Err(ProjectError::NewerVersion {
+            path: newer.clone()
+        })
+    );
+    // The project that was open still is, and changes go there.
+    assert_eq!(sources(&editor), std::slice::from_ref(&red));
+    editor.apply(Edit::AddVideo(red)).unwrap();
+    drop(editor);
+    assert_eq!(std::fs::read_to_string(&newer).unwrap(), contents);
+    assert_eq!(started(&dir.join("data")).layout().clips.len(), 2);
+}
+
+#[test]
+fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
+    let dir = common::folder("newer_unnamed");
+    let data = dir.join("data");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let mut editor = started(&data);
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    drop(editor);
+    let [unnamed] = files_in(&data).try_into().unwrap();
+    let contents = std::fs::read_to_string(&unnamed)
+        .unwrap()
+        .replace("\"version\": 1", "\"version\": 7");
+    std::fs::write(&unnamed, &contents).unwrap();
+
+    let mut editor = Editor::new().unwrap();
+    let refused = editor.resume(&data);
+
+    assert_eq!(
+        refused,
+        Err(ProjectError::NewerVersion {
+            path: unnamed.clone()
+        })
+    );
+    editor.apply(Edit::AddVideo(red)).unwrap();
+    // There is nowhere to save to, and that shows.
+    assert_eq!(editor.save_status().wait(), SaveState::Failed);
+    drop(editor);
+    assert_eq!(std::fs::read_to_string(&unnamed).unwrap(), contents);
+}
+
+#[test]
+fn a_last_project_that_is_gone_is_reported_and_tried_again_next_time() {
+    let dir = common::folder("gone");
+    let data = dir.join("data");
+    let named = dir.join("film.clint");
+    let away = dir.join("unplugged");
+    let mut editor = started(&data);
+    editor.save_as(&named).unwrap();
+    drop(editor);
+    std::fs::rename(&named, &away).unwrap();
+
+    let mut editor = Editor::new().unwrap();
+    let refused = editor.resume(&data);
+
+    assert_eq!(
+        refused,
+        Err(ProjectError::Unreadable {
+            path: named.clone()
+        })
+    );
+    assert_eq!(editor.project_name(), None);
+    drop(editor);
+    std::fs::rename(&away, &named).unwrap();
+    assert_eq!(started(&data).project_name().as_deref(), Some("film"));
+}
+
+#[test]
+fn a_file_that_is_no_project_is_refused_and_stays_unchanged() {
+    let dir = common::folder("no_project");
+    let file = dir.join("notes.clint");
+    let mut editor = Editor::new().unwrap();
+
+    for contents in [
+        "shopping list",
+        "{}",
+        r#"{ "version": 1, "main_track": 3 }"#,
+    ] {
+        std::fs::write(&file, contents).unwrap();
+
+        let refused = editor.open(&file);
+
+        assert_eq!(
+            refused,
+            Err(ProjectError::Unreadable { path: file.clone() }),
+            "{contents}"
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), contents);
+    }
+}
+
+/// A saved project of a red and a blue clip of one second each, in `dir/originals`.
+fn red_and_blue(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let originals = dir.join("originals");
+    std::fs::create_dir(&originals).unwrap();
+    let (red, blue) = (originals.join("red.mp4"), originals.join("blue.mp4"));
+    clip_video(&red, common::RED);
+    clip_video(&blue, common::BLUE);
+    let project = dir.join("film.clint");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddVideo(red.clone())).unwrap();
+    editor.apply(Edit::AddVideo(blue.clone())).unwrap();
+    editor.save_as(&project).unwrap();
+    (project, red, blue)
+}
+
+#[test]
+fn a_project_with_a_missing_original_opens_and_can_be_edited() {
+    let dir = common::folder("missing_original");
+    let (project, red, blue) = red_and_blue(&dir);
+    let kept = dir.join("kept.mp4");
+    std::fs::rename(&red, &kept).unwrap();
+    let green = dir.join("green.mp4");
+    clip_video(&green, common::GREEN);
+    let mut editor = Editor::new().unwrap();
+
+    editor.open(&project).unwrap();
+
+    assert_eq!(editor.missing(), std::slice::from_ref(&red));
+    assert_eq!(editor.layout().length, Duration::from_secs(2));
+    assert_eq!(
+        editor.picture_at(Duration::ZERO, PREVIEW).unwrap_err(),
+        PictureError::Missing { path: red.clone() }
+    );
+    editor.apply(Edit::AddVideo(green.clone())).unwrap();
+    common::assert_colour(
+        &editor
+            .picture_at(Duration::from_millis(2500), PREVIEW)
+            .unwrap(),
+        160,
+        90,
+        common::GREEN,
+    );
+    drop(editor);
+    // Nobody answered the question; nothing is lost.
+    std::fs::rename(&kept, &red).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+    assert!(editor.missing().is_empty());
+    assert_eq!(sources(&editor), [red, blue, green]);
+}
+
+#[test]
+fn a_missing_original_is_found_at_its_new_location() {
+    let dir = common::folder("relocated");
+    let (project, red, _) = red_and_blue(&dir);
+    let moved = dir.join("renamed.mp4");
+    std::fs::rename(&red, &moved).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+
+    let wrong = dir.join("film.clint");
+    assert_eq!(
+        editor.apply(Edit::Relocate {
+            from: red.clone(),
+            to: wrong.clone()
+        }),
+        Err(EditError::CannotOpen {
+            path: wrong,
+            reason: OpenError::Unreadable
+        })
+    );
+    assert_eq!(editor.missing(), std::slice::from_ref(&red));
+    editor
+        .apply(Edit::Relocate {
+            from: red,
+            to: moved.clone(),
+        })
+        .unwrap();
+
+    assert!(editor.missing().is_empty());
+    let colour = colour_at_time(&mut editor, 0.5);
+    assert!(colour[0] > 200 && colour[2] < 50, "{colour:?}");
+    drop(editor);
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+    assert!(editor.missing().is_empty());
+    assert_eq!(sources(&editor)[0], moved);
+}
+
+#[test]
+fn finding_one_file_of_a_moved_folder_finds_the_others() {
+    let dir = common::folder("moved_folder");
+    let (project, red, blue) = red_and_blue(&dir);
+    let new = dir.join("new place");
+    std::fs::rename(dir.join("originals"), &new).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.open(&project).unwrap();
+    assert_eq!(editor.missing(), [red.clone(), blue]);
+
+    editor
+        .apply(Edit::Relocate {
+            from: red,
+            to: new.join("red.mp4"),
+        })
+        .unwrap();
+
+    assert!(editor.missing().is_empty());
+    assert_eq!(
+        sources(&editor),
+        [new.join("red.mp4"), new.join("blue.mp4")]
+    );
+}

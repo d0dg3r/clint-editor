@@ -67,3 +67,63 @@ decimal_separator:
 error_gone:
   en: This is no longer part of the film.
   de: Das ist nicht mehr Teil des Films.
+error_missing:
+  en: "\"%{file}\" is missing."
+  de: "„%{file}“ fehlt."
+open_project:
+  en: Open project
+  de: Projekt öffnen
+save_as:
+  en: Save as
+  de: Speichern unter
+new_project:
+  en: New project
+  de: Neues Projekt
+unnamed_project:
+  en: Unnamed project
+  de: Unbenanntes Projekt
+unnamed_project_back:
+  en: Back to unnamed project
+  de: Zum unbenannten Projekt
+suggested_name:
+  en: My film
+  de: Mein Film
+saved:
+  en: Saved
+  de: Gespeichert
+saving:
+  en: Saving …
+  de: Wird gespeichert …
+not_saved:
+  en: Not saved
+  de: Nicht gespeichert
+missing_question:
+  en: Some files are not where they were. Where are they now?
+  de: Manche Dateien sind nicht mehr an ihrem Platz. Wo sind sie jetzt?
+locate:
+  en: Find
+  de: Suchen
+later:
+  en: Later
+  de: Später
+show_missing:
+  en: "Find missing files (%{count})"
+  de: "Fehlende Dateien suchen (%{count})"
+error_exists:
+  en: "\"%{file}\" exists already. Please choose another name."
+  de: "„%{file}“ gibt es schon. Bitte wähle einen anderen Namen."
+error_data_folder:
+  en: There is no folder for the app's data, so the project is not saved.
+  de: Es gibt keinen Ordner für die Daten der App, daher wird das Projekt nicht gespeichert.
+error_project_unreadable:
+  en: "The project \"%{file}\" cannot be read."
+  de: "Das Projekt „%{file}“ kann nicht gelesen werden."
+error_project_newer:
+  en: "\"%{file}\" was made with a newer version of Clint. Update Clint to open it. The file was not changed."
+  de: "„%{file}“ wurde mit einer neueren Version von Clint erstellt. Aktualisiere Clint, um es zu öffnen. Die Datei wurde nicht verändert."
+error_cannot_save:
+  en: "\"%{file}\" cannot be saved."
+  de: "„%{file}“ kann nicht gespeichert werden."
+error_unsaved:
+  en: The latest changes are not saved. Save the project elsewhere first.
+  de: Die letzten Änderungen sind nicht gespeichert. Speichere das Projekt zuerst an einem anderen Ort.

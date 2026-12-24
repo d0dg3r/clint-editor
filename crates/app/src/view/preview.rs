@@ -21,10 +21,12 @@ pub struct Preview {
     picture: Option<Arc<RenderImage>>,
     wanted: bool,
     working: bool,
+    /// Why there is no picture at the playhead.
+    pub error: Option<String>,
 }
 
 impl Preview {
-    pub fn element(&self, cx: &App) -> Div {
+    pub fn element(&self, empty_film: bool, cx: &App) -> Div {
         let area = div()
             .flex_1()
             .min_w_0()
@@ -39,6 +41,8 @@ impl Preview {
                     .size_full()
                     .object_fit(ObjectFit::Contain),
             ),
+            // A film with a missing file is not an empty one.
+            None if !empty_film => area,
             None => area
                 .text_color(cx.theme().muted_foreground)
                 .child(t!("empty_preview").into_owned()),
@@ -67,6 +71,7 @@ impl MainView {
     pub(super) fn request_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout.clips.is_empty() {
             self.preview.wanted = false;
+            self.preview.error = None;
             self.preview.show(None, window);
             return;
         }
@@ -98,10 +103,13 @@ impl MainView {
                 // The film may have become empty in the meantime.
                 if !this.layout.clips.is_empty() {
                     match picture {
-                        Ok(picture) => this.preview.show(Some(picture), window),
+                        Ok(picture) => {
+                            this.preview.error = None;
+                            this.preview.show(Some(picture), window);
+                        }
                         Err(message) => {
                             this.preview.show(None, window);
-                            this.message = Some(message);
+                            this.preview.error = Some(message);
                         }
                     }
                 }

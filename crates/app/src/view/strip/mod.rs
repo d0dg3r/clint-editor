@@ -32,6 +32,11 @@ impl Strip {
             landing: None,
         }
     }
+
+    /// Tries again to make the pictures that could not be made.
+    pub fn retry_thumbnails(&mut self) {
+        self.thumbnails.retry_failed();
+    }
 }
 
 /// How film time lies across the window. All lanes use the same.

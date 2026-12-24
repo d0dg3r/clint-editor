@@ -3,6 +3,7 @@
 //! Every edit is recorded here, so a new one needs nothing of its own to be undone.
 
 use crate::project::Project;
+use std::path::Path;
 
 #[derive(Default)]
 pub(crate) struct History {
@@ -29,6 +30,16 @@ impl History {
     pub(crate) fn end(&mut self, now: &Project) {
         if let Some(before) = self.open.take() {
             self.record(before, now);
+        }
+    }
+
+    /// Makes every kept state use the original at its new place, see `Project::relocate`.
+    pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
+        for kept in self.past.iter_mut().chain(&mut self.future) {
+            kept.relocate(from, to);
+        }
+        if let Some(kept) = &mut self.open {
+            kept.relocate(from, to);
         }
     }
 

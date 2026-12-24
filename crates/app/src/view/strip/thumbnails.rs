@@ -44,6 +44,11 @@ impl Cache {
         }
     }
 
+    /// Forgets which pictures could not be made, for when files may be readable again.
+    pub fn retry_failed(&mut self) {
+        self.pictures.retain(|_, picture| picture.is_some());
+    }
+
     /// Starts a drawing of the strip.
     pub fn begin(&mut self) {
         self.used.clear();
