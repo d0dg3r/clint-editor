@@ -38,7 +38,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libclang-dev pkg-config libfontconfig-dev libfreetype-dev libwayland-dev \
+            libclang-dev pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libvulkan1 mesa-vulkan-drivers
 
       - name: Use DirectX 12

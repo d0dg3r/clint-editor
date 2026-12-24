@@ -1,0 +1,344 @@
+//! Playing a film. The test takes the part of the sound device: it pulls samples in real
+//! time, and the player's clock follows what was pulled.
+
+mod common;
+
+use editor::{CHANNELS, Edit, Editor, Film, Item, PictureError, Player, SAMPLE_RATE, Shown, Size};
+use std::time::{Duration, Instant};
+
+const SMALL: Size = Size {
+    width: 320,
+    height: 180,
+};
+
+/// Two clips of one second. Every picture has its own grey, and the sound is a sweep, so
+/// pictures and samples tell where in the film they belong.
+fn two_clips(name: &str) -> (Editor, Film) {
+    let dir = common::folder(name);
+    let mut editor = Editor::new().unwrap();
+    for (clip, sweep) in [
+        ("a", "0.4*sin(2*PI*(200+300*t)*t)"),
+        ("b", "0.4*sin(2*PI*(900-300*t)*t)"),
+    ] {
+        let file = dir.join(format!("{clip}.mp4"));
+        let silent = file.with_extension("silent.mp4");
+        common::video(&silent, (320, 180), 30, common::H264, |frame, _, _| {
+            [grey(u64::from(frame)); 3]
+        });
+        common::sound::add_sound(&silent, &file, 1, sweep, 48_000, &["-c:a", "aac"]);
+        editor.apply(Edit::AddVideo(file)).unwrap();
+    }
+    let film = editor.film();
+    (editor, film)
+}
+
+fn grey(source_frame: u64) -> u8 {
+    u8::try_from(16 + source_frame * 6).unwrap()
+}
+
+/// The number of the source picture a shown picture was taken from.
+fn source_frame(shown: &Shown) -> u64 {
+    let picture = shown.picture.as_ref().unwrap();
+    u64::from(common::colour_at(picture, 160, 90)[0].saturating_sub(13) / 6)
+}
+
+struct Heard {
+    /// What the device got, without the silence before playback began.
+    samples: Vec<f32>,
+    /// The pictures, with the clock at the moment each was taken.
+    pictures: Vec<(Duration, Shown)>,
+}
+
+/// Pulls sound in real time until `enough` says to stop.
+fn listen(player: &mut Player, mut enough: impl FnMut(&Player) -> bool) -> Heard {
+    let feed = player.sound_feed();
+    let mut heard = Heard {
+        samples: Vec::new(),
+        pictures: Vec::new(),
+    };
+    let started = Instant::now();
+    let mut pulled = 0u64;
+    while !enough(player) {
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "playback hangs"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+        // As much as a real device would have played by now.
+        let due = (started.elapsed().as_secs_f64() * f64::from(SAMPLE_RATE)) as u64;
+        let mut chunk = vec![0.0; (due - pulled) as usize * CHANNELS];
+        pulled = due;
+        let count = feed.fill(&mut chunk, Duration::ZERO);
+        heard.samples.extend_from_slice(&chunk[..count * CHANNELS]);
+        if let Some(shown) = player.take_picture() {
+            heard.pictures.push((player.position(), shown));
+        }
+    }
+    heard
+}
+
+/// The next picture, waiting for it.
+fn next_picture(player: &mut Player) -> Shown {
+    let started = Instant::now();
+    loop {
+        if let Some(shown) = player.take_picture() {
+            return shown;
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "no picture");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+fn film_sound(film: &Film, from: u64, samples: usize) -> Vec<f32> {
+    let mut sound = vec![0.0; samples];
+    film.sound().read(from, &mut sound).unwrap();
+    sound
+}
+
+#[test]
+fn a_film_plays_to_its_end_with_each_picture_at_its_time() {
+    let (_editor, film) = two_clips("play");
+    let mut player = Player::new(film.clone(), SMALL);
+    assert!(!player.is_playing());
+
+    player.play();
+    let heard = listen(&mut player, |player| !player.is_playing());
+
+    assert_eq!(player.position(), Duration::from_secs(2));
+    assert_eq!(heard.samples.len(), film.samples() as usize * CHANNELS);
+    assert!(heard.samples == film_sound(&film, 0, heard.samples.len()));
+    // Nearly every picture; a busy test machine may lose a few.
+    assert!(
+        heard.pictures.len() > 45,
+        "{} pictures",
+        heard.pictures.len()
+    );
+    for (clock, shown) in &heard.pictures {
+        let frame = Film::frame_of(shown.time);
+        assert_eq!(source_frame(shown), frame % 30, "at film picture {frame}");
+        assert!(
+            shown.time <= *clock + Duration::from_millis(1),
+            "shown before its time"
+        );
+        assert!(
+            clock.saturating_sub(shown.time) < Duration::from_millis(150),
+            "late"
+        );
+    }
+    let statistics = player.statistics();
+    assert_eq!(statistics.shown + statistics.dropped, 60);
+}
+
+#[test]
+fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
+    let (_editor, film) = two_clips("pause");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.play();
+    let first = listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(700)
+    });
+
+    player.pause();
+    let paused = player.position();
+    let silence = listen(&mut player, {
+        let started = Instant::now();
+        move |_| started.elapsed() > Duration::from_millis(100)
+    });
+
+    assert!(silence.samples.is_empty());
+    assert_eq!(player.position(), paused);
+    assert!(paused >= Duration::from_millis(700) && paused < Duration::from_millis(900));
+    player.play();
+    let rest = listen(&mut player, |player| !player.is_playing());
+    // Nothing is left out: the second part begins where the clock stopped, which may be
+    // a little before the last sample that the device already took.
+    let from = (paused.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as u64;
+    assert!(from as usize * CHANNELS <= first.samples.len());
+    assert!(rest.samples == film_sound(&film, from, rest.samples.len()));
+    assert_eq!(
+        rest.samples.len(),
+        (film.samples() - from) as usize * CHANNELS
+    );
+}
+
+#[test]
+fn a_click_shows_the_key_picture_at_once_and_then_the_exact_one() {
+    let (_editor, film) = two_clips("click");
+    let mut player = Player::new(film, SMALL);
+    let time = Film::frame_time(30 + 17);
+
+    player.seek(time);
+    let first = next_picture(&mut player);
+    let second = next_picture(&mut player);
+
+    assert!(!first.exact && second.exact);
+    assert_eq!(source_frame(&first), 0);
+    assert_eq!(source_frame(&second), 17);
+    assert_eq!(player.position(), time);
+    assert!(!player.is_busy());
+}
+
+#[test]
+fn dragging_shows_key_pictures_only() {
+    let (_editor, film) = two_clips("drag");
+    let mut player = Player::new(film, SMALL);
+
+    player.scrub(Film::frame_time(17));
+    let shown = next_picture(&mut player);
+
+    assert!(!shown.exact);
+    assert_eq!(source_frame(&shown), 0);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(player.take_picture().is_none());
+    assert!(!player.is_busy());
+}
+
+#[test]
+fn seeking_during_playback_goes_on_from_the_new_place() {
+    let (_editor, film) = two_clips("seek_playing");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.play();
+    listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(200)
+    });
+
+    player.seek(Duration::from_millis(1500));
+    assert!(player.is_playing());
+    let heard = listen(&mut player, |player| !player.is_playing());
+
+    let from = u64::from(SAMPLE_RATE) * 3 / 2;
+    assert_eq!(
+        heard.samples.len(),
+        (film.samples() - from) as usize * CHANNELS
+    );
+    assert!(heard.samples == film_sound(&film, from, heard.samples.len()));
+    for (_, shown) in &heard.pictures {
+        assert!(shown.time >= Duration::from_millis(1500), "an old picture");
+        assert_eq!(source_frame(shown), Film::frame_of(shown.time) % 30);
+    }
+}
+
+#[test]
+fn play_at_the_end_starts_again_from_the_beginning() {
+    let (_editor, film) = two_clips("again");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.seek(film.length());
+    assert_eq!(player.position(), film.length());
+
+    player.play();
+
+    assert!(player.is_playing());
+    assert_eq!(player.position(), Duration::ZERO);
+}
+
+#[test]
+fn a_new_film_pauses_and_keeps_the_place() {
+    let (mut editor, film) = two_clips("new_film");
+    let mut player = Player::new(film, SMALL);
+    player.seek(Duration::from_millis(500));
+    player.play();
+    let first = editor.layout().clips[0].source().unwrap().to_owned();
+    editor.apply(Edit::AddVideo(first)).unwrap();
+
+    player.set_film(editor.film());
+
+    assert!(!player.is_playing());
+    assert_eq!(player.length(), Duration::from_secs(3));
+    assert!(player.position() >= Duration::from_millis(500));
+}
+
+#[test]
+fn an_empty_film_does_not_play() {
+    let editor = Editor::new().unwrap();
+    let mut player = Player::new(editor.film(), SMALL);
+
+    player.play();
+
+    assert!(!player.is_playing());
+}
+
+#[test]
+fn a_missing_original_is_shown_as_missing_and_stays_silent() {
+    let (mut editor, _) = two_clips("missing_original");
+    let data = common::folder("missing_original_data");
+    let project = data.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let second = editor.layout().clips[1].source().unwrap().to_owned();
+    std::fs::remove_file(&second).unwrap();
+    editor.open(&project).unwrap();
+    let film = editor.film();
+    let mut player = Player::new(film.clone(), SMALL);
+
+    player.play();
+    let heard = listen(&mut player, |player| !player.is_playing());
+
+    assert_eq!(player.position(), Duration::from_secs(2));
+    assert!(player.take_sound_error().is_none());
+    let second_half = &heard.samples[heard.samples.len() / 2..];
+    assert_eq!(common::sound::peak(second_half), 0.0);
+    for (_, shown) in &heard.pictures {
+        match &shown.picture {
+            Ok(_) => assert!(shown.time < Duration::from_secs(1)),
+            Err(error) => {
+                assert_eq!(
+                    *error,
+                    PictureError::Missing {
+                        path: second.clone()
+                    }
+                );
+                assert!(shown.time >= Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+#[test]
+fn another_project_starts_at_its_beginning() {
+    let (mut editor, film) = two_clips("other_project");
+    let data = common::folder("other_project_data");
+    let project = data.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let mut player = Player::new(film, SMALL);
+    player.seek(Duration::from_millis(1500));
+    player.play();
+
+    editor.open(&project).unwrap();
+    player.set_film(editor.film());
+
+    assert!(!player.is_playing());
+    assert_eq!(player.position(), Duration::ZERO);
+    player.seek(Duration::from_millis(1500));
+    next_picture(&mut player);
+    let exact = next_picture(&mut player);
+    assert_eq!(source_frame(&exact), 15);
+}
+
+#[test]
+fn after_an_edit_the_exact_picture_follows_at_once() {
+    let (_editor, film) = two_clips("show");
+    let mut player = Player::new(film, SMALL);
+    let time = Film::frame_time(30 + 17);
+
+    player.show(time);
+    let shown = next_picture(&mut player);
+
+    assert!(shown.exact);
+    assert_eq!(source_frame(&shown), 17);
+    assert_eq!(player.position(), time);
+    assert!(!player.is_busy());
+}
+
+#[test]
+fn a_film_that_did_not_change_keeps_playing() {
+    let (mut editor, film) = two_clips("unchanged");
+    let mut player = Player::new(film, SMALL);
+    player.play();
+
+    assert!(!player.set_film(editor.film()));
+    assert!(player.is_playing());
+
+    let first = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    assert!(player.set_film(editor.film()));
+    assert!(!player.is_playing());
+}

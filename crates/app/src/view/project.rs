@@ -222,17 +222,32 @@ impl MainView {
 pub(super) fn choose_file(
     cx: &mut Context<MainView>,
 ) -> impl Future<Output = Result<Option<PathBuf>, String>> + use<> {
+    let chosen = prompt_for_files(cx, false);
+    async move { Ok(chosen.await?.into_iter().next()) }
+}
+
+/// Asks for any number of files. Empty if the dialog is closed without a choice.
+pub(super) fn choose_files(
+    cx: &mut Context<MainView>,
+) -> impl Future<Output = Result<Vec<PathBuf>, String>> + use<> {
+    prompt_for_files(cx, true)
+}
+
+fn prompt_for_files(
+    cx: &mut Context<MainView>,
+    multiple: bool,
+) -> impl Future<Output = Result<Vec<PathBuf>, String>> + use<> {
     let chosen = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
-        multiple: false,
+        multiple,
         prompt: None,
     });
     async move {
         match chosen.await {
-            Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+            Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
             Ok(Err(error)) => Err(dialog_failed(error)),
-            Err(_) => Ok(None),
+            Err(_) => Ok(Vec::new()),
         }
     }
 }

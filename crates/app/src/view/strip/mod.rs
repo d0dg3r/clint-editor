@@ -104,9 +104,9 @@ impl MainView {
             // A click beside the clips ends the selection.
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
             .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
+                cx.listener(move |this, event: &DragMoveEvent<Scrub>, _, cx| {
                     let time = scale.time(event.event.position.x - event.bounds.left());
-                    this.set_playhead(time, window, cx);
+                    this.scrub_to(time, cx);
                 }),
             )
             .on_drag_move(

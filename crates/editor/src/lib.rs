@@ -1,33 +1,41 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod drivers;
+mod export;
 mod files;
+mod film;
 mod history;
 mod media;
+mod playback;
 mod project;
 mod project_file;
 mod render;
 mod saver;
 mod thumbnails;
 
+pub use export::{ExportError, ExportJob};
 pub use files::ProjectError;
+pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
+pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
+pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{ClipId, ClipKind, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use thumbnails::Thumbnails;
 
+use film::Machine;
 use history::History;
 use media::decoder::Devices;
 use media::video::Video;
 use project::Project;
 use render::Renderer;
 use saver::Saver;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf, absolute};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 /// One change to the film.
@@ -107,10 +115,13 @@ pub struct Editor {
     /// The app's data folder, once `resume` has named it.
     data_folder: Option<PathBuf>,
     saver: Saver,
-    videos: HashMap<PathBuf, Video>,
-    decoding: Decoding,
-    devices: Devices,
-    renderer: Arc<Renderer>,
+    /// The originals that could be opened; the others are missing.
+    found: HashSet<PathBuf>,
+    /// Counts the projects that were opened, so that readers of a film drop their files.
+    project_number: u64,
+    machine: Arc<Machine>,
+    /// Behind `picture_at`, with the decoders of the pictures shown last.
+    pictures: Pictures,
 }
 
 impl Editor {
@@ -120,16 +131,31 @@ impl Editor {
 
     pub fn with_decoding(decoding: Decoding) -> Result<Editor, RenderError> {
         media::quiet_logging();
+        let machine = Arc::new(Machine {
+            renderer: Arc::new(Renderer::new()?),
+            devices: Mutex::new(Devices::default()),
+            decoding,
+        });
+        let nothing = Film {
+            layout: Arc::default(),
+            missing: Arc::default(),
+            project_number: 0,
+            machine: machine.clone(),
+        };
+        let size = Size {
+            width: 1,
+            height: 1,
+        };
         Ok(Editor {
             project: Project::default(),
             history: History::default(),
             file: None,
             data_folder: None,
             saver: Saver::new(),
-            videos: HashMap::new(),
-            decoding,
-            devices: Devices::default(),
-            renderer: Arc::new(Renderer::new()?),
+            found: HashSet::new(),
+            project_number: 0,
+            pictures: nothing.pictures(size),
+            machine,
         })
     }
 
@@ -215,9 +241,8 @@ impl Editor {
     /// Opens a video to be added: its path as it is kept, and its length.
     fn import(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
         let path = absolute(path).unwrap_or_else(|_| path.to_owned());
-        let video = self.open_video(&path)?;
-        let length = video.length();
-        self.videos.insert(path.clone(), video);
+        let length = self.open_video(&path)?.length();
+        self.found.insert(path.clone());
         Ok((path, length))
     }
 
@@ -226,8 +251,13 @@ impl Editor {
         self.saver.status()
     }
 
-    fn open_video(&mut self, path: &Path) -> Result<Video, EditError> {
-        Video::open(path, self.decoding, &mut self.devices).map_err(|reason| {
+    fn open_video(&self, path: &Path) -> Result<Video, EditError> {
+        let mut devices = self
+            .machine
+            .devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Video::open(path, self.machine.decoding, &mut devices).map_err(|reason| {
             EditError::CannotOpen {
                 path: path.to_owned(),
                 reason,
@@ -243,10 +273,10 @@ impl Editor {
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
-        let video = self.open_video(&to)?;
+        self.open_video(&to)?;
         let others = self.missing();
         self.moved(from, &to);
-        self.videos.insert(to.clone(), video);
+        self.found.insert(to.clone());
         // A moved folder takes all its files along.
         let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
             return Ok(());
@@ -257,9 +287,9 @@ impl Editor {
                 && let Some(name) = other.file_name()
             {
                 let found = new.join(name);
-                if let Ok(video) = self.open_video(&found) {
+                if self.open_video(&found).is_ok() {
                     self.moved(&other, &found);
-                    self.videos.insert(found, video);
+                    self.found.insert(found);
                 }
             }
         }
@@ -268,45 +298,31 @@ impl Editor {
 
     /// A maker of small pictures of sources, to be used on another thread.
     pub fn thumbnails(&self) -> Thumbnails {
-        Thumbnails::new(Arc::clone(&self.renderer))
+        Thumbnails::new(Arc::clone(&self.machine.renderer))
     }
 
     pub fn layout(&self) -> Layout {
         self.project.layout()
     }
 
+    /// The film as it is now, to play or export it.
+    pub fn film(&self) -> Film {
+        Film {
+            layout: Arc::new(self.project.layout()),
+            missing: Arc::new(self.missing().into_iter().collect()),
+            project_number: self.project_number,
+            machine: self.machine.clone(),
+        }
+    }
+
+    /// A job that writes the film as it is now into an MP4 file.
+    pub fn export(&self, target: impl AsRef<Path>) -> ExportJob {
+        ExportJob::new(self.film(), self.missing(), target.as_ref())
+    }
+
     /// The picture of the film at a film time. Black where there is no clip.
     pub fn picture_at(&mut self, time: Duration, size: Size) -> Result<Picture, PictureError> {
-        let layout = self.project.layout();
-        let clip = layout.clip_at(time);
-        let mut hardware_decoder = None;
-        let source = match clip {
-            Some(clip) => match &clip.kind {
-                ClipKind::Video { source: path } | ClipKind::Photo { source: path } => {
-                    let video = self
-                        .videos
-                        .get_mut(path)
-                        .ok_or_else(|| PictureError::Missing { path: path.clone() })?;
-                    let frame = video
-                        .frame_at(time - clip.start)
-                        .and_then(|frame| frame.into_renderable())
-                        .ok_or_else(|| PictureError::CannotDecode { path: path.clone() })?;
-                    hardware_decoder = video.hardware();
-                    Some((frame, video.orientation()))
-                }
-            },
-            None => None,
-        };
-        let source = source
-            .as_ref()
-            .map(|(frame, orientation)| (frame, *orientation));
-        let picture = self
-            .renderer
-            .compose(source, size)
-            .map_err(PictureError::Render)?;
-        Ok(Picture {
-            hardware_decoder,
-            ..picture
-        })
+        self.pictures.set_size(size);
+        self.pictures.at(time)
     }
 }

@@ -1,12 +1,16 @@
 //! One video file, opened for reading.
 
+use super::Input;
 use super::decoder::{Decoder, Decoding, Devices};
 use super::frame::{Frame, Orientation};
 use ffmpeg_sys_next as ff;
-use std::ffi::{CString, c_int};
+use std::ffi::c_int;
 use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::time::Duration;
+
+/// Up to this far ahead the next picture is reached by decoding on instead of seeking.
+const READ_ON: f64 = 1.0;
 
 /// After this many pictures that the graphics card does not hand over, the CPU takes over.
 const MAX_LOST: u32 = 3;
@@ -25,15 +29,6 @@ pub enum OpenError {
     UnsupportedCodec,
 }
 
-/// An opened file.
-struct Input(*mut ff::AVFormatContext);
-
-impl Drop for Input {
-    fn drop(&mut self) {
-        unsafe { ff::avformat_close_input(&mut self.0) }
-    }
-}
-
 pub struct Video {
     input: Input,
     decoder: Decoder,
@@ -45,6 +40,10 @@ pub struct Video {
     start: i64,
     length: Duration,
     orientation: Orientation,
+    /// The picture last decoded to, and the one after it, with their timestamps.
+    /// They may still be in the memory of the graphics card.
+    current: Option<(Frame, i64)>,
+    ahead: Option<(Frame, i64)>,
 }
 
 // The FFmpeg objects are owned by this value alone and have no thread affinity.
@@ -56,20 +55,9 @@ impl Video {
         decoding: Decoding,
         devices: &mut Devices,
     ) -> Result<Video, OpenError> {
-        let name = path
-            .to_str()
-            .and_then(|path| CString::new(path).ok())
-            .ok_or(OpenError::Unreadable)?;
+        let input = Input::open(path).ok_or(OpenError::Unreadable)?;
         unsafe {
-            let mut format = null_mut();
-            if ff::avformat_open_input(&mut format, name.as_ptr(), null(), null_mut()) < 0 {
-                return Err(OpenError::Unreadable);
-            }
-            // Closes the file on every early return.
-            let input = Input(format);
-            if ff::avformat_find_stream_info(format, null_mut()) < 0 {
-                return Err(OpenError::Unreadable);
-            }
+            let format = input.0;
             let index = ff::av_find_best_stream(
                 format,
                 ff::AVMediaType::AVMEDIA_TYPE_VIDEO,
@@ -96,6 +84,7 @@ impl Video {
             if length.is_zero() || is_text((*stream.codecpar).codec_id) {
                 return Err(OpenError::NoVideo);
             }
+            input.only(index);
             let decoder = Decoder::open(stream.codecpar, decoding, devices)
                 .ok_or(OpenError::UnsupportedCodec)?;
             Ok(Video {
@@ -107,6 +96,8 @@ impl Video {
                 unit,
                 start,
                 length,
+                current: None,
+                ahead: None,
             })
         }
     }
@@ -126,19 +117,22 @@ impl Video {
 
     /// The picture shown at `time` from the start of the video, in main memory: the last one
     /// that begins at or before it. `None` if nothing can be decoded.
+    ///
+    /// Asking for later and later times decodes each picture once.
     pub fn frame_at(&mut self, time: Duration) -> Option<Frame> {
-        // Half a millisecond of slack, so that rounding does not give the picture before.
-        let exact = self.start + ((time.as_secs_f64() + 0.0005) / self.unit) as i64;
+        let exact = self.timestamp(time);
         let mut wanted = exact;
         if self.decoder.hardware.is_some() {
             for _ in 0..MAX_LOST {
-                let Some((frame, at)) = self.decoded_at(wanted) else {
+                let Some(at) = self.position(wanted) else {
                     break;
                 };
+                let (frame, _) = self.current.as_ref()?;
                 if !frame.on_graphics_card() {
                     // The card refused the video and FFmpeg decoded it on one CPU thread.
+                    let frame = frame.share();
                     self.use_cpu();
-                    return Some(frame);
+                    return frame;
                 }
                 match frame.downloaded() {
                     Some(copy) => return Some(copy),
@@ -148,7 +142,36 @@ impl Video {
             }
             self.use_cpu();
         }
-        self.decoded_at(exact).map(|(frame, _)| frame)
+        self.position(exact)?;
+        self.current.as_ref()?.0.share()
+    }
+
+    /// The key frame at or before `time`, which is shown without decoding what lies between.
+    pub fn key_frame_at(&mut self, time: Duration) -> Option<Frame> {
+        let wanted = self.timestamp(time);
+        self.seek(wanted);
+        self.current = self.next_frame();
+        match &self.current {
+            Some((_, at)) if *at <= wanted => {}
+            // The seek landed too late: the exact way also searches from the beginning.
+            _ => return self.frame_at(time),
+        }
+        self.ahead = self.next_frame();
+        let (frame, _) = self.current.as_ref()?;
+        if frame.on_graphics_card() {
+            match frame.downloaded() {
+                Some(copy) => Some(copy),
+                None => self.frame_at(time),
+            }
+        } else {
+            frame.share()
+        }
+    }
+
+    /// The timestamp of a time from the start of the video.
+    fn timestamp(&self, time: Duration) -> i64 {
+        // Half a millisecond of slack, so that rounding does not give the picture before.
+        self.start + ((time.as_secs_f64() + 0.0005) / self.unit) as i64
     }
 
     /// Changes to CPU decoding for good.
@@ -157,40 +180,62 @@ impl Video {
             let stream = *(*self.input.0).streams.add(self.stream as usize);
             if let Some(decoder) = Decoder::on_cpu((*stream).codecpar) {
                 self.decoder = decoder;
+                self.current = None;
+                self.ahead = None;
             }
         }
     }
 
-    fn decoded_at(&mut self, wanted: i64) -> Option<(Frame, i64)> {
-        match self.decode_until(wanted, wanted) {
-            Some((frame, at)) if at <= wanted => Some((frame, at)),
-            // The seek landed too late, or the first pictures are lost: from the beginning.
-            later => self.decode_until(self.start, wanted).or(later),
+    /// Makes `current` the picture shown at `wanted` and returns its timestamp.
+    fn position(&mut self, wanted: i64) -> Option<i64> {
+        let near = (READ_ON / self.unit) as i64;
+        let onwards = self.current.as_ref().is_some_and(|&(_, at)| {
+            // Also without seeking: the current picture simply stays up for long.
+            let stays = self.ahead.as_ref().is_none_or(|&(_, next)| next > wanted);
+            at <= wanted && (stays || wanted - at <= near)
+        });
+        if onwards {
+            while self.ahead.as_ref().is_some_and(|&(_, next)| next <= wanted) {
+                self.current = self.ahead.take();
+                self.ahead = self.next_frame();
+            }
+        } else {
+            self.decode_until(wanted, wanted);
+            if !self.current.as_ref().is_some_and(|&(_, at)| at <= wanted) {
+                // The seek landed too late, or the first pictures are lost: from the beginning.
+                let later = (self.current.take(), self.ahead.take());
+                self.decode_until(self.start, wanted);
+                if self.current.is_none() {
+                    (self.current, self.ahead) = later;
+                }
+            }
         }
+        self.current.as_ref().map(|&(_, at)| at)
     }
 
-    /// Seeks to `from` and decodes up to the picture shown at `wanted`, with its timestamp.
-    fn decode_until(&mut self, from: i64, wanted: i64) -> Option<(Frame, i64)> {
+    fn seek(&mut self, to: i64) {
         unsafe {
             ff::av_seek_frame(
                 self.input.0,
                 self.stream,
-                from,
+                to,
                 ff::AVSEEK_FLAG_BACKWARD as c_int,
             );
         }
         self.decoder.flush();
-        let mut shown = None;
-        while let Some((frame, at)) = self.next_frame() {
-            if at > wanted && shown.is_some() {
-                break;
-            }
-            shown = Some((frame, at));
-            if at >= wanted {
-                break;
-            }
+        self.current = None;
+        self.ahead = None;
+    }
+
+    /// Seeks to `from` and decodes up to the picture shown at `wanted`.
+    fn decode_until(&mut self, from: i64, wanted: i64) {
+        self.seek(from);
+        self.current = self.next_frame();
+        self.ahead = self.next_frame();
+        while self.ahead.as_ref().is_some_and(|&(_, next)| next <= wanted) {
+            self.current = self.ahead.take();
+            self.ahead = self.next_frame();
         }
-        shown
     }
 
     /// The next picture that can be decoded. Damaged data is skipped.
