@@ -951,6 +951,7 @@ name = "clint"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "dirs 6.0.0",
  "editor",
  "gpui-kit",
  "image",
@@ -1600,6 +1601,8 @@ dependencies = [
  "ffmpeg-sys-next",
  "image",
  "pollster 0.4.0",
+ "serde",
+ "serde_json",
  "wgpu",
 ]
 

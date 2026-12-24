@@ -1,16 +1,22 @@
-//! The window's content: the button that adds videos, the preview and the playback controls.
+//! The window's content: the buttons on top, the preview and the playback controls. What the
+//! user asks for is carried out here, off the interface thread.
 
-use crate::measure::{Action, Measure};
+mod project;
+
+use crate::measure::{Measure, Next};
+use crate::sound::Output;
 use crate::transport::{self, TogglePlay, Transport};
 use crate::{messages, theme};
-use editor::{Edit, Editor, Film, Picture, Size};
+use editor::{Edit, Editor, Film, Picture, SaveStatus, Size};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use project::ProjectInfo;
 use rust_i18n::t;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 /// The size the preview is composed in.
 const PREVIEW: Size = Size {
@@ -21,15 +27,43 @@ const PREVIEW: Size = Size {
 pub struct MainView {
     /// Shared with the background tasks that decode. `None` without usable graphics.
     editor: Option<Arc<Mutex<Editor>>>,
+    /// Plays the film. It has its own decoders, so it never waits for the editor.
     /// `None` without usable graphics.
     transport: Option<Transport>,
     focus: FocusHandle,
     measure: Option<Measure>,
     preview: Option<Arc<RenderImage>>,
     message: Option<String>,
+    /// Why the preview shows no picture, until one is shown again.
+    picture_problem: Option<String>,
     busy: bool,
+    project: ProjectInfo,
+    save: Option<SaveStatus>,
+    ask_for_missing: bool,
     _appearance: Subscription,
     _quit: Subscription,
+}
+
+/// Something the user wants done with the film or the project.
+enum Action {
+    AddVideos(Vec<PathBuf>),
+    /// Continues where the user left off, with the app's data folder.
+    Resume(PathBuf),
+    Open(PathBuf),
+    OpenUnnamed,
+    SaveAs(PathBuf),
+    Relocate {
+        from: PathBuf,
+        to: PathBuf,
+    },
+}
+
+/// What an action leaves for the window to show.
+struct Outcome {
+    message: Option<String>,
+    /// The changed film and the film time to show. `None` leaves the preview as it is.
+    film: Option<(Film, Duration)>,
+    project: ProjectInfo,
 }
 
 impl MainView {
@@ -38,6 +72,14 @@ impl MainView {
             Ok(editor) => (Some(editor), None),
             Err(error) => (None, Some(messages::render(&error))),
         };
+        let save = editor.as_ref().map(Editor::save_status);
+        // The last change must be on disk before the app ends.
+        if let Some(save) = save.clone() {
+            window.on_window_should_close(cx, move |_, _| {
+                save.wait();
+                true
+            });
+        }
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film(), PREVIEW);
             if let Some(reason) = silent_because {
@@ -48,14 +90,18 @@ impl MainView {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut view = Self {
+        let mut this = Self {
             editor: editor.map(|editor| Arc::new(Mutex::new(editor))),
             transport,
             focus,
             measure: Measure::from_arguments(),
             preview: None,
             message,
+            picture_problem: None,
             busy: false,
+            project: ProjectInfo::default(),
+            save,
+            ask_for_missing: true,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 theme::follow_system(window, cx)
             }),
@@ -65,34 +111,43 @@ impl MainView {
                 async {}
             }),
         };
-        if let Some(measure) = &view.measure {
+        if let Some(measure) = &this.measure {
+            // Measuring neither opens nor saves the user's project.
             let videos = measure.videos.clone();
-            view.add(window, cx, async move { Ok(Ok(Some(videos))) });
+            this.perform(
+                async move { Ok(Some(Action::AddVideos(videos))) },
+                window,
+                cx,
+            );
+            return this;
         }
-        view
+        match project::data_folder() {
+            Some(folder) => {
+                this.perform(async move { Ok(Some(Action::Resume(folder))) }, window, cx)
+            }
+            None => this.message = Some(t!("error_data_folder").into_owned()),
+        }
+        this
     }
 
     fn choose_videos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: None,
-        });
-        self.add(window, cx, async move {
-            match chosen.await {
-                Ok(answer) => Ok(answer.map_err(|error| error.to_string())),
-                Err(_) => Err(()),
-            }
-        });
+        let chosen = project::choose_files(cx);
+        self.perform(
+            async move {
+                let paths = chosen.await?;
+                Ok((!paths.is_empty()).then_some(Action::AddVideos(paths)))
+            },
+            window,
+            cx,
+        );
     }
 
-    /// Adds the chosen videos and shows the start of the first one.
-    fn add(
+    /// Waits for the user's choice, carries it out in the background and shows the result.
+    fn perform(
         &mut self,
+        choice: impl Future<Output = Result<Option<Action>, String>> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
-        chosen: impl Future<Output = Choice> + 'static,
     ) {
         let Some(editor) = self.editor.clone() else {
             return;
@@ -101,8 +156,8 @@ impl MainView {
         self.message = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let added = match chosen.await {
-                Ok(Ok(Some(paths))) if !paths.is_empty() => {
+            let outcome = match choice.await {
+                Ok(Some(action)) => {
                     this.update(cx, |this, cx| {
                         this.message = Some(t!("loading").into_owned());
                         cx.notify();
@@ -110,39 +165,61 @@ impl MainView {
                     .ok();
                     let task = cx
                         .background_executor()
-                        .spawn(async move { add_videos(&editor, paths) });
-                    Some(task.await)
+                        .spawn(async move { carry_out(&editor, action) });
+                    Ok(Some(task.await))
                 }
-                // Closed without a choice.
-                Ok(Ok(_)) | Err(_) => None,
-                Ok(Err(error)) => {
-                    eprintln!("file dialog: {error}");
-                    Some(Added {
-                        film: None,
-                        problem: Some(t!("error_dialog").into_owned()),
-                    })
-                }
+                Ok(None) => Ok(None),
+                Err(message) => Err(message),
             };
-            this.update(cx, |this, cx| {
+            let saving = this.update_in(cx, |this, window, cx| {
                 this.busy = false;
                 this.message = None;
-                if let Some(added) = added {
-                    this.message = added.problem;
-                    if let (Some((film, start)), Some(transport)) =
-                        (added.film, &mut this.transport)
-                    {
-                        transport.player.set_film(film);
-                        transport.player.seek(start);
-                        if let Some(measure) = &mut this.measure {
-                            measure.start();
-                        }
-                    }
+                match outcome {
+                    Ok(Some(outcome)) => this.take(outcome, window),
+                    Ok(None) => {}
+                    Err(message) => this.message = Some(message),
                 }
                 cx.notify();
-            })
-            .ok();
+                this.save.clone()
+            });
+            // Shows "saved" once that is true.
+            if let Ok(Some(save)) = saving {
+                let wait = cx.background_executor().spawn(async move { save.wait() });
+                wait.await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            }
         })
         .detach();
+    }
+
+    fn take(&mut self, outcome: Outcome, window: &mut Window) {
+        self.message = outcome.message;
+        // Another question than before is asked again, even if the last one was put off.
+        if outcome.project.missing != self.project.missing {
+            self.ask_for_missing = true;
+        }
+        self.project = outcome.project;
+        window.set_window_title(&match &self.project.name {
+            Some(name) => format!("{name} – {}", t!("window_title")),
+            None => t!("window_title").into_owned(),
+        });
+        let Some((film, start)) = outcome.film else {
+            return;
+        };
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        let empty = film.length().is_zero();
+        transport.player.set_film(film);
+        self.picture_problem = None;
+        if empty {
+            self.replace_preview(None, window);
+            return;
+        }
+        transport.player.seek(start);
+        if let Some(measure) = &mut self.measure {
+            measure.start();
+        }
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
@@ -176,7 +253,7 @@ impl MainView {
         };
         if transport.output.is_lost() {
             // The device was unplugged: go on with the new default one.
-            let (output, _) = crate::sound::Output::open(transport.player.sound_feed());
+            let (output, _) = Output::open(transport.player.sound_feed());
             transport.output = output;
         }
         if let Some(error) = transport.player.take_sound_error() {
@@ -184,8 +261,14 @@ impl MainView {
         }
         if let Some(shown) = transport.player.take_picture() {
             match &shown.picture {
-                Ok(picture) => self.show(picture.clone(), window),
-                Err(error) => self.message = Some(messages::picture(error)),
+                Ok(picture) => {
+                    self.picture_problem = None;
+                    self.show(picture.clone(), window);
+                }
+                Err(error) => {
+                    self.picture_problem = Some(messages::picture(error));
+                    self.replace_preview(None, window);
+                }
             }
             if self.measure.is_some() {
                 // The next redraw begins once this one is on the screen.
@@ -196,7 +279,7 @@ impl MainView {
                 });
             }
         }
-        self.measure_step(window, cx);
+        self.measure_step(cx);
         if self
             .transport
             .as_ref()
@@ -207,20 +290,20 @@ impl MainView {
         }
     }
 
-    fn measure_step(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn measure_step(&mut self, cx: &mut Context<Self>) {
         let (Some(measure), Some(transport)) = (&mut self.measure, &mut self.transport) else {
             return;
         };
         let player = &mut transport.player;
         match measure.step(player.length(), player.position(), player.is_playing()) {
-            Action::Nothing => {}
-            Action::Seek(time) => player.seek(time),
-            Action::Scrub(time) => player.scrub(time),
-            Action::Play => {
+            Next::Nothing => {}
+            Next::Seek(time) => player.seek(time),
+            Next::Scrub(time) => player.scrub(time),
+            Next::Play => {
                 player.reset_statistics();
                 player.play();
             }
-            Action::Quit => {
+            Next::Quit => {
                 println!("{}", measure.report(player.length(), player.statistics()));
                 player.pause();
                 cx.quit();
@@ -236,8 +319,12 @@ impl MainView {
             return;
         };
         let next = Arc::new(RenderImage::new(vec![image::Frame::new(buffer)]));
+        self.replace_preview(Some(next), window);
+    }
+
+    fn replace_preview(&mut self, next: Option<Arc<RenderImage>>, window: &mut Window) {
         // GPUI keeps every picture it has shown until it is dropped explicitly.
-        if let Some(old) = self.preview.replace(next)
+        if let Some(old) = std::mem::replace(&mut self.preview, next)
             && let Err(error) = window.drop_image(old)
         {
             eprintln!("cannot release a preview picture: {error}");
@@ -245,29 +332,61 @@ impl MainView {
     }
 }
 
-/// What the file dialog answers: the chosen files, an error, or nothing at all.
-type Choice = Result<Result<Option<Vec<PathBuf>>, String>, ()>;
-
-/// The film after adding videos, and what went wrong on the way.
-struct Added {
-    /// The new film and where the first added clip begins, if one was added.
-    film: Option<(Film, std::time::Duration)>,
-    problem: Option<String>,
-}
-
-fn add_videos(editor: &Mutex<Editor>, paths: Vec<PathBuf>) -> Added {
+fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     // A panic in an earlier task must not lock the user out of the film.
     let mut editor = editor.lock().unwrap_or_else(PoisonError::into_inner);
-    let before = editor.layout().clips.len();
-    let problems: Vec<String> = paths
-        .into_iter()
-        .filter_map(|path| editor.apply(Edit::AddVideo(path)).err())
-        .map(|error| messages::edit(&error))
-        .collect();
-    let first = editor.layout().clips.get(before).map(|clip| clip.start);
-    Added {
-        film: first.map(|start| (editor.film(), start)),
-        problem: (!problems.is_empty()).then(|| problems.join("\n")),
+    let clips_before = editor.layout().clips.len();
+    let adding = matches!(action, Action::AddVideos(_));
+    let same_film = matches!(action, Action::SaveAs(_));
+    let result = match action {
+        Action::AddVideos(paths) => {
+            // Those that can be added are, whatever happens to the others.
+            let problems: Vec<String> = paths
+                .into_iter()
+                .filter_map(|path| editor.apply(Edit::AddVideo(path)).err())
+                .map(|error| messages::edit(&error))
+                .collect();
+            if problems.is_empty() {
+                Ok(())
+            } else {
+                Err(problems.join("\n"))
+            }
+        }
+        Action::Relocate { from, to } => editor
+            .apply(Edit::Relocate { from, to })
+            .map_err(|error| messages::edit(&error)),
+        Action::Resume(folder) => editor
+            .resume(&folder)
+            .map_err(|error| messages::project(&error)),
+        Action::Open(path) => editor
+            .open(&path)
+            .map_err(|error| messages::project(&error)),
+        Action::OpenUnnamed => editor
+            .open_unnamed()
+            .map_err(|error| messages::project(&error)),
+        Action::SaveAs(path) => editor
+            .save_as(&path)
+            .map_err(|error| messages::project(&error)),
+    };
+    // The first new clip is shown; otherwise the start of the film.
+    let first_added = editor
+        .layout()
+        .clips
+        .get(clips_before)
+        .map(|clip| clip.start);
+    let start = match first_added {
+        Some(start) if adding => Some(start),
+        _ if adding || same_film => None,
+        _ => Some(Duration::ZERO),
+    };
+    Outcome {
+        message: result.err(),
+        film: start.map(|start| (editor.film(), start)),
+        project: ProjectInfo {
+            name: editor.project_name(),
+            has_unnamed: editor.has_unnamed_project(),
+            missing: editor.missing(),
+        },
     }
 }
 
@@ -293,6 +412,8 @@ impl Render for MainView {
                         .size_full()
                         .object_fit(ObjectFit::Contain),
                 ),
+                // A film with missing or unreadable files is not an empty one.
+                None if !self.project.missing.is_empty() || self.picture_problem.is_some() => area,
                 None => area
                     .text_color(cx.theme().muted_foreground)
                     .child(t!("empty_preview").into_owned()),
@@ -318,7 +439,16 @@ impl Render for MainView {
             .p_3()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(div().flex().gap_2().child(add))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(add)
+                    .child(self.project_buttons(cx))
+                    .child(self.project_status(cx)),
+            )
+            .children(self.missing_files(cx))
             .child(preview)
             .children(
                 self.transport
@@ -326,5 +456,10 @@ impl Render for MainView {
                     .map(|transport| transport.controls(cx)),
             )
             .children(self.message.clone().map(|message| div().child(message)))
+            .children(
+                self.picture_problem
+                    .clone()
+                    .map(|problem| div().child(problem)),
+            )
     }
 }

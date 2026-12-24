@@ -42,7 +42,8 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 
 ## Layout
 
-- `crates/editor`: headless. The only way the interface reads or changes a film; no GPUI. Private modules: `project` (pure data), `media` (FFmpeg), `render` (wgpu). Every change is a variant of `Edit`, carried out in `Editor::apply`.
+- `crates/editor`: headless. The only way the interface reads or changes a film; no GPUI. Private modules: `project` (pure data), `media` (FFmpeg), `render` (wgpu), `files`/`project_file`/`saver` (the project on disk). Every change is a variant of `Edit`, carried out in `Editor::apply`. Anything else that changes the project, such as undo, ends in `Editor::changed()`, which saves it.
+- New field in the project file: add it in `project.rs` with `#[serde(default)]`, so older files open. `VERSION` in `project_file.rs` stays 1 until version 1 is released; after that, raise it whenever what is written changes, because an older app would drop the new part on its next save.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
 - `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English; editor errors become sentences in `messages.rs`.
 - `xtask`: the FFmpeg pin.

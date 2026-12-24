@@ -174,7 +174,8 @@ fn clock(time: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not `super::*`: GPUI has a `test` attribute of its own.
+    use super::{Duration, clock};
 
     #[test]
     fn times_are_read_as_minutes_and_seconds() {

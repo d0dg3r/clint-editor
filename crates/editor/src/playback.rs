@@ -210,10 +210,14 @@ impl Player {
     }
 
     /// Takes over an edited film. Playback pauses; the playhead stays, unless the film
-    /// ends before it.
+    /// ends before it. In another project it goes to the start.
     pub fn set_film(&mut self, film: Film) {
         self.change(|state| {
-            state.position = state.clock().min(film.length());
+            state.position = if film.same_project(&state.film) {
+                state.clock().min(film.length())
+            } else {
+                Duration::ZERO
+            };
             state.playing = false;
             state.film = film;
             state.version += 1;
@@ -479,6 +483,10 @@ fn mix_sound(shared: &Shared) {
     let mut mix = None;
     let mut state = shared.lock();
     while !state.quit {
+        // Files of an older film are closed, also while paused.
+        if matches!(&mix, Some((made_for, _)) if *made_for != state.version) {
+            mix = None;
+        }
         let total = state.film.samples();
         if !state.playing || state.mixed_to >= total || state.mixed_to - state.pulled >= SOUND_AHEAD
         {
@@ -488,7 +496,7 @@ fn mix_sound(shared: &Shared) {
         let (version, run, start) = (state.version, state.run, state.mixed_to);
         let film = state.film.clone();
         drop(state);
-        if !matches!(&mix, Some((made_for, _)) if *made_for == version) {
+        if mix.is_none() {
             mix = Some((version, film.sound()));
         }
         let count = SOUND_PIECE.min(total - start);

@@ -11,6 +11,7 @@ editor = { path = "../editor" }
 gpui-kit = "=0.7.1"
 # Sound output: ALSA on Linux (PipeWire and PulseAudio answer to it), WASAPI on Windows.
 cpal = "0.18"
+dirs = "6"
 image = { version = "0.25", default-features = false }
 rust-i18n = "4"
 sys-locale = "0.3"

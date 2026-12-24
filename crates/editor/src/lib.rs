@@ -1,12 +1,16 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod drivers;
+mod files;
 mod film;
 mod media;
 mod playback;
 mod project;
+mod project_file;
 mod render;
+mod saver;
 
+pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
@@ -15,13 +19,16 @@ pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{ClipId, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
+pub use saver::{SaveState, SaveStatus};
 
 use film::Machine;
 use media::decoder::Devices;
 use media::video::Video;
 use project::Project;
 use render::Renderer;
-use std::path::PathBuf;
+use saver::Saver;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -30,6 +37,9 @@ use std::time::Duration;
 pub enum Edit {
     /// Puts a video at the end of the main track.
     AddVideo(PathBuf),
+    /// Says where a missing original is now. Other missing originals from the same folder
+    /// that lie next to it there are found along the way.
+    Relocate { from: PathBuf, to: PathBuf },
 }
 
 /// Why an edit was not carried out. The project is unchanged then.
@@ -57,6 +67,10 @@ pub enum PictureError {
     CannotDecode {
         path: PathBuf,
     },
+    /// The original is not where the project says, see `Editor::missing`.
+    Missing {
+        path: PathBuf,
+    },
     Render(RenderError),
 }
 
@@ -66,6 +80,7 @@ impl std::fmt::Display for PictureError {
             PictureError::CannotDecode { path } => {
                 write!(f, "cannot decode {}", path.display())
             }
+            PictureError::Missing { path } => write!(f, "{} is missing", path.display()),
             PictureError::Render(error) => write!(f, "cannot compose the picture: {error:?}"),
         }
     }
@@ -76,6 +91,15 @@ impl std::error::Error for PictureError {}
 /// A film being edited.
 pub struct Editor {
     project: Project,
+    /// Where the project is saved, if anywhere.
+    file: Option<PathBuf>,
+    /// The app's data folder, once `resume` has named it.
+    data_folder: Option<PathBuf>,
+    saver: Saver,
+    /// The originals that could be opened; the others are missing.
+    found: HashSet<PathBuf>,
+    /// Counts the projects that were opened, so that readers of a film drop their files.
+    project_number: u64,
     machine: Arc<Machine>,
     /// Behind `picture_at`, with the decoders of the pictures shown last.
     pictures: Pictures,
@@ -95,6 +119,8 @@ impl Editor {
         });
         let nothing = Film {
             layout: Arc::default(),
+            missing: Arc::default(),
+            project_number: 0,
             machine: machine.clone(),
         };
         let size = Size {
@@ -103,30 +129,75 @@ impl Editor {
         };
         Ok(Editor {
             project: Project::default(),
+            file: None,
+            data_folder: None,
+            saver: Saver::new(),
+            found: HashSet::new(),
+            project_number: 0,
             pictures: nothing.pictures(size),
             machine,
         })
     }
 
-    /// Every change to the film goes through here.
+    /// Every change to the film goes through here, and is saved.
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
+        let mut added = None;
         match edit {
             Edit::AddVideo(path) => {
-                let video = {
-                    let mut devices = self
-                        .machine
-                        .devices
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner);
-                    Video::open(&path, self.machine.decoding, &mut devices)
-                }
-                .map_err(|reason| EditError::CannotOpen {
-                    path: path.clone(),
-                    reason,
-                })?;
+                let path = absolute(&path).unwrap_or(path);
+                let video = self.open_video(&path)?;
                 let clip = self.project.append_clip(path.clone(), video.length());
-                self.pictures.set_film(self.film());
-                self.pictures.keep(clip, path, video);
+                self.found.insert(path.clone());
+                added = Some((clip, path, video));
+            }
+            Edit::Relocate { from, to } => self.relocate(&from, &to)?,
+        }
+        self.changed();
+        if let Some((clip, path, video)) = added {
+            self.pictures.keep(clip, path, video);
+        }
+        Ok(())
+    }
+
+    /// How saving goes. The handle stays valid and needs no access to the editor.
+    pub fn save_status(&self) -> SaveStatus {
+        self.saver.status()
+    }
+
+    fn open_video(&self, path: &Path) -> Result<Video, EditError> {
+        let mut devices = self
+            .machine
+            .devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        Video::open(path, self.machine.decoding, &mut devices).map_err(|reason| {
+            EditError::CannotOpen {
+                path: path.to_owned(),
+                reason,
+            }
+        })
+    }
+
+    fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
+        let to = absolute(to).unwrap_or_else(|_| to.to_owned());
+        self.open_video(&to)?;
+        let others = self.missing();
+        self.project.relocate(from, &to);
+        self.found.insert(to.clone());
+        // A moved folder takes all its files along.
+        let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
+            return Ok(());
+        };
+        for other in others {
+            if other != from
+                && other.parent() == Some(old)
+                && let Some(name) = other.file_name()
+            {
+                let found = new.join(name);
+                if self.open_video(&found).is_ok() {
+                    self.project.relocate(&other, &found);
+                    self.found.insert(found);
+                }
             }
         }
         Ok(())
@@ -140,6 +211,8 @@ impl Editor {
     pub fn film(&self) -> Film {
         Film {
             layout: Arc::new(self.project.layout()),
+            missing: Arc::new(self.missing().into_iter().collect()),
+            project_number: self.project_number,
             machine: self.machine.clone(),
         }
     }

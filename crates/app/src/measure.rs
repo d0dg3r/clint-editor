@@ -34,7 +34,7 @@ enum Step {
 }
 
 /// What the window has to do next.
-pub enum Action {
+pub enum Next {
     Nothing,
     Seek(Duration),
     Scrub(Duration),
@@ -96,9 +96,9 @@ impl Measure {
     }
 
     /// Call once per redraw.
-    pub fn step(&mut self, film_length: Duration, position: Duration, playing: bool) -> Action {
+    pub fn step(&mut self, film_length: Duration, position: Duration, playing: bool) -> Next {
         match &mut self.step {
-            Step::Loading | Step::Done => Action::Nothing,
+            Step::Loading | Step::Done => Next::Nothing,
             Step::Seek {
                 number,
                 asked,
@@ -106,16 +106,16 @@ impl Measure {
             } => {
                 if *number == SEEKS {
                     self.step = Step::Drag(None);
-                    return Action::Nothing;
+                    return Next::Nothing;
                 }
                 if asked.is_some() {
-                    return Action::Nothing;
+                    return Next::Nothing;
                 }
                 *asked = Some(Instant::now());
                 *has_first = false;
                 // Spread over the film in an order that looks random but repeats.
                 let part = ((*number * 17 + 5) % SEEKS) as f64 / SEEKS as f64;
-                Action::Seek(film_length.mul_f64(part))
+                Next::Seek(film_length.mul_f64(part))
             }
             Step::Drag(start) => {
                 let started = *start.get_or_insert_with(Instant::now);
@@ -123,23 +123,23 @@ impl Measure {
                 if passed < DRAG {
                     // There and back once.
                     let part = passed.as_secs_f64() / DRAG.as_secs_f64();
-                    Action::Scrub(film_length.mul_f64(1.0 - (2.0 * part - 1.0).abs()))
+                    Next::Scrub(film_length.mul_f64(1.0 - (2.0 * part - 1.0).abs()))
                 } else {
                     self.step = Step::Play(false);
-                    Action::Seek(Duration::ZERO)
+                    Next::Seek(Duration::ZERO)
                 }
             }
             Step::Play(false) => {
                 self.memory_before_playing = resident_memory();
                 self.step = Step::Play(true);
-                Action::Play
+                Next::Play
             }
             Step::Play(true) => {
                 if playing && position < PLAY {
-                    return Action::Nothing;
+                    return Next::Nothing;
                 }
                 self.step = Step::Done;
-                Action::Quit
+                Next::Quit
             }
         }
     }

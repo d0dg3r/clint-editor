@@ -3,7 +3,7 @@
 
 mod common;
 
-use editor::{CHANNELS, Edit, Editor, Film, Player, SAMPLE_RATE, Shown, Size};
+use editor::{CHANNELS, Edit, Editor, Film, PictureError, Player, SAMPLE_RATE, Shown, Size};
 use std::time::{Duration, Instant};
 
 const SMALL: Size = Size {
@@ -255,4 +255,60 @@ fn an_empty_film_does_not_play() {
     player.play();
 
     assert!(!player.is_playing());
+}
+
+#[test]
+fn a_missing_original_is_shown_as_missing_and_stays_silent() {
+    let (mut editor, _) = two_clips("missing_original");
+    let data = common::folder("missing_original_data");
+    let project = data.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let second = editor.layout().clips[1].source.clone();
+    std::fs::remove_file(&second).unwrap();
+    editor.open(&project).unwrap();
+    let film = editor.film();
+    let mut player = Player::new(film.clone(), SMALL);
+
+    player.play();
+    let heard = listen(&mut player, |player| !player.is_playing());
+
+    assert_eq!(player.position(), Duration::from_secs(2));
+    assert!(player.take_sound_error().is_none());
+    let second_half = &heard.samples[heard.samples.len() / 2..];
+    assert_eq!(common::sound::peak(second_half), 0.0);
+    for (_, shown) in &heard.pictures {
+        match &shown.picture {
+            Ok(_) => assert!(shown.time < Duration::from_secs(1)),
+            Err(error) => {
+                assert_eq!(
+                    *error,
+                    PictureError::Missing {
+                        path: second.clone()
+                    }
+                );
+                assert!(shown.time >= Duration::from_secs(1));
+            }
+        }
+    }
+}
+
+#[test]
+fn another_project_starts_at_its_beginning() {
+    let (mut editor, film) = two_clips("other_project");
+    let data = common::folder("other_project_data");
+    let project = data.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let mut player = Player::new(film, SMALL);
+    player.seek(Duration::from_millis(1500));
+    player.play();
+
+    editor.open(&project).unwrap();
+    player.set_film(editor.film());
+
+    assert!(!player.is_playing());
+    assert_eq!(player.position(), Duration::ZERO);
+    player.seek(Duration::from_millis(1500));
+    next_picture(&mut player);
+    let exact = next_picture(&mut player);
+    assert_eq!(source_frame(&exact), 15);
 }

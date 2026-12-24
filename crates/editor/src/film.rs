@@ -7,8 +7,8 @@ use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::project::{ClipId, Layout, PlacedClip};
 use crate::render::{Picture, Renderer, Size};
-use std::collections::HashMap;
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -33,6 +33,9 @@ pub(crate) struct Machine {
 #[derive(Clone)]
 pub struct Film {
     pub(crate) layout: Arc<Layout>,
+    /// The originals that were not there; their clips have neither picture nor sound.
+    pub(crate) missing: Arc<HashSet<PathBuf>>,
+    pub(crate) project_number: u64,
     pub(crate) machine: Arc<Machine>,
 }
 
@@ -52,6 +55,11 @@ impl std::fmt::Display for SoundError {
 impl std::error::Error for SoundError {}
 
 impl Film {
+    /// Whether this is a film of the same opened project as `other`, edited or not.
+    pub(crate) fn same_project(&self, other: &Film) -> bool {
+        self.project_number == other.project_number
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -126,11 +134,14 @@ impl Pictures {
 
     /// Replaces the film, keeping the decoders of clips that are still in it.
     pub fn set_film(&mut self, film: Film) {
+        let same_project = film.same_project(&self.film);
         self.videos.retain(|id, (source, _)| {
-            film.layout
-                .clips
-                .iter()
-                .any(|clip| clip.id == *id && clip.source == *source)
+            same_project
+                && film
+                    .layout
+                    .clips
+                    .iter()
+                    .any(|clip| clip.id == *id && clip.source == *source)
         });
         self.film = film;
     }
@@ -163,6 +174,7 @@ impl Pictures {
             .iter()
             .find(|clip| clip.start > time && clip.start <= time + OPEN_AHEAD);
         if let Some(clip) = next.cloned()
+            && !self.film.missing.contains(&clip.source)
             && !self.videos.contains_key(&clip.id)
             && let Ok(video) = self.open(&clip)
         {
@@ -206,6 +218,11 @@ impl Pictures {
         let mut hardware_decoder = None;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => {
+                if self.film.missing.contains(&clip.source) {
+                    return Err(PictureError::Missing {
+                        path: clip.source.clone(),
+                    });
+                }
                 if !self.videos.contains_key(&clip.id) {
                     let video = self.open(clip)?;
                     self.videos.insert(clip.id, (clip.source.clone(), video));
@@ -262,7 +279,7 @@ impl SoundMix {
         for clip in &layout.clips {
             let from = sample_of(clip.start);
             let to = sample_of(clip.start + clip.length);
-            if to <= start || from >= end {
+            if to <= start || from >= end || self.film.missing.contains(&clip.source) {
                 continue;
             }
             heard.push(clip.id);
