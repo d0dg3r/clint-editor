@@ -78,6 +78,7 @@ impl MainView {
             &clip.kind,
             clip.rotation,
             Duration::ZERO..clip.source_length,
+            clip.look,
             (width, HEIGHT),
             scale,
             window,

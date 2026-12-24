@@ -3,10 +3,11 @@
 
 use crate::PictureError;
 use crate::framing::Borders;
+use crate::look::Look;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::project::{ClipId, ClipKind, Layout, TitleCard};
+use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
 use crate::render::{Picture, Renderer, Size};
 use crate::text::{TextLayer, TextStyle};
 use std::collections::hash_map::Entry;
@@ -58,12 +59,24 @@ impl std::fmt::Display for SoundError {
 impl std::error::Error for SoundError {}
 
 impl Film {
+    /// Whether both sound the same and differ at most in the looks of clips.
+    pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
+        let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
+            let mut a = a.clone();
+            a.look = b.look;
+            a == *b
+        };
+        let (mine, theirs) = (&self.layout.clips, &other.layout.clips);
+        self.same_project(other)
+            && self.layout.aspect_ratio == other.layout.aspect_ratio
+            && mine.len() == theirs.len()
+            && mine.iter().zip(theirs).all(same_but_look)
+            && self.missing == other.missing
+    }
+
     /// Whether both look and sound the same.
     pub(crate) fn same_as(&self, other: &Film) -> bool {
-        self.same_project(other)
-            && self.layout.clips == other.layout.clips
-            && self.layout.aspect_ratio == other.layout.aspect_ratio
-            && self.missing == other.missing
+        self.same_but_looks(other) && self.layout.clips == other.layout.clips
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -250,6 +263,9 @@ impl Pictures {
         }
         let mut hardware_decoder = None;
         let mut borders = Borders::default();
+        let mut look = Look::default();
+        // The picture of the source, which picks its grain and scratches.
+        let mut number = 0;
         let mut card = None;
         let source = match index.map(|index| &layout.clips[index]) {
             Some(clip) => match &clip.kind {
@@ -265,6 +281,9 @@ impl Pictures {
                     }
                     let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
                     let point = clip.content_at(time);
+                    look = clip.look;
+                    // Grain belongs to the content, so that trimming leaves it as it was.
+                    number = Film::frame_of(point);
                     let frame = if key_frame {
                         // A key picture from before the clip's content would show what is
                         // trimmed away.
@@ -305,6 +324,8 @@ impl Pictures {
                 card.unwrap_or_default(),
                 source,
                 borders,
+                look,
+                number,
                 words.as_slice(),
                 self.size,
             )

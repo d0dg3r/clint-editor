@@ -4,8 +4,8 @@
 mod common;
 
 use editor::{
-    AspectRatio, CHANNELS, Edit, Editor, Film, Item, PictureError, Player, SAMPLE_RATE, Shown,
-    Size, TextStyle, TitleCard,
+    Adjustments, AspectRatio, CHANNELS, Edit, Editor, Effect, Film, Item, PictureError, Player,
+    SAMPLE_RATE, Shown, Size, TextStyle, TitleCard,
 };
 use std::time::{Duration, Instant};
 
@@ -409,6 +409,51 @@ fn playback_goes_on_in_a_new_size() {
 
     let last = &after.pictures.last().expect("pictures").1;
     assert_eq!(last.picture.as_ref().unwrap().size, half);
+}
+
+#[test]
+fn a_new_look_shows_at_once_while_playback_and_sound_go_on() {
+    let (mut editor, film) = two_clips("look_playing");
+    let mut player = Player::new(film.clone(), SMALL);
+    player.play();
+    let first = listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(400)
+    });
+    let clip = editor.layout().clips[0].id;
+    let adjustments = Adjustments {
+        brightness: 100,
+        ..Adjustments::default()
+    };
+    editor
+        .apply(Edit::SetAdjustments { clip, adjustments })
+        .unwrap();
+
+    let again = player.set_film(editor.film());
+
+    // Nothing has to be asked for again: the playing film brings it.
+    assert!(!again);
+    assert!(player.is_playing());
+    let rest = listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(900)
+    });
+    let mut samples = first.samples;
+    samples.extend_from_slice(&rest.samples);
+    assert!(samples == film_sound(&film, 0, samples.len()));
+    let (_, last) = rest.pictures.last().unwrap();
+    let frame = Film::frame_of(last.time);
+    let found = common::colour_at(last.picture.as_ref().unwrap(), 160, 90)[0];
+    assert!(found > grey(frame) + 30, "picture {frame} has grey {found}");
+}
+
+#[test]
+fn a_new_look_while_paused_is_to_be_shown_again() {
+    let (mut editor, film) = two_clips("look_paused");
+    let mut player = Player::new(film, SMALL);
+    let clip = editor.layout().clips[0].id;
+    let effect = Some(Effect::Soft);
+    editor.apply(Edit::SetEffect { clip, effect }).unwrap();
+
+    assert!(player.set_film(editor.film()));
 }
 
 #[test]

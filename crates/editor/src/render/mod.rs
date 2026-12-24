@@ -3,6 +3,7 @@
 
 use crate::drivers;
 use crate::framing::{Borders, fills};
+use crate::look::{Effect, Look};
 use crate::media::frame::{Frame, Orientation, Plane};
 use crate::text::{TextLayer, TextStyle, Typesetter};
 use serde::{Deserialize, Serialize};
@@ -56,8 +57,16 @@ struct Layer {
     turn: [[f32; 2]; 2],
     range: [f32; 4],
     matrix: [f32; 4],
+    /// Brightness, contrast and saturation from -1 to 1, and the width of the picture in
+    /// relation to its height.
+    adjust: [f32; 4],
     interleaved: u32,
-    pad: [u32; 3],
+    /// See `effect_number`.
+    effect: u32,
+    /// Picks the grain and scratches of this picture.
+    number: u32,
+    /// Width per height of the part of the picture that is within the film.
+    seen: f32,
 }
 
 pub struct Renderer {
@@ -141,12 +150,15 @@ impl Renderer {
 
     /// The film picture in `size`: the source in its middle on the background, whole or
     /// cropped to fill it, with `borders` where it leaves room, and the text layers on top
-    /// in their order, each with its opacity.
+    /// in their order, each with its opacity. `look` changes the source and its blurred
+    /// copy only, not the background or the texts; `number` counts the source's pictures.
     pub(crate) fn compose(
         &self,
         background: [u8; 3],
         source: Option<(&Frame, Orientation)>,
         borders: Borders,
+        look: Look,
+        number: u64,
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
@@ -167,10 +179,13 @@ impl Renderer {
             let shape = shape(frame, orientation);
             let filled = fills(shape, size.width as f32 / size.height as f32);
             let cover = filled || borders == Borders::Crop;
-            layer = Some(self.layer(frame, orientation, place(shape, cover, size)));
+            let draw = |cover| {
+                let rect = place(shape, cover, size);
+                self.layer(frame, orientation, rect, look, number, size)
+            };
+            layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
-                let copy = self.layer(frame, orientation, place(shape, true, size));
-                behind = Some(copy);
+                behind = Some(draw(true));
             }
         }
         let texts = texts
@@ -276,8 +291,16 @@ impl Renderer {
         })
     }
 
-    /// Uploads a frame and describes how to draw it into `rect`, fractions of the target.
-    fn layer(&self, frame: &Frame, orientation: Orientation, rect: [f32; 4]) -> wgpu::BindGroup {
+    /// Uploads a frame and describes how to draw it into `rect`, fractions of the film.
+    fn layer(
+        &self,
+        frame: &Frame,
+        orientation: Orientation,
+        rect: [f32; 4],
+        look: Look,
+        number: u64,
+        film: Size,
+    ) -> wgpu::BindGroup {
         let gpu = self.gpu();
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
@@ -288,8 +311,22 @@ impl Renderer {
         } else {
             [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
         };
+        // In film pixels, so that both numbers are the shapes as they appear.
+        let (width, height) = (film.width as f32, film.height as f32);
+        let aspect = (rect[2] * width) / (rect[3] * height);
+        let seen = (rect[2].min(1.0) * width) / (rect[3].min(1.0) * height);
+        let share = |value: i8| f32::from(value) / 100.0;
+        let adjust = [
+            share(look.adjustments.brightness),
+            share(look.adjustments.contrast),
+            share(look.adjustments.saturation),
+            aspect,
+        ];
         let uniform = Layer {
             rect,
+            adjust,
+            effect: effect_number(look.effect),
+            number: number as u32,
             turn: orientation.0,
             range,
             matrix: [
@@ -299,7 +336,7 @@ impl Renderer {
                 2.0 * (1.0 - kb),
             ],
             interleaved: frame.interleaved_chroma().into(),
-            pad: [0; 3],
+            seen,
         };
         let uniform = gpu
             .device
@@ -497,6 +534,23 @@ fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), 
         ..Default::default()
     }))
     .map_err(|e| e.to_string())
+}
+
+/// How the shader knows the effects.
+fn effect_number(effect: Option<Effect>) -> u32 {
+    match effect {
+        None => 0,
+        Some(Effect::BlackAndWhite) => 1,
+        Some(Effect::Sepia) => 2,
+        Some(Effect::Warm) => 3,
+        Some(Effect::Cool) => 4,
+        Some(Effect::Vivid) => 5,
+        Some(Effect::Faded) => 6,
+        Some(Effect::FilmNoir) => 7,
+        Some(Effect::OldFilm) => 8,
+        Some(Effect::Soft) => 9,
+        Some(Effect::Dream) => 10,
+    }
 }
 
 /// The width of a picture per height, as it is meant to be seen.

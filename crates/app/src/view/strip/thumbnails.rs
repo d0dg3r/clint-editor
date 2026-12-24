@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{ClipKind, Size, Thumbnails, TitleCard};
+use editor::{ClipKind, Look, Size, Thumbnails, TitleCard};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -31,6 +31,7 @@ struct Key {
     /// Quarter turns of the clip.
     rotation: u8,
     size: (u32, u32),
+    look: Look,
 }
 
 pub struct Cache {
@@ -41,6 +42,8 @@ pub struct Cache {
     used: HashSet<Key>,
     missing: Vec<Key>,
     working: bool,
+    /// While a slider is dragged, pictures with the look of each step are not worth making.
+    pub paused: bool,
 }
 
 impl Cache {
@@ -51,6 +54,7 @@ impl Cache {
             used: HashSet::new(),
             missing: Vec::new(),
             working: false,
+            paused: false,
         }
     }
 
@@ -72,6 +76,7 @@ impl Cache {
         kind: &ClipKind,
         rotation: u8,
         content: Range<Duration>,
+        look: Look,
         (width, height): (Pixels, Pixels),
         scale: Scale,
         window: &Window,
@@ -98,6 +103,7 @@ impl Cache {
                     millis: if still { 0 } else { time / STEP * STEP },
                     rotation,
                     size: (pixels(tile), pixels(height)),
+                    look,
                 };
                 let place = div().absolute().top_0().left(left).w(tile).h(height);
                 match self.picture(key) {
@@ -120,7 +126,12 @@ impl Cache {
             .filter(|(other, picture)| {
                 other.subject == key.subject && other.rotation == key.rotation && picture.is_some()
             })
-            .min_by_key(|(other, _)| other.millis.abs_diff(key.millis))
+            // Better the right look than the right moment, and better the right effect than
+            // none, as when a slider has just been moved.
+            .min_by_key(|(other, _)| {
+                let look = (other.look != key.look, other.look.effect != key.look.effect);
+                (look, other.millis.abs_diff(key.millis))
+            })
             .map(|(other, picture)| (other.clone(), picture.clone()));
         if !self.missing.contains(&key) {
             self.missing.push(key);
@@ -148,7 +159,7 @@ impl Cache {
         let Some(maker) = self.maker.clone() else {
             return;
         };
-        if self.working || self.missing.is_empty() {
+        if self.paused || self.working || self.missing.is_empty() {
             return;
         }
         let key = self.missing.remove(0);
@@ -160,7 +171,9 @@ impl Cache {
             };
             let time = Duration::from_millis(key.millis);
             let picture = match &key.subject {
-                Subject::Source(source) => lock(&maker).picture(source, time, key.rotation, size),
+                Subject::Source(source) => {
+                    lock(&maker).picture(source, time, key.rotation, key.look, size)
+                }
                 Subject::Card(card) => lock(&maker).title_card(card, size),
             };
             let picture = picture

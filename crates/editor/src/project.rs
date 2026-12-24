@@ -1,6 +1,7 @@
 //! The project model: pure data and rules, without any media access.
 
 use crate::framing::fills;
+use crate::look::Look;
 use crate::text::TextStyle;
 use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,8 @@ struct Clip {
     /// Quarter turns clockwise, 0 to 3.
     #[serde(default, skip_serializing_if = "is_default")]
     rotation: u8,
+    #[serde(default)]
+    look: Look,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -202,6 +205,7 @@ pub struct PlacedClip {
     pub borders: Borders,
     /// Quarter turns clockwise, 0 to 3.
     pub rotation: u8,
+    pub look: Look,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -308,6 +312,7 @@ impl Project {
             shape: None,
             borders: Borders::default(),
             rotation: 0,
+            look: Look::default(),
         };
         self.main_track.insert(at, clip);
         id
@@ -467,6 +472,12 @@ impl Project {
         Some(())
     }
 
+    /// How a clip looks, to change it. `None` if there is no such clip.
+    pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].look)
+    }
+
     /// `None` if there is no title card with this name.
     pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
         let index = self.index_of(id)?;
@@ -504,6 +515,7 @@ impl Project {
                 shape: clip.shape,
                 borders: clip.borders,
                 rotation: clip.rotation % 4,
+                look: clip.look,
             });
             layout.length += length;
         }

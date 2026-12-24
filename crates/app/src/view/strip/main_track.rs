@@ -113,6 +113,7 @@ impl MainView {
             &clip.kind,
             clip.rotation,
             clip.content.clone(),
+            clip.look,
             (width, HEIGHT),
             scale,
             window,
