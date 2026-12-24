@@ -18,7 +18,9 @@ $suffix, $innoArchitecture = if ($arm) { 'arm64', 'arm64' } else { 'x64', 'x64co
 
 if (-not $SkipBuild) {
     # The C runtime goes into the program, so nobody has to install it.
-    $env:RUSTFLAGS = '-C target-feature=+crt-static'
+    # The bigger stack is for the build script of ffmpeg-sys-next, which overflows the default
+    # 1 MB on ARM. Without --target, cargo uses these flags for build scripts too.
+    $env:RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/STACK:8388608'
     cargo xtask fetch-ffmpeg
     cargo build --locked --release --package clint
 }
