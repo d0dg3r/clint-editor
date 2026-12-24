@@ -1,7 +1,7 @@
 //! The main track: the clips as wide as they are long, with thumbnails and names.
 
 use super::trim::Place;
-use super::{Scale, clip_name};
+use super::{Scale, clip_name, is_low};
 use crate::view::MainView;
 use crate::view::transition::incoming;
 use editor::{ClipId, Edge, Item, Layout, PlacedClip};
@@ -12,6 +12,11 @@ use std::ops::Range;
 use std::time::Duration;
 
 const HEIGHT: Pixels = px(68.);
+const LOW_HEIGHT: Pixels = px(40.);
+
+fn height(window: &Window) -> Pixels {
+    if is_low(window) { LOW_HEIGHT } else { HEIGHT }
+}
 
 /// A clip being dragged to another place.
 pub struct DragClip {
@@ -71,6 +76,7 @@ impl MainView {
     pub(super) fn main_track(
         &mut self,
         scale: Scale,
+        seen: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -84,7 +90,7 @@ impl MainView {
                 // Overlapping clips share the transition: each is drawn up to its middle.
                 let from = clip.start + incoming(&self.layout, index) / 2;
                 let to = clip.end() - clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
-                self.clip(clip, from..to, scale, window, cx)
+                self.clip(clip, from..to, scale, seen, window, cx)
             })
             .collect();
         let mark = self
@@ -104,7 +110,7 @@ impl MainView {
             });
         div()
             .relative()
-            .h(HEIGHT)
+            .h(height(window))
             .w_full()
             .bg(cx.theme().muted)
             .children(clips)
@@ -117,6 +123,8 @@ impl MainView {
         // The stretch of film time it is drawn over.
         span: Range<Duration>,
         scale: Scale,
+        // The width of the window's part of the strip.
+        seen: Pixels,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -124,10 +132,13 @@ impl MainView {
         let name = clip_name(clip);
         // A gap of two pixels tells neighbours apart.
         let width = (scale.x(span.end - span.start) - px(2.)).max(px(2.));
+        // What of the clip is in the window.
+        let from = self.strip.viewport.scroll - scale.x(span.start);
         let tiles = self.strip.thumbnails.tiles(
             clip,
             clip.content_at(span.start)..clip.content_at(span.end),
-            (width, HEIGHT),
+            (width, height(window)),
+            from..from + seen,
             scale.of_content(clip),
             window,
         );

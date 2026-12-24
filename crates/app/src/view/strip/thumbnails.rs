@@ -77,6 +77,8 @@ impl Cache {
         clip: &PlacedClip,
         content: Range<Duration>,
         (width, height): (Pixels, Pixels),
+        // The part of the width that is seen; no pictures are made for the rest.
+        seen: Range<Pixels>,
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
@@ -93,7 +95,9 @@ impl Cache {
         let tile = height * (16. / 9.);
         let pixels = |length: Pixels| (f32::from(length) * window.scale_factor()).round() as u32;
         let count = (width / tile).ceil() as usize;
-        (0..count)
+        let first = (seen.start / tile).max(0.) as usize;
+        let end = (seen.end / tile).ceil().max(0.) as usize;
+        (first..count.min(end))
             .map(|i| {
                 let left = tile * i as f32;
                 let last = content.end.saturating_sub(Duration::from_millis(STEP));

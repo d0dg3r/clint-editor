@@ -1,5 +1,6 @@
 //! Title cards in the window: adding one, and its settings in the panel.
 
+use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::{MainView, lock};
 use crate::messages;
@@ -7,6 +8,7 @@ use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -19,6 +21,19 @@ const BACKGROUNDS: [[u8; 3]; 6] = [
     [0xc7, 0x9a, 0x3b],
     [0x16, 0x1a, 0x1d],
 ];
+/// What the background colour at this place is called.
+fn colour_name(index: usize) -> String {
+    let names = [
+        t!("colour_teal"),
+        t!("colour_red"),
+        t!("colour_blue"),
+        t!("colour_green"),
+        t!("colour_yellow"),
+        t!("colour_black"),
+    ];
+    names[index].clone().into_owned()
+}
+
 pub(super) fn style_name(style: TextStyle) -> String {
     match style {
         TextStyle::Plain => t!("style_plain"),
@@ -211,6 +226,7 @@ impl MainView {
                     line
                 })
                 .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(colour_name(i)).build(window, cx))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.click_card(window, cx, |card| card.background = colour);
                 }))
@@ -220,7 +236,9 @@ impl MainView {
         vec![
             section(
                 t!("text").into_owned(),
-                Textarea::new(&self.title_card.text).into_any_element(),
+                Textarea::new(&self.title_card.text)
+                    .context_menu(|menu, _, _| edit_menu(menu))
+                    .into_any_element(),
             ),
             section(t!("style").into_owned(), styles.into_any_element()),
             section(t!("background").into_owned(), swatches.into_any_element()),

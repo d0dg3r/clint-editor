@@ -786,7 +786,7 @@ fn hevc_and_av1_are_written_as_chosen() {
             .with_codec(codec)
             .with_ffmpeg(ffmpeg())
             .run(&AtomicBool::new(false), |_| {})
-            .unwrap();
+            .unwrap_or_else(|error| panic!("{name}: {error:?}"));
 
         let video = probe(&target, "v", "stream=codec_name,width,nb_read_frames");
         assert_has(&video, &format!("codec_name={name}"));

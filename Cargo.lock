@@ -956,6 +956,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "rust-i18n",
+ "rust-i18n-support",
  "sys-locale",
 ]
 

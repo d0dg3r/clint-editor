@@ -27,7 +27,7 @@ impl MainView {
         let close = Button::new("close-panel")
             .ghost()
             .label("✕")
-            .tooltip(t!("close").into_owned())
+            .tooltip(t!("close_keys").into_owned())
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)));
         let heading = div()
             .flex()
