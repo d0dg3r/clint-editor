@@ -108,6 +108,8 @@ struct State {
 #[derive(Clone, Copy)]
 struct Wanted {
     time: Duration,
+    /// Which pictures to make: the key picture, the exact one, or first one then the other.
+    key: bool,
     exact: bool,
 }
 
@@ -209,10 +211,14 @@ impl Player {
         result
     }
 
-    /// Takes over an edited film. Playback pauses; the playhead stays, unless the film
-    /// ends before it. In another project it goes to the start.
-    pub fn set_film(&mut self, film: Film) {
+    /// Takes over an edited film and returns whether it differs. If so, playback pauses;
+    /// the playhead stays, unless the film ends before it. In another project it goes to
+    /// the start.
+    pub fn set_film(&mut self, film: Film) -> bool {
         self.change(|state| {
+            if film.same_as(&state.film) {
+                return false;
+            }
             state.position = if film.same_project(&state.film) {
                 state.clock().min(film.length())
             } else {
@@ -224,7 +230,8 @@ impl Player {
             state.restart();
             state.wanted = None;
             state.still = None;
-        });
+            true
+        })
     }
 
     pub fn length(&self) -> Duration {
@@ -277,7 +284,7 @@ impl Player {
             if state.playing {
                 state.restart();
             } else {
-                state.wanted = Some(state.still_at(true));
+                state.wanted = Some(state.still_at(true, true));
             }
         });
     }
@@ -287,7 +294,18 @@ impl Player {
         self.change(|state| {
             state.playing = false;
             state.position = time.min(state.film.length());
-            state.wanted = Some(state.still_at(false));
+            state.wanted = Some(state.still_at(true, false));
+        });
+    }
+
+    /// Moves the playhead and shows the exact picture there right away, for after an
+    /// edit. Pauses.
+    pub fn show(&mut self, time: Duration) {
+        self.change(|state| {
+            state.playing = false;
+            state.position = time.min(state.film.length());
+            state.still = None;
+            state.wanted = Some(state.still_at(false, true));
         });
     }
 
@@ -343,7 +361,7 @@ impl Player {
 }
 
 impl State {
-    fn still_at(&self, exact: bool) -> Wanted {
+    fn still_at(&self, key: bool, exact: bool) -> Wanted {
         // At the very end of the film stands its last picture.
         let last = Film::frame_time(self.film.frames().saturating_sub(1));
         let time = if Film::frame_of(self.position) >= self.film.frames() {
@@ -351,7 +369,7 @@ impl State {
         } else {
             self.position
         };
-        Wanted { time, exact }
+        Wanted { time, key, exact }
     }
 }
 
@@ -453,8 +471,8 @@ fn compose_still<'a>(
     wanted: Wanted,
 ) -> MutexGuard<'a, State> {
     for exact in [false, true] {
-        if exact && !wanted.exact {
-            break;
+        if (exact && !wanted.exact) || (!exact && !wanted.key) {
+            continue;
         }
         let picture = if exact {
             pictures.at(wanted.time)

@@ -42,19 +42,46 @@ unsafe impl Send for Devices {}
 impl Devices {
     fn get(&mut self, index: usize) -> *mut ff::AVBufferRef {
         while self.opened.len() <= index {
-            let mut device = null_mut();
             let kind = KINDS[self.opened.len()].0;
-            unsafe {
-                if ff::av_hwdevice_ctx_create(&mut device, kind, null::<c_char>(), null_mut(), 0)
-                    < 0
-                {
-                    device = null_mut();
-                }
-            }
+            let device = unsafe { open_device(kind) };
             self.opened.push(device);
         }
         self.opened[index]
     }
+}
+
+/// Null where the machine has no such device.
+unsafe fn open_device(kind: ff::AVHWDeviceType) -> *mut ff::AVBufferRef {
+    let mut device = null_mut();
+    let mut options = null_mut();
+    unsafe {
+        #[cfg(target_os = "linux")]
+        if kind == ff::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI {
+            if !vaapi_is_installed() {
+                return null_mut();
+            }
+            // The way through X11 would need more libraries and gains nothing.
+            ff::av_dict_set(
+                &mut options,
+                c"connection_type".as_ptr(),
+                c"drm".as_ptr(),
+                0,
+            );
+        }
+        let result = ff::av_hwdevice_ctx_create(&mut device, kind, null::<c_char>(), options, 0);
+        ff::av_dict_free(&mut options);
+        if result < 0 { null_mut() } else { device }
+    }
+}
+
+/// The pinned FFmpeg build loads these on first use and aborts the whole program if one is
+/// missing, so they are looked for before it is asked.
+#[cfg(target_os = "linux")]
+fn vaapi_is_installed() -> bool {
+    ["libdrm.so.2", "libva.so.2", "libva-drm.so.2"]
+        .iter()
+        // System libraries whose start-up code FFmpeg would run anyway.
+        .all(|name| unsafe { libloading::Library::new(name) }.is_ok())
 }
 
 impl Drop for Devices {

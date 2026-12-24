@@ -3,12 +3,14 @@
 mod drivers;
 mod files;
 mod film;
+mod history;
 mod media;
 mod playback;
 mod project;
 mod project_file;
 mod render;
 mod saver;
+mod thumbnails;
 
 pub use files::ProjectError;
 pub use film::{FRAME_RATE, Film, Pictures, SoundError, SoundMix};
@@ -17,11 +19,13 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, Layout, PlacedClip};
+pub use project::{ClipId, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
+pub use thumbnails::Thumbnails;
 
 use film::Machine;
+use history::History;
 use media::decoder::Devices;
 use media::video::Video;
 use project::Project;
@@ -37,6 +41,12 @@ use std::time::Duration;
 pub enum Edit {
     /// Puts a video at the end of the main track.
     AddVideo(PathBuf),
+    /// Puts a video behind the clip shown at the playhead.
+    InsertVideo { path: PathBuf, playhead: Duration },
+    /// Removes something from the film. Clips behind a deleted clip close up.
+    Delete(Item),
+    /// Gives a clip another place on the main track: the index it has afterwards.
+    MoveClip { clip: ClipId, to: usize },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -45,7 +55,12 @@ pub enum Edit {
 /// Why an edit was not carried out. The project is unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
-    CannotOpen { path: PathBuf, reason: OpenError },
+    CannotOpen {
+        path: PathBuf,
+        reason: OpenError,
+    },
+    /// What the edit was to change is not in the film any more.
+    Gone,
 }
 
 impl std::fmt::Display for EditError {
@@ -54,6 +69,7 @@ impl std::fmt::Display for EditError {
             EditError::CannotOpen { path, reason } => {
                 write!(f, "cannot open {}: {reason:?}", path.display())
             }
+            EditError::Gone => write!(f, "no longer part of the film"),
         }
     }
 }
@@ -91,6 +107,7 @@ impl std::error::Error for PictureError {}
 /// A film being edited.
 pub struct Editor {
     project: Project,
+    history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
     /// The app's data folder, once `resume` has named it.
@@ -113,7 +130,7 @@ impl Editor {
     pub fn with_decoding(decoding: Decoding) -> Result<Editor, RenderError> {
         media::quiet_logging();
         let machine = Arc::new(Machine {
-            renderer: Renderer::new()?,
+            renderer: Arc::new(Renderer::new()?),
             devices: Mutex::new(Devices::default()),
             decoding,
         });
@@ -129,6 +146,7 @@ impl Editor {
         };
         Ok(Editor {
             project: Project::default(),
+            history: History::default(),
             file: None,
             data_folder: None,
             saver: Saver::new(),
@@ -139,24 +157,89 @@ impl Editor {
         })
     }
 
-    /// Every change to the film goes through here, and is saved.
-    pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
-        let mut added = None;
-        match edit {
-            Edit::AddVideo(path) => {
-                let path = absolute(&path).unwrap_or(path);
-                let video = self.open_video(&path)?;
-                let clip = self.project.append_clip(path.clone(), video.length());
-                self.found.insert(path.clone());
-                added = Some((clip, path, video));
-            }
-            Edit::Relocate { from, to } => self.relocate(&from, &to)?,
+    /// Every change to the film goes through here, and is saved. Returns what the edit added.
+    pub fn apply(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
+        // Finding a missing file is a repair and no step, see `moved`.
+        let step = !matches!(edit, Edit::Relocate { .. });
+        let before = step.then(|| self.project.clone());
+        // An edit that fails leaves the project as it was.
+        let added = self.carry_out(edit)?;
+        if let Some(before) = before {
+            self.history.record(before, &self.project);
         }
         self.changed();
-        if let Some((clip, path, video)) = added {
-            self.pictures.keep(clip, path, video);
+        Ok(added)
+    }
+
+    /// All edits until `end_step` are undone as one: use it for one movement of the mouse,
+    /// such as dragging a slider. Calling it again within the step changes nothing.
+    pub fn begin_step(&mut self) {
+        self.history.begin(&self.project);
+    }
+
+    pub fn end_step(&mut self) {
+        self.history.end(&self.project);
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.history.can_undo(&self.project)
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.history.can_redo()
+    }
+
+    /// Takes back the last step. `false` if there is none.
+    pub fn undo(&mut self) -> bool {
+        let done = self.history.undo(&mut self.project);
+        if done {
+            self.changed();
         }
-        Ok(())
+        done
+    }
+
+    /// Makes the step taken back last again. `false` if there is none.
+    pub fn redo(&mut self) -> bool {
+        let done = self.history.redo(&mut self.project);
+        if done {
+            self.changed();
+        }
+        done
+    }
+
+    fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
+        match edit {
+            Edit::AddVideo(path) => {
+                let (path, length) = self.import(&path)?;
+                let id = self.project.append_clip(path, length);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::InsertVideo { path, playhead } => {
+                let (path, length) = self.import(&path)?;
+                let id = self.project.insert_after(playhead, path, length);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::Delete(Item::Clip(clip)) => {
+                self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveClip { clip, to } => {
+                self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Relocate { from, to } => {
+                self.relocate(&from, &to)?;
+                Ok(None)
+            }
+        }
+    }
+
+    /// Opens a video to be added: its path as it is kept, and its length.
+    fn import(&mut self, path: &Path) -> Result<(PathBuf, Duration), EditError> {
+        let path = absolute(path).unwrap_or_else(|_| path.to_owned());
+        let length = self.open_video(&path)?.length();
+        self.found.insert(path.clone());
+        Ok((path, length))
     }
 
     /// How saving goes. The handle stays valid and needs no access to the editor.
@@ -178,11 +261,17 @@ impl Editor {
         })
     }
 
+    /// A file is somewhere else now: in the film and in everything undo can bring back.
+    fn moved(&mut self, from: &Path, to: &Path) {
+        self.project.relocate(from, to);
+        self.history.relocate(from, to);
+    }
+
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {
         let to = absolute(to).unwrap_or_else(|_| to.to_owned());
         self.open_video(&to)?;
         let others = self.missing();
-        self.project.relocate(from, &to);
+        self.moved(from, &to);
         self.found.insert(to.clone());
         // A moved folder takes all its files along.
         let (Some(old), Some(new)) = (from.parent(), to.parent()) else {
@@ -195,12 +284,17 @@ impl Editor {
             {
                 let found = new.join(name);
                 if self.open_video(&found).is_ok() {
-                    self.project.relocate(&other, &found);
+                    self.moved(&other, &found);
                     self.found.insert(found);
                 }
             }
         }
         Ok(())
+    }
+
+    /// A maker of small pictures of sources, to be used on another thread.
+    pub fn thumbnails(&self) -> Thumbnails {
+        Thumbnails::new(Arc::clone(&self.machine.renderer))
     }
 
     pub fn layout(&self) -> Layout {

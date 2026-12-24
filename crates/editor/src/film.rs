@@ -24,7 +24,8 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
-    pub renderer: Renderer,
+    /// Also used for thumbnails.
+    pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
     pub decoding: Decoding,
 }
@@ -55,6 +56,13 @@ impl std::fmt::Display for SoundError {
 impl std::error::Error for SoundError {}
 
 impl Film {
+    /// Whether both look and sound the same.
+    pub(crate) fn same_as(&self, other: &Film) -> bool {
+        self.same_project(other)
+            && self.layout.clips == other.layout.clips
+            && self.missing == other.missing
+    }
+
     /// Whether this is a film of the same opened project as `other`, edited or not.
     pub(crate) fn same_project(&self, other: &Film) -> bool {
         self.project_number == other.project_number
@@ -183,11 +191,6 @@ impl Pictures {
             video.frame_at(Duration::ZERO);
             self.videos.insert(clip.id, (clip.source, video));
         }
-    }
-
-    /// Keeps a video that was already opened for `clip`.
-    pub(crate) fn keep(&mut self, clip: ClipId, source: PathBuf, video: Video) {
-        self.videos.insert(clip, (source, video));
     }
 
     fn open(&self, clip: &PlacedClip) -> Result<Video, PictureError> {

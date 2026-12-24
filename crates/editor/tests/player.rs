@@ -3,7 +3,7 @@
 
 mod common;
 
-use editor::{CHANNELS, Edit, Editor, Film, PictureError, Player, SAMPLE_RATE, Shown, Size};
+use editor::{CHANNELS, Edit, Editor, Film, Item, PictureError, Player, SAMPLE_RATE, Shown, Size};
 use std::time::{Duration, Instant};
 
 const SMALL: Size = Size {
@@ -311,4 +311,34 @@ fn another_project_starts_at_its_beginning() {
     next_picture(&mut player);
     let exact = next_picture(&mut player);
     assert_eq!(source_frame(&exact), 15);
+}
+
+#[test]
+fn after_an_edit_the_exact_picture_follows_at_once() {
+    let (_editor, film) = two_clips("show");
+    let mut player = Player::new(film, SMALL);
+    let time = Film::frame_time(30 + 17);
+
+    player.show(time);
+    let shown = next_picture(&mut player);
+
+    assert!(shown.exact);
+    assert_eq!(source_frame(&shown), 17);
+    assert_eq!(player.position(), time);
+    assert!(!player.is_busy());
+}
+
+#[test]
+fn a_film_that_did_not_change_keeps_playing() {
+    let (mut editor, film) = two_clips("unchanged");
+    let mut player = Player::new(film, SMALL);
+    player.play();
+
+    assert!(!player.set_film(editor.film()));
+    assert!(player.is_playing());
+
+    let first = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    assert!(player.set_film(editor.film()));
+    assert!(!player.is_playing());
 }

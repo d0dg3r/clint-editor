@@ -46,6 +46,39 @@ error_sound:
 error_no_sound:
   en: There is no sound output. The film plays without sound.
   de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.
+undo:
+  en: Undo
+  de: Rückgängig
+undo_keys:
+  en: Undo (Ctrl+Z)
+  de: Rückgängig (Strg+Z)
+redo:
+  en: Redo
+  de: Wiederholen
+redo_keys:
+  en: Redo (Ctrl+Shift+Z)
+  de: Wiederholen (Strg+Umschalt+Z)
+delete:
+  en: Delete
+  de: Löschen
+delete_keys:
+  en: Delete the selection (Del)
+  de: Auswahl löschen (Entf)
+close:
+  en: Close
+  de: Schließen
+length:
+  en: Length
+  de: Dauer
+seconds:
+  en: "%{number} s"
+  de: "%{number} s"
+decimal_separator:
+  en: "."
+  de: ","
+error_gone:
+  en: This is no longer part of the film.
+  de: Das ist nicht mehr Teil des Films.
 error_missing:
   en: "\"%{file}\" is missing."
   de: "„%{file}“ fehlt."
