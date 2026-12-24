@@ -27,24 +27,29 @@ impl Orientation {
             if data.is_null() || (*data).size < 9 * 4 {
                 return Orientation::default();
             }
-            // FFmpeg's matrix maps source to display: x' = m0 x + m3 y, y' = m1 x + m4 y.
-            // The inverse of a turn or mirroring is its transpose.
-            let m = slice::from_raw_parts((*data).data.cast::<i32>(), 9);
-            let sign = |v: i32| {
-                if v.abs() < 1 << 15 {
-                    0.0
-                } else {
-                    v.signum() as f32
-                }
-            };
-            let matrix = [[sign(m[0]), sign(m[1])], [sign(m[3]), sign(m[4])]];
-            // Anything but a quarter turn or a mirroring is ignored.
-            let [[a, b], [c, d]] = matrix;
-            if (a * d - b * c).abs() == 1.0 {
-                Orientation(matrix)
+            Orientation::from_display_matrix((*data).data)
+        }
+    }
+
+    /// From the nine fixed-point numbers of FFmpeg's display matrix.
+    unsafe fn from_display_matrix(data: *const u8) -> Orientation {
+        // FFmpeg's matrix maps source to display: x' = m0 x + m3 y, y' = m1 x + m4 y.
+        // The inverse of a turn or mirroring is its transpose.
+        let m = unsafe { slice::from_raw_parts(data.cast::<i32>(), 9) };
+        let sign = |v: i32| {
+            if v.abs() < 1 << 15 {
+                0.0
             } else {
-                Orientation::default()
+                v.signum() as f32
             }
+        };
+        let matrix = [[sign(m[0]), sign(m[1])], [sign(m[3]), sign(m[4])]];
+        // Anything but a quarter turn or a mirroring is ignored.
+        let [[a, b], [c, d]] = matrix;
+        if (a * d - b * c).abs() == 1.0 {
+            Orientation(matrix)
+        } else {
+            Orientation::default()
         }
     }
 
@@ -125,6 +130,37 @@ impl Frame {
         if direct && unsafe { (*self.0).linesize[0] } > 0 {
             return Some(self);
         }
+        let (width, height) = self.size();
+        self.converted(width, height)
+    }
+
+    /// Like `into_renderable`, scaled down if a side is longer than `largest`.
+    pub(super) fn fitted(self, largest: u32) -> Option<Frame> {
+        let (width, height) = self.size();
+        let longer = width.max(height);
+        if longer <= largest {
+            return self.into_renderable();
+        }
+        let scaled = |side: u32| {
+            let side = u64::from(side) * u64::from(largest) / u64::from(longer);
+            (side as u32).max(1)
+        };
+        self.converted(scaled(width), scaled(height))
+    }
+
+    /// The turn a camera noted with the picture itself, as photos have it.
+    pub(super) fn orientation(&self) -> Option<Orientation> {
+        unsafe {
+            let kind = ff::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX;
+            let data = ff::av_frame_get_side_data(self.0, kind);
+            (!data.is_null() && (*data).size >= 9 * 4)
+                .then(|| Orientation::from_display_matrix((*data).data))
+        }
+    }
+
+    /// A yuv420p copy in the given size.
+    fn converted(&self, width: u32, height: u32) -> Option<Frame> {
+        use ff::AVPixelFormat::*;
         unsafe {
             let mut converted = Frame::empty();
             let out = converted.0;
@@ -132,8 +168,8 @@ impl Frame {
                 return None;
             }
             (*out).format = AV_PIX_FMT_YUV420P as i32;
-            (*out).width = (*self.0).width;
-            (*out).height = (*self.0).height;
+            (*out).width = width as i32;
+            (*out).height = height as i32;
             if (*out).colorspace == ff::AVColorSpace::AVCOL_SPC_RGB {
                 (*out).colorspace = ff::AVColorSpace::AVCOL_SPC_BT709;
                 (*out).color_range = ff::AVColorRange::AVCOL_RANGE_MPEG;

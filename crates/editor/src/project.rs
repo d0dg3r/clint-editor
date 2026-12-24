@@ -1,8 +1,17 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::EditError;
 use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The shortest and longest time a photo can be shown.
+pub const SHOWN_LENGTH: RangeInclusive<Duration> =
+    Duration::from_millis(500)..=Duration::from_secs(60);
+
+/// How long a photo is shown until the user says otherwise.
+pub(crate) const PHOTO_LENGTH: Duration = Duration::from_secs(4);
 
 /// The editable description of a film. A copy of it is the complete state before an edit.
 ///
@@ -151,6 +160,27 @@ impl Project {
         let index = self.index_of(id)?;
         self.main_track.remove(index);
         Some(())
+    }
+
+    /// Sets how long a photo is shown, within `SHOWN_LENGTH`. A video's length is its own.
+    pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Result<(), EditError> {
+        let index = self.index_of(id).ok_or(EditError::Gone)?;
+        let clip = &mut self.main_track[index];
+        match clip.kind {
+            ClipKind::Video { .. } => Err(EditError::FixedLength),
+            ClipKind::Photo { .. } => {
+                clip.length = length.clamp(*SHOWN_LENGTH.start(), *SHOWN_LENGTH.end());
+                Ok(())
+            }
+        }
+    }
+
+    /// What the clips that use this original are.
+    pub(crate) fn kind_of(&self, source: &Path) -> Option<&ClipKind> {
+        self.main_track
+            .iter()
+            .map(|clip| &clip.kind)
+            .find(|kind| kind.source() == Some(source))
     }
 
     /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
