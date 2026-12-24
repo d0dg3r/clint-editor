@@ -17,9 +17,17 @@ fn archive() -> Result<(&'static str, &'static str), String> {
             "ffmpeg-n9.1-7-gb19b76de55-linux64-lgpl-shared-9.1.tar.xz",
             "aa4a7da5ba80ffa819dd4eed785a40a5b3e28b513d72e48670208ec8f2afbbfc",
         )),
+        ("linux", "aarch64") => Ok((
+            "ffmpeg-n9.1-7-gb19b76de55-linuxarm64-lgpl-shared-9.1.tar.xz",
+            "db3966c106193787308e1fcbdd3d5357f837c1fc51c3d48c2275fcc912ea9f59",
+        )),
         ("windows", "x86_64") => Ok((
             "ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip",
             "6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7",
+        )),
+        ("windows", "aarch64") => Ok((
+            "ffmpeg-n9.1-7-gb19b76de55-winarm64-lgpl-shared-9.1.zip",
+            "91171f33f07b04caa67289f8b84f95f67f33ced6a508def30188d635eb081a8e",
         )),
         (os, arch) => Err(format!("no pinned FFmpeg build for {os} on {arch}")),
     }

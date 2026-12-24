@@ -1,0 +1,36 @@
+# Repackages the files staged by package.sh.
+id: @APP_ID@
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: @PACKAGE@
+rename-desktop-file: @PACKAGE@.desktop
+rename-icon: @PACKAGE@
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # Graphics card, for the preview and for decoding.
+  - --device=dri
+  - --socket=pulseaudio
+  # Projects name their videos by path and have to find them again after a restart. The file
+  # dialog alone would only lend each file to the app.
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  - --filesystem=/mnt
+build-options:
+  no-debuginfo: true
+  strip: false
+modules:
+  - name: @PACKAGE@
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/lib /app/bin /app/share
+      - cp -a usr/lib/@PACKAGE@ /app/lib/
+      - ln -s ../lib/@PACKAGE@/@PACKAGE@ /app/bin/@PACKAGE@
+      - cp -a usr/share/. /app/share/
+      - sed -i 's|@PACKAGE@.desktop</launchable>|@APP_ID@.desktop</launchable>|' /app/share/metainfo/@APP_ID@.metainfo.xml
+    sources:
+      - type: dir
+        path: root

@@ -1,0 +1,12 @@
+FFmpeg
+
+This package contains libraries (and on some systems the program) of the FFmpeg project,
+https://ffmpeg.org, under the GNU Lesser General Public License, version 3 or later. The
+licence text is in FFMPEG-LICENSE.txt. Clint loads them as separate files, so you can
+replace them with your own build of the same FFmpeg version.
+
+Build:   @ARCHIVE@
+         from https://github.com/BtbN/FFmpeg-Builds (release @RELEASE@), unchanged
+         except for the library search path on Linux
+Source:  https://github.com/FFmpeg/FFmpeg at the commit named after "g" in the build name
+Scripts: https://github.com/BtbN/FFmpeg-Builds (also list the sources of the libraries in it)

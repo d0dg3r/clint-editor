@@ -1,0 +1,186 @@
+# Builds, tests and publishes the packages.
+# - A tag v1.2.3 (or v1.2.3-rc.1, a pre-release) publishes a GitHub release.
+# - nightly.yml calls it for the nightly build.
+# - For a pull request that changes the packaging, and started by hand, it only builds; the packages are attached to the run.
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: ["packaging/**", ".github/workflows/build.yml", "xtask/**", "crates/*/build.rs"]
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      version:
+        description: Version of the packages, such as 0.1.0-nightly.20261224
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Empty: the version of Cargo.toml.
+  CLINT_VERSION: ${{ inputs.version || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  # The full tests on Linux and Windows; pull requests run only those on Linux.
+  test:
+    name: Test
+    if: github.ref_type == 'tag' && !inputs.version
+    uses: ./.github/workflows/test.yml
+
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest Ubuntu GitHub offers: the packages run on its glibc and newer ones.
+          - { arch: x86_64, os: ubuntu-22.04, nfpm: amd64, nfpm_sha256: 787af76e172dd5fc7cedf4d7c5a090a2f62be9001557a4db1103e270f90ddefd }
+          - { arch: aarch64, os: ubuntu-22.04-arm, nfpm: arm64, nfpm_sha256: 8e9cd8b4ed372a5e8af555a997dfe5e111cb6c7d4d757fd0a0368a35ad84a9b0 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check that the tag is the version of Cargo.toml
+        if: github.ref_type == 'tag' && !inputs.version
+        run: |
+          [ "$(CLINT_VERSION='' packaging/version.sh)" = "$(packaging/version.sh | sed 's/-.*//')" ]
+
+      - name: Install system libraries and packaging tools
+        env:
+          NFPM: https://github.com/goreleaser/nfpm/releases/download/v2.48.0/nfpm_2.48.0_${{ matrix.nfpm }}.deb
+        run: |
+          # The flatpak-builder of 22.04 is too old for the current runtime.
+          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libclang-dev pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            patchelf desktop-file-utils appstream flatpak flatpak-builder xvfb xauth
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/nfpm.deb" "$NFPM"
+          echo "${{ matrix.nfpm_sha256 }}  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
+          sudo dpkg -i "$RUNNER_TEMP/nfpm.deb"
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package-${{ matrix.os }}
+
+      - name: Build deb, rpm and Arch package
+        run: packaging/linux/package.sh deb rpm arch
+
+      - name: Build Flatpak
+        run: packaging/linux/package.sh --skip-build flatpak
+
+      - name: Test the Flatpak
+        run: packaging/linux/test-flatpak.sh dist/*.flatpak
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  test-linux:
+    name: Test ${{ matrix.format }} on ${{ matrix.system }} ${{ matrix.arch }}
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        system: ["debian:13", "ubuntu:24.04", "fedora:43"]
+        include:
+          - { system: "debian:13", format: deb }
+          - { system: "ubuntu:24.04", format: deb }
+          - { system: "fedora:43", format: rpm }
+          # Arch Linux has no official image for ARM.
+          - { system: "archlinux:latest", format: pkg.tar.zst, arch: x86_64 }
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-linux-${{ matrix.arch }}
+          path: dist
+      - name: Install, export a film, open the window, remove
+        run: |
+          docker run --rm -v "$PWD:/clint:ro" "${{ matrix.system }}" \
+            /clint/packaging/linux/test-package.sh "/clint/$(ls dist/*.${{ matrix.format }})"
+
+  windows:
+    name: Windows ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, os: windows-2025 }
+          - { arch: arm64, os: windows-11-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Install the Rust toolchain of rust-toolchain.toml
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package-${{ matrix.os }}
+
+      - name: Build the installer
+        run: packaging\windows\package.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-windows-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+      # The runners have no graphics card; WARP, part of Windows, stands in through DirectX 12.
+      - name: Install, export a film, open the window, uninstall
+        env:
+          WGPU_BACKEND: dx12
+        run: packaging\windows\test-installer.ps1 (Get-Item dist\*-setup.exe)
+
+  release:
+    name: Release
+    # All packages or none: a release never appears with a part missing.
+    needs: [test, linux, test-linux, windows]
+    if: github.ref_type == 'tag' && !inputs.version
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          (cd dist && sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS")
+          prerelease=()
+          if [[ $TAG == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --generate-notes --title "Clint ${TAG#v}" "${prerelease[@]}" \
+            dist/* "$RUNNER_TEMP/SHA256SUMS"

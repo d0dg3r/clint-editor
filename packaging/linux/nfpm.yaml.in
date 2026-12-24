@@ -1,0 +1,75 @@
+name: @PACKAGE@
+arch: @NFPM_ARCH@
+platform: linux
+version: @VERSION@
+version_schema: semver
+release: 1
+section: video
+priority: optional
+maintainer: @MAINTAINER@
+homepage: @HOMEPAGE@
+license: MIT
+description: |-
+  @SUMMARY@
+  Line up clips, trim them and export the film. Made for people who have
+  never edited a video.
+
+overrides:
+  deb:
+    depends:
+      - libc6 (>= @GLIBC@)
+      - libgcc-s1
+      - libasound2 | libasound2t64
+      - libxcb1
+      - libfontconfig1
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libwayland-client0
+      - libvulkan1 | libegl1
+      # Without one of the fonts it knows, the window does not open.
+      - fonts-dejavu-core
+      # The export runs this program (ADR 0003).
+      - ffmpeg
+    recommends:
+      - mesa-vulkan-drivers
+      - libegl1
+      - va-driver-all
+      - xdg-desktop-portal
+  rpm:
+    depends:
+      - libc.so.6(GLIBC_@GLIBC@)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libasound.so.2()(64bit)
+      - libxcb.so.1()(64bit)
+      - libfontconfig.so.1()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - (libvulkan.so.1()(64bit) or libEGL.so.1()(64bit))
+      # Without one of the fonts it knows, the window does not open.
+      - dejavu-sans-fonts
+    recommends:
+      - mesa-vulkan-drivers
+      - libva.so.2()(64bit)
+      - xdg-desktop-portal
+  archlinux:
+    depends:
+      - glibc>=@GLIBC@
+      - gcc-libs
+      - alsa-lib
+      - libxcb
+      - libxkbcommon
+      - libxkbcommon-x11
+      - wayland
+      - vulkan-icd-loader
+      - libglvnd
+      - fontconfig
+      # Without one of the fonts it knows, the window does not open.
+      - ttf-dejavu
+      - ffmpeg
+      - xdg-desktop-portal
+
+contents:
+  - src: @ROOT@/usr/
+    dst: /usr/
+    type: tree
