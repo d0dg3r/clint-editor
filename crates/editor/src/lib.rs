@@ -3,6 +3,7 @@
 mod drivers;
 mod film;
 mod media;
+mod playback;
 mod project;
 mod render;
 
@@ -11,6 +12,7 @@ pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
+pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{ClipId, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 

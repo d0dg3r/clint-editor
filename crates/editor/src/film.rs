@@ -258,6 +258,7 @@ impl SoundMix {
         let end = start + (out.len() / CHANNELS) as u64;
         let layout = self.film.layout.clone();
         let mut heard = Vec::new();
+        let mut missing = None;
         for clip in &layout.clips {
             let from = sample_of(clip.start);
             let to = sample_of(clip.start + clip.length);
@@ -269,9 +270,8 @@ impl SoundMix {
                 let audio = Audio::open(&clip.source);
                 // A missing file is an error, a file without sound is not.
                 if audio.is_none() && !clip.source.is_file() {
-                    return Err(SoundError {
-                        path: clip.source.clone(),
-                    });
+                    missing.get_or_insert_with(|| clip.source.clone());
+                    continue;
                 }
                 entry.insert(audio);
             }
@@ -283,6 +283,9 @@ impl SoundMix {
             }
         }
         self.audios.retain(|id, _| heard.contains(id));
-        Ok(())
+        match missing {
+            Some(path) => Err(SoundError { path }),
+            None => Ok(()),
+        }
     }
 }
