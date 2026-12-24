@@ -2,6 +2,7 @@
 
 use crate::EditError;
 use crate::anchor::{Anchor, Split};
+use crate::look::Look;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,8 @@ struct Clip {
     /// The part of the source that is shown. `None` for the whole of it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     trim: Option<Trim>,
+    #[serde(default)]
+    look: Look,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -196,6 +199,7 @@ pub struct PlacedClip {
     pub content: Range<Duration>,
     /// The length of the whole source.
     pub source_length: Duration,
+    pub look: Look,
 }
 
 /// Film time and a clip's content are converted here and nowhere else.
@@ -283,6 +287,7 @@ impl Project {
             kind,
             length,
             trim: None,
+            look: Look::default(),
         };
         self.main_track.insert(at, clip);
         id
@@ -426,6 +431,12 @@ impl Project {
         Some(())
     }
 
+    /// How a clip looks, to change it. `None` if there is no such clip.
+    pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
+        let index = self.index_of(id)?;
+        Some(&mut self.main_track[index].look)
+    }
+
     /// `None` if there is no title card with this name.
     pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
         let index = self.index_of(id)?;
@@ -457,6 +468,7 @@ impl Project {
                 length,
                 content,
                 source_length: clip.length,
+                look: clip.look,
             });
             layout.length += length;
         }

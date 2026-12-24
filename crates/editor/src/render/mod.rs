@@ -2,8 +2,9 @@
 //! Preview and export both use it.
 
 use crate::drivers;
+use crate::look::{Effect, Look};
 use crate::media::frame::{Frame, Orientation, Plane};
-use crate::text::{TextLayer, TextStyle, Typesetter};
+use crate::text::{Setting, TextLayer, Typesetter};
 use std::sync::{Mutex, PoisonError};
 use wgpu::util::DeviceExt as _;
 
@@ -42,8 +43,15 @@ struct Layer {
     turn: [[f32; 2]; 2],
     range: [f32; 4],
     matrix: [f32; 4],
+    /// Brightness, contrast and saturation from -1 to 1, and the width of the picture in
+    /// relation to its height.
+    adjust: [f32; 4],
     interleaved: u32,
-    pad: [u32; 3],
+    /// See `effect_number`.
+    effect: u32,
+    /// Picks the grain and scratches of this picture.
+    number: u32,
+    pad: u32,
 }
 
 pub struct Renderer {
@@ -113,20 +121,30 @@ impl Renderer {
     }
 
     /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
-    pub fn text(&self, words: &str, style: TextStyle, size: Size) -> Option<TextLayer> {
-        let mut typesetter = self
-            .typesetter
+    pub fn text(&self, setting: &Setting<'_>, size: Size) -> Option<TextLayer> {
+        self.typesetter().draw(setting, size)
+    }
+
+    /// See `Typesetter::area`.
+    pub fn text_area(&self, setting: &Setting<'_>, size: Size) -> Option<[f32; 4]> {
+        self.typesetter().area(setting, size)
+    }
+
+    fn typesetter(&self) -> std::sync::MutexGuard<'_, Typesetter> {
+        self.typesetter
             .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        typesetter.draw(words, style, size)
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The film picture in `size`: the source centred on the background, with the text
-    /// layers on top in their order, each with its opacity.
+    /// layers on top in their order, each with its opacity. `look` changes the source only,
+    /// not the background or the texts; `number` counts the source's pictures.
     pub(crate) fn compose(
         &self,
         background: [u8; 3],
         source: Option<(&Frame, Orientation)>,
+        look: Look,
+        number: u64,
         texts: &[(&TextLayer, f32)],
         size: Size,
     ) -> Result<Picture, RenderError> {
@@ -142,7 +160,7 @@ impl Renderer {
                 if !fits(width, height) {
                     return Err(RenderError::UnsupportedSize);
                 }
-                Some(self.layer(frame, orientation, size))
+                Some(self.layer(frame, orientation, look, number, size))
             }
             None => None,
         };
@@ -246,7 +264,14 @@ impl Renderer {
     }
 
     /// Uploads a frame and describes where and how to draw it.
-    fn layer(&self, frame: &Frame, orientation: Orientation, film: Size) -> wgpu::BindGroup {
+    fn layer(
+        &self,
+        frame: &Frame,
+        orientation: Orientation,
+        look: Look,
+        number: u64,
+        film: Size,
+    ) -> wgpu::BindGroup {
         let gpu = self.gpu();
         let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
@@ -257,8 +282,20 @@ impl Renderer {
         } else {
             [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
         };
+        let rect = fit(frame, orientation, film);
+        let aspect = (rect[2] * film.width as f32) / (rect[3] * film.height as f32);
+        let share = |value: i8| f32::from(value) / 100.0;
+        let adjust = [
+            share(look.adjustments.brightness),
+            share(look.adjustments.contrast),
+            share(look.adjustments.saturation),
+            aspect,
+        ];
         let uniform = Layer {
-            rect: fit(frame, orientation, film),
+            rect,
+            adjust,
+            effect: effect_number(look.effect),
+            number: number as u32,
             turn: orientation.0,
             range,
             matrix: [
@@ -268,7 +305,7 @@ impl Renderer {
                 2.0 * (1.0 - kb),
             ],
             interleaved: frame.interleaved_chroma().into(),
-            pad: [0; 3],
+            pad: 0,
         };
         let uniform = gpu
             .device
@@ -466,6 +503,23 @@ fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), 
         ..Default::default()
     }))
     .map_err(|e| e.to_string())
+}
+
+/// How the shader knows the effects.
+fn effect_number(effect: Option<Effect>) -> u32 {
+    match effect {
+        None => 0,
+        Some(Effect::BlackAndWhite) => 1,
+        Some(Effect::Sepia) => 2,
+        Some(Effect::Warm) => 3,
+        Some(Effect::Cool) => 4,
+        Some(Effect::Vivid) => 5,
+        Some(Effect::Faded) => 6,
+        Some(Effect::FilmNoir) => 7,
+        Some(Effect::OldFilm) => 8,
+        Some(Effect::Soft) => 9,
+        Some(Effect::Dream) => 10,
+    }
 }
 
 /// The rectangle of a picture that fills the film as far as it can without being cut off:

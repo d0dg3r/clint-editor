@@ -3,7 +3,7 @@
 
 use crate::anchor::{Anchor, lanes, microsecond};
 use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microseconds};
-use crate::text::TextStyle;
+use crate::text::{Setting, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::ops::RangeInclusive;
 use std::time::Duration;
@@ -54,6 +54,15 @@ impl Default for Text {
 }
 
 impl Text {
+    pub(crate) fn setting(&self) -> Setting<'_> {
+        Setting {
+            words: &self.words,
+            style: self.style,
+            position: self.position,
+            scale: self.scale,
+        }
+    }
+
     /// The nearest to it that can be shown.
     fn within(mut self) -> Text {
         let number = |value: f32, or: f32| if value.is_finite() { value } else { or };

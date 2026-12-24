@@ -2,7 +2,7 @@
 
 mod common;
 
-use editor::{ClipId, Edge, Edit, EditError, Editor, Item, Text, TextId, TitleCard};
+use editor::{ClipId, Edge, Edit, EditError, Editor, Item, Picture, Size, Text, TextId, TitleCard};
 use std::path::Path;
 use std::time::Duration;
 
@@ -353,4 +353,82 @@ fn texts_and_their_anchors_survive_saving() {
     // A new one gets a name of its own.
     let id = text(&mut editor, ms(0), "new");
     assert_ne!(id, editor.layout().texts[0].id);
+}
+
+const SIZE: Size = Size {
+    width: 320,
+    height: 180,
+};
+
+fn picture(editor: &Editor, at: Duration) -> Picture {
+    editor.film().pictures(SIZE).at(at).unwrap()
+}
+
+/// How bright the brightest pixel is.
+fn brightest(picture: &Picture) -> u8 {
+    let pixels = picture.bgra.chunks(4);
+    pixels.map(|p| p[1]).max().unwrap()
+}
+
+#[test]
+fn a_text_fades_in_and_out_over_the_picture() {
+    let (mut editor, _, _) = two_cards();
+    let id = text(&mut editor, ms(1000), "HELLO");
+    let to = Text {
+        length: ms(2000),
+        fade_in: ms(1000),
+        fade_out: ms(500),
+        ..words("HELLO")
+    };
+    editor.apply(Edit::SetText { text: id, to }).unwrap();
+
+    assert_eq!(brightest(&picture(&editor, ms(900))), 0, "before it");
+    let half = brightest(&picture(&editor, ms(1500)));
+    assert!((110..145).contains(&half), "half way in: {half}");
+    assert_eq!(brightest(&picture(&editor, ms(2200))), 255);
+    let leaving = brightest(&picture(&editor, ms(2750)));
+    assert!((110..145).contains(&leaving), "half way out: {leaving}");
+    assert_eq!(brightest(&picture(&editor, ms(3000))), 0, "after it");
+}
+
+#[test]
+fn a_text_during_a_fade_looks_as_in_its_reference_picture() {
+    let (mut editor, _, _) = two_cards();
+    let card = TitleCard {
+        text: String::new(),
+        background: [0x1f, 0x5c, 0x63],
+        ..TitleCard::default()
+    };
+    let clip = editor.layout().clips[0].id;
+    editor.apply(Edit::SetTitleCard { clip, card }).unwrap();
+    let id = text(&mut editor, ms(0), "Grüße aus Zürich");
+    let to = Text {
+        style: editor::TextStyle::Box,
+        position: Some([0.35, 0.7]),
+        scale: 1.4,
+        fade_in: ms(1000),
+        ..words("Grüße aus Zürich")
+    };
+    editor.apply(Edit::SetText { text: id, to }).unwrap();
+
+    common::assert_matches_reference(&picture(&editor, ms(500)), "text_fading");
+}
+
+#[test]
+fn a_text_lies_where_the_editor_says() {
+    let (mut editor, _, _) = two_cards();
+    text(&mut editor, ms(0), "Hello");
+    let mut shown = editor.layout().texts[0].text.clone();
+    let area = editor.text_area(&shown, SIZE).unwrap();
+    assert!((area[0] + area[2] / 2.0 - 0.5).abs() < 0.01, "{area:?}");
+
+    shown.position = Some([0.25, 0.75]);
+    shown.scale = 2.0;
+    let moved = editor.text_area(&shown, SIZE).unwrap();
+    assert!((moved[0] + moved[2] / 2.0 - 0.25).abs() < 0.01, "{moved:?}");
+    assert!((moved[1] + moved[3] / 2.0 - 0.75).abs() < 0.01, "{moved:?}");
+    assert!(moved[2] > area[2] * 1.8 && moved[3] > area[3] * 1.8);
+
+    shown.words = " ".into();
+    assert_eq!(editor.text_area(&shown, SIZE), None);
 }

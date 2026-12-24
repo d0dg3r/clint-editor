@@ -112,6 +112,7 @@ impl MainView {
         let tiles = self.strip.thumbnails.tiles(
             &clip.kind,
             clip.content.clone(),
+            clip.look,
             (width, HEIGHT),
             scale,
             window,
