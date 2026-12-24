@@ -208,9 +208,12 @@ impl MainView {
         };
         self.show_project(project, window);
         self.watch_saving(cx);
-        if let Some(Item::Clip(id)) = self.selection
-            && !self.layout.clips.iter().any(|clip| clip.id == id)
-        {
+        let gone = match self.selection {
+            Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
+            Some(Item::Text(id)) => !self.layout.texts.iter().any(|text| text.id == id),
+            None => false,
+        };
+        if gone {
             self.selection = None;
         }
         let Some(transport) = &mut self.transport else {
@@ -535,9 +538,15 @@ impl MainView {
     /// Selects what was just added and puts the playhead at its start.
     fn show_added(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
         self.selection = Some(item);
-        let Item::Clip(id) = item;
-        if let Some(clip) = self.layout.clips.iter().find(|clip| clip.id == id) {
-            self.set_playhead(clip.start, window, cx);
+        let start = match item {
+            Item::Clip(id) => self.layout.clip(id).map(|clip| clip.start),
+            Item::Text(id) => {
+                let text = self.layout.texts.iter().find(|text| text.id == id);
+                text.map(|text| text.start)
+            }
+        };
+        if let Some(start) = start {
+            self.set_playhead(start, window, cx);
         }
     }
 

@@ -1,0 +1,176 @@
+//! Texts: words over the picture that belong to a point in a clip. Pure data and rules,
+//! like the rest of the project model.
+
+use crate::anchor::{Anchor, lanes, microsecond};
+use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microseconds};
+use crate::text::TextStyle;
+use serde::{Deserialize, Serialize};
+use std::ops::RangeInclusive;
+use std::time::Duration;
+
+/// How much smaller or larger than its style a text can be made.
+pub const TEXT_SCALE: RangeInclusive<f32> = 0.4..=3.0;
+
+/// How long a new text is shown.
+const LENGTH: Duration = Duration::from_secs(3);
+
+/// Everything about a text that the user sets.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Text {
+    /// May have several lines.
+    pub words: String,
+    pub style: TextStyle,
+    /// Where the middle of the text lies, as fractions of the picture's width and height.
+    /// `None` for the place the style gives it.
+    pub position: Option<[f32; 2]>,
+    /// The size as a multiple of the style's, within `TEXT_SCALE`.
+    pub scale: f32,
+    /// In film time, within `SHOWN_LENGTH`.
+    #[serde(rename = "length_us", with = "microseconds")]
+    pub length: Duration,
+    /// In percent.
+    pub opacity: u32,
+    /// How long it takes to appear, and to disappear at its end.
+    #[serde(rename = "fade_in_us", with = "microseconds")]
+    pub fade_in: Duration,
+    #[serde(rename = "fade_out_us", with = "microseconds")]
+    pub fade_out: Duration,
+}
+
+impl Default for Text {
+    fn default() -> Text {
+        Text {
+            words: String::new(),
+            style: TextStyle::default(),
+            position: None,
+            scale: 1.0,
+            length: LENGTH,
+            opacity: 100,
+            fade_in: Duration::ZERO,
+            fade_out: Duration::ZERO,
+        }
+    }
+}
+
+impl Text {
+    /// The nearest to it that can be shown.
+    fn within(mut self) -> Text {
+        let number = |value: f32, or: f32| if value.is_finite() { value } else { or };
+        self.position = self
+            .position
+            .map(|at| at.map(|v| number(v, 0.5).clamp(0.0, 1.0)));
+        self.scale = number(self.scale, 1.0).clamp(*TEXT_SCALE.start(), *TEXT_SCALE.end());
+        self.length = microsecond(self.length).clamp(*SHOWN_LENGTH.start(), *SHOWN_LENGTH.end());
+        self.opacity = self.opacity.min(100);
+        self.fade_in = microsecond(self.fade_in).min(self.length);
+        self.fade_out = microsecond(self.fade_out).min(self.length);
+        self
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct StoredText {
+    id: TextId,
+    #[serde(flatten)]
+    pub(crate) anchor: Anchor,
+    #[serde(flatten)]
+    text: Text,
+}
+
+/// A text where it lies in the film.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedText {
+    pub id: TextId,
+    /// The anchor clip.
+    pub clip: ClipId,
+    /// Where it starts in film time. What lies past the film's end is not shown.
+    pub start: Duration,
+    /// The lane it is shown in, counted from zero. Texts that overlap have different ones.
+    pub lane: usize,
+    pub text: Text,
+}
+
+impl PlacedText {
+    pub fn end(&self) -> Duration {
+        self.start + self.text.length
+    }
+
+    /// How opaque it is at a film time, from 0 to 1. 0 outside of it.
+    pub fn opacity_at(&self, time: Duration) -> f32 {
+        if time < self.start || time >= self.end() {
+            return 0.0;
+        }
+        let part = |time: Duration, of: Duration| {
+            if time >= of {
+                1.0
+            } else {
+                time.as_secs_f32() / of.as_secs_f32()
+            }
+        };
+        let appearing = part(time - self.start, self.text.fade_in);
+        let leaving = part(self.end() - time, self.text.fade_out);
+        self.text.opacity as f32 / 100.0 * appearing.min(leaving)
+    }
+}
+
+/// The texts in the order they were added, which is from back to front.
+pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
+    let mut placed: Vec<PlacedText> = texts
+        .iter()
+        .filter_map(|stored| {
+            let (clip, start) = stored.anchor.place(layout)?;
+            Some(PlacedText {
+                id: stored.id,
+                clip: clip.id,
+                start,
+                lane: 0,
+                text: stored.text.clone().within(),
+            })
+        })
+        .collect();
+    let spans: Vec<_> = placed.iter().map(|t| (t.start, t.end())).collect();
+    for (text, lane) in placed.iter_mut().zip(lanes(&spans)) {
+        text.lane = lane;
+    }
+    placed
+}
+
+impl Project {
+    /// `None` if there is no clip it could belong to.
+    pub(crate) fn add_text(&mut self, at: Duration, text: Text) -> Option<TextId> {
+        let anchor = Anchor::at(&self.layout(), at)?;
+        let id = TextId(self.new_number());
+        self.texts.push(StoredText {
+            id,
+            anchor,
+            text: text.within(),
+        });
+        Some(id)
+    }
+
+    fn text_mut(&mut self, id: TextId) -> Option<&mut StoredText> {
+        self.texts.iter_mut().find(|text| text.id == id)
+    }
+
+    /// `None` if there is no such text.
+    pub(crate) fn set_text(&mut self, id: TextId, to: Text) -> Option<()> {
+        self.text_mut(id)?.text = to.within();
+        Some(())
+    }
+
+    /// Lets a text start at another film time, which gives it another anchor.
+    /// `None` if there is no such text.
+    pub(crate) fn move_text(&mut self, id: TextId, to: Duration) -> Option<()> {
+        let anchor = Anchor::at(&self.layout(), to)?;
+        self.text_mut(id)?.anchor = anchor;
+        Some(())
+    }
+
+    /// `None` if there is no such text.
+    pub(crate) fn delete_text(&mut self, id: TextId) -> Option<()> {
+        let index = self.texts.iter().position(|text| text.id == id)?;
+        self.texts.remove(index);
+        Some(())
+    }
+}

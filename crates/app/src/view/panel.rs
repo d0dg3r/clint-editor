@@ -89,6 +89,7 @@ impl MainView {
                 sections.push(length);
                 Some((t!("title_card").into_owned(), sections))
             }
+            Item::Text(_) => None,
         }
     }
 }

@@ -1,5 +1,6 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
+mod anchor;
 mod drivers;
 mod export;
 mod files;
@@ -13,6 +14,7 @@ mod project_file;
 mod render;
 mod saver;
 mod text;
+mod texts;
 mod thumbnails;
 
 pub use export::{ExportError, ExportJob};
@@ -24,10 +26,13 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, TitleCard};
+pub use project::{
+    ClipId, ClipKind, Edge, Item, Layout, PlacedClip, SHOWN_LENGTH, TextId, TitleCard,
+};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use text::TextStyle;
+pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 
 use film::Machine;
@@ -57,6 +62,12 @@ pub enum Edit {
     InsertTitleCard { playhead: Duration, card: TitleCard },
     /// Gives a title card other words, another style or background.
     SetTitleCard { clip: ClipId, card: TitleCard },
+    /// Writes a text over the picture from a film time on. It belongs to the clip there.
+    AddText { at: Duration, text: Text },
+    /// Gives a text other words, another look, place or length.
+    SetText { text: TextId, to: Text },
+    /// Lets a text start at another film time. It belongs to the clip there afterwards.
+    MoveText { text: TextId, to: Duration },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
@@ -97,6 +108,8 @@ pub enum EditError {
     /// There is no clip to split at this film time, or one of the two parts would be too
     /// short.
     NoRoomToSplit,
+    /// There is no clip that a text could belong to.
+    NoClip,
 }
 
 impl std::fmt::Display for EditError {
@@ -111,6 +124,7 @@ impl std::fmt::Display for EditError {
                 write!(f, "{} is another kind of file", path.display())
             }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
+            EditError::NoClip => write!(f, "there is no clip"),
         }
     }
 }
@@ -277,6 +291,22 @@ impl Editor {
             }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::AddText { at, text } => {
+                let id = self.project.add_text(at, text).ok_or(EditError::NoClip)?;
+                Ok(Some(Item::Text(id)))
+            }
+            Edit::SetText { text, to } => {
+                self.project.set_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveText { text, to } => {
+                self.project.move_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::Delete(Item::Text(text)) => {
+                self.project.delete_text(text).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::Trim { clip, edge, to } => {

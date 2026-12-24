@@ -61,6 +61,7 @@ impl Film {
     pub(crate) fn same_as(&self, other: &Film) -> bool {
         self.same_project(other)
             && self.layout.clips == other.layout.clips
+            && self.layout.texts == other.layout.texts
             && self.missing == other.missing
     }
 
