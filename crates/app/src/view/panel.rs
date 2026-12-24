@@ -97,6 +97,7 @@ impl MainView {
                 let mut sections = vec![length];
                 sections.extend(self.framing_sections(&clip, cx));
                 if matches!(clip.kind, ClipKind::Video { .. }) {
+                    sections.push(self.speed_section(&clip, cx));
                     sections.extend(self.level_sections(clip.levels));
                 }
                 let look = self.look_sections(&clip, window, cx);

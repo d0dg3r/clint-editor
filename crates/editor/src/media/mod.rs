@@ -5,6 +5,7 @@ pub mod decoder;
 pub mod frame;
 mod heif;
 pub mod libraries;
+pub mod tempo;
 pub mod video;
 
 use std::path::Path;

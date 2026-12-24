@@ -43,6 +43,11 @@ pub fn ffmpeg_libraries() -> Vec<Library> {
                 ff::avformat_configuration(),
             ),
             library(
+                "avfilter",
+                ff::avfilter_license(),
+                ff::avfilter_configuration(),
+            ),
+            library(
                 "swscale",
                 ff::swscale_license(),
                 ff::swscale_configuration(),

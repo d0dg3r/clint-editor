@@ -3,7 +3,8 @@
 
 use crate::film::{Film, sample_of};
 use crate::media::audio::{Audio, CHANNELS};
-use crate::{ClipKind, Item, Levels};
+use crate::media::tempo::Stretched;
+use crate::{ClipKind, Item, Levels, Speed};
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
@@ -37,7 +38,9 @@ struct Voice<'a> {
     /// The film samples from and up to which it is heard.
     from: u64,
     to: u64,
-    /// The sample of the file that is heard at `from`.
+    /// How fast the file plays.
+    speed: Speed,
+    /// The sample of the file as played at that speed that is heard at `from`.
     offset: u64,
     levels: Levels,
 }
@@ -71,7 +74,8 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
                 source,
                 from: sample_of(clip.start),
                 to: sample_of(clip.end()),
-                offset: sample_of(clip.content_at(clip.start)),
+                speed: clip.speed,
+                offset: sample_of(clip.film_length(clip.content.start)),
                 levels: clip.levels,
             }),
             ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
@@ -81,6 +85,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         source: &sound.source,
         from: sample_of(sound.start),
         to: sample_of(sound.end()),
+        speed: Speed::Normal,
         offset: sample_of(sound.content.start),
         levels: sound.levels,
     });
@@ -99,7 +104,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
 pub struct SoundMix {
     film: Film,
     /// The decoder of each thing that was heard last; `None` for a file without sound.
-    audios: HashMap<Item, (PathBuf, Option<Audio>)>,
+    audios: HashMap<Item, (PathBuf, Speed, Option<Stretched>)>,
     /// The voices added up, before anything is turned down, from sample `start` on.
     sum: Vec<f32>,
     start: u64,
@@ -119,11 +124,11 @@ impl SoundMix {
     pub(crate) fn set_film(&mut self, film: Film) {
         let same_project = film.same_project(&self.film);
         let voices = voices(&film);
-        self.audios.retain(|item, (source, _)| {
+        self.audios.retain(|item, (source, speed, _)| {
             same_project
-                && voices
-                    .iter()
-                    .any(|voice| voice.item == *item && voice.source == *source)
+                && voices.iter().any(|voice| {
+                    voice.item == *item && voice.source == *source && voice.speed == *speed
+                })
         });
         self.film = film;
         self.sum.clear();
@@ -173,9 +178,10 @@ impl SoundMix {
                     missing.get_or_insert_with(|| voice.source.to_owned());
                     continue;
                 }
-                entry.insert((voice.source.to_owned(), audio));
+                let audio = audio.map(|audio| Stretched::new(audio, voice.speed));
+                entry.insert((voice.source.to_owned(), voice.speed, audio));
             }
-            if let Some((_, Some(audio))) = self.audios.get_mut(&voice.item) {
+            if let Some((_, _, Some(audio))) = self.audios.get_mut(&voice.item) {
                 let begin = voice.from.max(new);
                 let finish = voice.to.min(to);
                 piece.clear();

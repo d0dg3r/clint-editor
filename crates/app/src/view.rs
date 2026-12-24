@@ -11,6 +11,7 @@ mod panel;
 mod pin;
 mod preview;
 mod project;
+mod speed;
 mod strip;
 mod text;
 mod title_card;

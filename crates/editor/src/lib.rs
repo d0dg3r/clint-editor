@@ -17,6 +17,7 @@ mod project_file;
 mod render;
 mod saver;
 mod sounds;
+mod speed;
 mod text;
 mod texts;
 mod thumbnails;
@@ -40,6 +41,7 @@ pub use project::{
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use speed::Speed;
 pub use text::TextStyle;
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
@@ -131,6 +133,8 @@ pub enum Edit {
     SetBorders { clip: ClipId, borders: Borders },
     /// Turns a video or photo by a quarter clockwise.
     Rotate { clip: ClipId },
+    /// Lets a video play slower or faster. What is trimmed stays as it is.
+    SetSpeed { clip: ClipId, speed: Speed },
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
@@ -349,6 +353,10 @@ impl Editor {
             }
             Edit::Rotate { clip } => {
                 self.project.rotate(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetSpeed { clip, speed } => {
+                self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::Delete(Item::Clip(clip)) => {
