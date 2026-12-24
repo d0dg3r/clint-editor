@@ -51,6 +51,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 ## Adding to the editor
 
 - **An edit:** a variant of `Edit`, carried out in `Editor::carry_out` by a method of `Project` that changes nothing when it fails. Undo and redo then work by themselves. Anything a user can select is a variant of `Item`; `apply` returns what it added.
+- **Film time and a clip's content** (ADR 0001 anchors, speed) are converted only by `PlacedClip` (`content_at`, `film_time`, `content_length`, in `project.rs`). Readers of a source, such as pictures and sound, go through it, never through `time - clip.start`.
 - **One drag or slider movement is one undo step:** call `begin_step` before each of its edits (repeating it is harmless) and `end_step` on release. An edit on release, such as dropping a clip, needs neither.
 - **In the window:** a quick change goes through `MainView::edit` or `apply` (`view.rs`), one that reads files is an `Action` run by `perform`. Both refresh layout, selection, preview and save status.
 - **The preview** shows the `Player`'s pictures; the interface never composes one itself. Move the playhead with `MainView::set_playhead`.
