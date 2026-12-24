@@ -17,9 +17,40 @@ pub(crate) struct Project {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Clip {
     id: ClipId,
-    source: PathBuf,
+    #[serde(flatten, deserialize_with = "kind_or_video")]
+    kind: ClipKind,
     #[serde(rename = "length_us", with = "microseconds")]
     length: Duration,
+}
+
+/// What a clip is made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ClipKind {
+    Video { source: PathBuf },
+    Photo { source: PathBuf },
+}
+
+impl ClipKind {
+    /// The original file, if the clip is made of one.
+    pub fn source(&self) -> Option<&Path> {
+        match self {
+            ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+        }
+    }
+
+    fn source_mut(&mut self) -> Option<&mut PathBuf> {
+        match self {
+            ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+        }
+    }
+}
+
+/// Files written before there were kinds of clips only have videos and do not say so.
+fn kind_or_video<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<ClipKind, D::Error> {
+    let mut fields = serde_json::Map::deserialize(deserializer)?;
+    fields.entry("kind").or_insert("video".into());
+    serde_json::from_value(fields.into()).map_err(serde::de::Error::custom)
 }
 
 /// Names a clip for as long as the project exists.
@@ -51,9 +82,16 @@ pub struct Layout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlacedClip {
     pub id: ClipId,
-    pub source: PathBuf,
+    pub kind: ClipKind,
     pub start: Duration,
     pub length: Duration,
+}
+
+impl PlacedClip {
+    /// The original file, if the clip is made of one.
+    pub fn source(&self) -> Option<&Path> {
+        self.kind.source()
+    }
 }
 
 impl Layout {
@@ -66,15 +104,15 @@ impl Layout {
 }
 
 impl Project {
-    pub(crate) fn append_clip(&mut self, source: PathBuf, length: Duration) -> ClipId {
-        self.insert_clip(self.main_track.len(), source, length)
+    pub(crate) fn append_clip(&mut self, kind: ClipKind, length: Duration) -> ClipId {
+        self.insert_clip(self.main_track.len(), kind, length)
     }
 
     /// Puts a clip behind the one at the playhead, at the end if the playhead is past it.
     pub(crate) fn insert_after(
         &mut self,
         playhead: Duration,
-        source: PathBuf,
+        kind: ClipKind,
         length: Duration,
     ) -> ClipId {
         let layout = self.layout();
@@ -82,26 +120,28 @@ impl Project {
             .clip_at(playhead)
             .and_then(|shown| self.index_of(shown.id))
             .map_or(self.main_track.len(), |index| index + 1);
-        self.insert_clip(at, source, length)
+        self.insert_clip(at, kind, length)
     }
 
-    fn insert_clip(&mut self, at: usize, source: PathBuf, length: Duration) -> ClipId {
+    fn insert_clip(&mut self, at: usize, kind: ClipKind, length: Duration) -> ClipId {
         self.next_id += 1;
         let id = ClipId(self.next_id);
-        self.main_track.insert(at, Clip { id, source, length });
+        self.main_track.insert(at, Clip { id, kind, length });
         id
     }
 
     /// The originals the film is made of.
     pub(crate) fn sources(&self) -> impl Iterator<Item = &Path> {
-        self.main_track.iter().map(|clip| clip.source.as_path())
+        self.main_track.iter().filter_map(|clip| clip.kind.source())
     }
 
     /// Every use of the original `from` now uses `to`. The lengths stay as they are.
     pub(crate) fn relocate(&mut self, from: &Path, to: &Path) {
         for clip in &mut self.main_track {
-            if clip.source == from {
-                clip.source = to.to_owned();
+            if let Some(source) = clip.kind.source_mut()
+                && source == from
+            {
+                *source = to.to_owned();
             }
         }
     }
@@ -135,7 +175,7 @@ impl Project {
         for clip in &self.main_track {
             layout.clips.push(PlacedClip {
                 id: clip.id,
-                source: clip.source.clone(),
+                kind: clip.kind.clone(),
                 start: layout.length,
                 length: clip.length,
             });

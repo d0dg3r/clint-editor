@@ -64,6 +64,9 @@ impl Cache {
         scale: Scale,
         window: &Window,
     ) -> Vec<Div> {
+        let Some(source) = clip.source() else {
+            return Vec::new();
+        };
         let tile = height * (16. / 9.);
         let pixels = |length: Pixels| (f32::from(length) * window.scale_factor()).round() as u32;
         let count = (width / tile).ceil() as usize;
@@ -73,7 +76,7 @@ impl Cache {
                 let last = clip.length.saturating_sub(Duration::from_millis(STEP));
                 let time = scale.time(left).min(last).as_millis() as u64;
                 let key = Key {
-                    source: clip.source.clone(),
+                    source: source.to_owned(),
                     millis: time / STEP * STEP,
                     size: (pixels(tile), pixels(height)),
                 };

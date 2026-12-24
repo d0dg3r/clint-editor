@@ -108,9 +108,9 @@ impl ExportJob {
         }
         let mut missing = self.missing;
         // Some may have disappeared since.
-        for clip in &layout.clips {
-            if !clip.source.is_file() && !missing.contains(&clip.source) {
-                missing.push(clip.source.clone());
+        for source in layout.clips.iter().filter_map(|clip| clip.source()) {
+            if !source.is_file() && !missing.iter().any(|m| m == source) {
+                missing.push(source.to_owned());
             }
         }
         if !missing.is_empty() {
@@ -121,7 +121,8 @@ impl ExportJob {
             && layout
                 .clips
                 .iter()
-                .any(|clip| clip.source.canonicalize().is_ok_and(|s| s == existing))
+                .filter_map(|clip| clip.source())
+                .any(|source| source.canonicalize().is_ok_and(|s| s == existing))
         {
             return Err(ExportError::TargetIsSource);
         }

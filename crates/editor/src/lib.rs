@@ -22,7 +22,7 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, Item, Layout, PlacedClip};
+pub use project::{ClipId, ClipKind, Item, Layout, PlacedClip};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use text::TextStyle;
@@ -215,12 +215,14 @@ impl Editor {
         match edit {
             Edit::AddVideo(path) => {
                 let (path, length) = self.import(&path)?;
-                let id = self.project.append_clip(path, length);
+                let kind = ClipKind::Video { source: path };
+                let id = self.project.append_clip(kind, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::InsertVideo { path, playhead } => {
                 let (path, length) = self.import(&path)?;
-                let id = self.project.insert_after(playhead, path, length);
+                let kind = ClipKind::Video { source: path };
+                let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Delete(Item::Clip(clip)) => {
