@@ -415,6 +415,27 @@ fn a_transparent_image_lets_the_film_through() {
 }
 
 #[test]
+fn an_overlay_keeps_its_shape_in_a_picture_of_another_shape_than_the_film() {
+    let dir = common::folder("overlay_other_shape");
+    let logo = image(&dir, "logo", RED);
+    let (mut editor, _, _) = two_cards();
+    overlay(&mut editor, &logo, 0);
+    let tall = Size {
+        width: 180,
+        height: 320,
+    };
+
+    // As an export does that has a shape of its own.
+    let picture = editor.film().pictures(tall).at(ms(1000)).unwrap();
+
+    // 35 % of the width and as high as 16:9 asks, in the top right corner.
+    let (right, top) = (180 - 8, 8);
+    common::assert_colour(&picture, right - 3, top + 3, RED);
+    common::assert_colour(&picture, right - 60, top + 31, RED);
+    common::assert_colour(&picture, right - 30, top + 45, [0; 3]);
+}
+
+#[test]
 fn a_video_overlay_plays_from_its_own_start() {
     let dir = common::folder("overlay_video");
     let video = dir.join("red_then_green.mp4");

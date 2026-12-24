@@ -178,7 +178,12 @@ impl PlacedOverlay {
     /// as fractions of it.
     pub fn area(&self, film: AspectRatio) -> [f32; 4] {
         let (width, height) = film.parts();
-        let (width, height) = (width as f32, height as f32);
+        self.area_in(Size { width, height })
+    }
+
+    /// Like `area`, for a picture of this size, whatever shape the film has.
+    pub(crate) fn area_in(&self, film: Size) -> [f32; 4] {
+        let (width, height) = (film.width as f32, film.height as f32);
         let shape = self.shape.width.max(1) as f32 / self.shape.height.max(1) as f32;
         // The overlay's shape in fractions of the film's.
         let relative = shape / (width / height);

@@ -347,7 +347,7 @@ impl Pictures {
             shown.push(Decoded {
                 frame,
                 orientation: video.orientation(),
-                rect: overlay.area(layout.aspect_ratio),
+                rect: overlay.area_in(self.size),
                 opacity,
             });
         }
