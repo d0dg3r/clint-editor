@@ -128,7 +128,8 @@ fn a_film_is_exported_in_full_hd_with_h264_and_sound() {
         let time = Duration::from_secs_f64(f64::from(frame) / 30.0);
         let preview = editor.picture_at(time, FULL_HD).unwrap();
         let exported = decoded(&target, frame);
-        let total: u64 = (preview.bgra.chunks_exact(4).zip(exported.chunks_exact(3)))
+        let total: u64 = (preview.bgra.as_chunks::<4>().0.iter())
+            .zip(exported.as_chunks::<3>().0)
             .flat_map(|(p, e)| {
                 [
                     p[2].abs_diff(e[0]),
@@ -319,8 +320,11 @@ fn the_exported_film_sounds_like_the_preview() {
     assert!(output.status.success());
     let left: Vec<f32> = output
         .stdout
-        .chunks_exact(4 * CHANNELS)
-        .map(|s| f32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .step_by(CHANNELS)
+        .map(|&sample| f32::from_le_bytes(sample))
         .collect();
     // AAC works in blocks, so the end may be a little longer.
     let second = SAMPLE_RATE as usize;
