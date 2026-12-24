@@ -1,4 +1,10 @@
-<p align="center"><img src="assets/logo/banner.svg" alt="Clint: Clips Lined-up In No Time" width="720"></p>
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/banner-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner.svg">
+    <img src="assets/logo/banner.svg" alt="Clint: Clips Lined-up In No Time" width="720">
+  </picture>
+</p>
 
 **Clint** is a simple video editor for people who have never edited a video. Line up your clips, add text and music, export the film. The name says it: **C**lips **L**ined-up **I**n **N**o **T**ime.
 
