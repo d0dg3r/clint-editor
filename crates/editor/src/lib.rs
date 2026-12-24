@@ -22,7 +22,7 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use playback::{Player, Shown, SoundFeed, Statistics};
-pub use project::{ClipId, ClipKind, Item, Layout, PlacedClip};
+pub use project::{ClipId, ClipKind, Item, Layout, PlacedClip, TitleCard};
 pub use render::{Picture, RenderError, Size};
 pub use saver::{SaveState, SaveStatus};
 pub use text::TextStyle;
@@ -40,6 +40,9 @@ use std::path::{Path, PathBuf, absolute};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+/// How long a new title card is shown.
+const TITLE_CARD: Duration = Duration::from_secs(3);
+
 /// One change to the film.
 #[derive(Debug, Clone)]
 pub enum Edit {
@@ -47,6 +50,14 @@ pub enum Edit {
     AddVideo(PathBuf),
     /// Puts a video behind the clip shown at the playhead.
     InsertVideo { path: PathBuf, playhead: Duration },
+    /// Puts a title card behind the clip shown at the playhead, at the end if there is
+    /// none. It is shown for three seconds.
+    InsertTitleCard { playhead: Duration, card: TitleCard },
+    /// Gives a title card other words, another style or background.
+    SetTitleCard { clip: ClipId, card: TitleCard },
+    /// Says how long a clip without a length of its own is shown, such as a title card.
+    /// Kept between a fifth of a second and an hour.
+    SetLength { clip: ClipId, length: Duration },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
     /// Gives a clip another place on the main track: the index it has afterwards.
@@ -224,6 +235,23 @@ impl Editor {
                 let kind = ClipKind::Video { source: path };
                 let id = self.project.insert_after(playhead, kind, length);
                 Ok(Some(Item::Clip(id)))
+            }
+            Edit::InsertTitleCard { playhead, card } => {
+                let kind = ClipKind::TitleCard(card);
+                let id = self.project.insert_after(playhead, kind, TITLE_CARD);
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::SetTitleCard { clip, card } => {
+                self.project
+                    .set_title_card(clip, card)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetLength { clip, length } => {
+                self.project
+                    .set_length(clip, length)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
             }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;

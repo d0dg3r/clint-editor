@@ -1,8 +1,13 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::text::TextStyle;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+
+/// The limits of a length the user sets.
+const SHORTEST: Duration = Duration::from_millis(200);
+const LONGEST: Duration = Duration::from_secs(3600);
 
 /// The editable description of a film. A copy of it is the complete state before an edit.
 ///
@@ -27,8 +32,26 @@ struct Clip {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClipKind {
-    Video { source: PathBuf },
-    Photo { source: PathBuf },
+    Video {
+        source: PathBuf,
+    },
+    Photo {
+        source: PathBuf,
+    },
+    /// Made of nothing but what it says, so there is no file that can go missing.
+    TitleCard(TitleCard),
+}
+
+/// A clip that shows only text on a background.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TitleCard {
+    /// May have several lines.
+    pub text: String,
+    #[serde(default)]
+    pub style: TextStyle,
+    /// Red, green, blue.
+    #[serde(default)]
+    pub background: [u8; 3],
 }
 
 impl ClipKind {
@@ -36,12 +59,14 @@ impl ClipKind {
     pub fn source(&self) -> Option<&Path> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 
     fn source_mut(&mut self) -> Option<&mut PathBuf> {
         match self {
             ClipKind::Video { source } | ClipKind::Photo { source } => Some(source),
+            ClipKind::TitleCard(_) => None,
         }
     }
 }
@@ -158,6 +183,30 @@ impl Project {
         let index = self.index_of(id)?;
         let clip = self.main_track.remove(index);
         self.main_track.insert(to.min(self.main_track.len()), clip);
+        Some(())
+    }
+
+    /// `None` if there is no title card with this name.
+    pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
+        let index = self.index_of(id)?;
+        match &mut self.main_track[index].kind {
+            ClipKind::TitleCard(old) => *old = card,
+            _ => return None,
+        }
+        Some(())
+    }
+
+    /// Says how long a clip is shown that has no length of its own, within limits. `None`
+    /// if there is no such clip.
+    pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        if matches!(clip.kind, ClipKind::Video { .. }) {
+            return None;
+        }
+        // The finest the project file holds.
+        let micros = length.clamp(SHORTEST, LONGEST).as_micros();
+        clip.length = Duration::from_micros(micros as u64);
         Some(())
     }
 
