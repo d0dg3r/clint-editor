@@ -27,6 +27,12 @@ while IFS=: read -r file link; do
     [ -e "$(dirname "$file")/$target" ] || fail "$file: broken link $target"
 done < <(git ls-files -co --exclude-standard -- '*.md' | xargs grep -oHE '\]\([^) ]+\)')
 
+if python3 --version >/dev/null 2>&1; then
+    python3 -B .github/scripts/test_labels.py || fail "label rules, see .github/scripts/labels.py"
+else
+    echo "Skipped the label rules: no python3"
+fi
+
 if [ $# -gt 0 ]; then
     [[ $1 =~ ^(feat|fix|perf|refactor|docs|test|chore|ci|build)(\([a-z0-9-]+\))?!?:\ .+ ]] || fail "title must look like 'type(scope): message': $1"
 fi
