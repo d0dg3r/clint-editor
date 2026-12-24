@@ -52,6 +52,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Like the ruler: key pictures while the mouse is held, the exact one on release.
         let Some(clip) = self.selected_clip() else {
             return;
         };
@@ -59,7 +60,7 @@ impl MainView {
         let point = scale.time(mouse - MARGIN - LABEL - SPACE);
         let last = clip.content.end.saturating_sub(Duration::from_millis(1));
         let point = point.min(last).max(clip.content.start);
-        self.set_playhead(clip.film_time(point), window, cx);
+        self.scrub_to(clip.film_time(point), cx);
     }
 
     pub(super) fn trim_bar(

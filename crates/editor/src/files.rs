@@ -6,7 +6,7 @@
 use crate::history::History;
 use crate::project::Project;
 use crate::project_file::{self, ReadError};
-use crate::{Editor, SaveState, Video};
+use crate::{Editor, SaveState};
 use std::path::{Path, PathBuf, absolute};
 
 const UNNAMED: &str = "unnamed.clint";
@@ -127,7 +127,7 @@ impl Editor {
     pub fn missing(&self) -> Vec<PathBuf> {
         let mut missing: Vec<PathBuf> = Vec::new();
         for source in self.project.sources() {
-            if !self.videos.contains_key(source) && !missing.iter().any(|m| m == source) {
+            if !self.found.contains(source) && !missing.iter().any(|m| m == source) {
                 missing.push(source.to_owned());
             }
         }
@@ -137,6 +137,7 @@ impl Editor {
     /// Saves the project as it is now, without waiting. Whatever changes the project ends
     /// here.
     pub(crate) fn changed(&mut self) {
+        self.pictures.set_film(self.film());
         let Some(file) = &self.file else {
             // Without a data folder the project is not meant to be kept.
             self.saver.set_failed(self.data_folder.is_some());
@@ -204,14 +205,16 @@ impl Editor {
         self.project = project;
         self.history = History::default();
         self.file = file;
-        self.videos.clear();
-        for source in self.project.sources() {
-            if !self.videos.contains_key(source)
-                && let Ok(video) = Video::open(source, self.decoding, &mut self.devices)
-            {
-                self.videos.insert(source.to_owned(), video);
+        self.found.clear();
+        let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
+        for source in sources {
+            if !self.found.contains(&source) && self.open_video(&source).is_ok() {
+                self.found.insert(source);
             }
         }
+        // Drops the decoders of the project that is left.
+        self.project_number += 1;
+        self.pictures.set_film(self.film());
         self.saver.set_failed(false);
     }
 

@@ -2,8 +2,10 @@
 
 mod common;
 
-use editor::{ClipId, Edge, Edit, EditError, Editor, Item, Size};
+use common::sound::{add_sound, zero_crossing_pitch};
+use editor::{CHANNELS, ClipId, Edge, Edit, EditError, Editor, Item, SAMPLE_RATE, Size};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 const SMALL: Size = Size {
@@ -236,4 +238,131 @@ fn a_reopened_project_keeps_trims_and_splits() {
 
     assert_eq!(track(&reopened), saved);
     assert_frame(&mut reopened, ms(500), 15);
+}
+
+/// Two seconds of counting greys, with a key frame only every 1.5 seconds, and a tone that
+/// changes from 400 to 1000 hertz after one second.
+fn counting_with_tones(dir: &Path) -> PathBuf {
+    let silent = dir.join("silent.mp4");
+    let codec = [common::H264, &["-g", "45"]].concat();
+    common::video(&silent, (64, 36), 60, &codec, |frame, _, _| {
+        [grey(frame); 3]
+    });
+    let file = dir.join("tones.mp4");
+    let tones = "0.5*sin(2*PI*(400+600*gte(t,1))*t)";
+    add_sound(
+        &silent,
+        &file,
+        2,
+        tones,
+        SAMPLE_RATE,
+        &["-c:a", "pcm_s16le"],
+    );
+    file
+}
+
+/// The pitch of the left channel in the 100 ms from `start` on.
+fn pitch(film: &editor::Film, start: Duration) -> u32 {
+    let mut samples = vec![0.0; SAMPLE_RATE as usize / 10 * CHANNELS];
+    let from = start.as_millis() as u64 * u64::from(SAMPLE_RATE) / 1000;
+    film.sound().read(from, &mut samples).unwrap();
+    let left: Vec<f32> = samples.into_iter().step_by(CHANNELS).collect();
+    zero_crossing_pitch(&left)
+}
+
+#[track_caller]
+fn assert_pitch(film: &editor::Film, start: u64, expected: u32) {
+    let found = pitch(film, ms(start));
+    assert!(
+        found.abs_diff(expected) <= 10,
+        "at {start} ms the pitch is {found}, expected {expected}"
+    );
+}
+
+#[track_caller]
+fn assert_grey(picture: &editor::Picture, frame: u32) {
+    let found = common::colour_at(picture, 32, 18)[0];
+    assert!(
+        found.abs_diff(grey(frame)) <= 1,
+        "the grey is {found}, expected {} of frame {frame}",
+        grey(frame)
+    );
+}
+
+#[test]
+fn the_films_pictures_and_sound_begin_and_end_at_the_trimmed_edges() {
+    let dir = common::folder("trimmed_film");
+    let file = counting_with_tones(&dir);
+    let mut editor = Editor::new().unwrap();
+    let first = added(&mut editor, Edit::AddVideo(file.clone()));
+    added(&mut editor, Edit::AddVideo(file));
+
+    editor.apply(trim(first, Edge::Start, ms(1200))).unwrap();
+    editor.apply(trim(first, Edge::End, ms(1700))).unwrap();
+    let film = editor.film();
+
+    let mut pictures = film.pictures(SMALL);
+    assert_grey(&pictures.frame(0).unwrap(), 36);
+    assert_grey(&pictures.frame(14).unwrap(), 50);
+    assert_grey(&pictures.frame(15).unwrap(), 0);
+    // While the playhead is dragged, a key picture stands in, but never one that is
+    // trimmed away: the key frame before 1.3 s is at the start of the source.
+    assert_grey(&pictures.key_frame_at(ms(100)).unwrap(), 39);
+    // The first clip is heard from the second tone on, the next one from its beginning.
+    assert_pitch(&film, 0, 1000);
+    assert_pitch(&film, 400, 1000);
+    assert_pitch(&film, 500, 400);
+}
+
+#[test]
+fn splitting_changes_nothing_of_what_the_film_shows_and_plays() {
+    let dir = common::folder("split_film");
+    let mut editor = Editor::new().unwrap();
+    editor
+        .apply(Edit::AddVideo(counting_with_tones(&dir)))
+        .unwrap();
+    let whole = editor.film();
+
+    editor.apply(Edit::Split { at: ms(700) }).unwrap();
+    let split = editor.film();
+
+    let (mut before, mut after) = (whole.pictures(SMALL), split.pictures(SMALL));
+    for frame in [0, 20, 21, 22, 59] {
+        assert_eq!(
+            before.frame(frame).unwrap().bgra,
+            after.frame(frame).unwrap().bgra,
+            "picture {frame}"
+        );
+    }
+    let sound = |film: &editor::Film| {
+        let mut samples = vec![0.0; 2 * SAMPLE_RATE as usize * CHANNELS];
+        film.sound().read(0, &mut samples).unwrap();
+        samples
+    };
+    assert!(sound(&whole) == sound(&split), "the sound differs");
+}
+
+#[test]
+fn a_trimmed_film_is_exported_as_it_is_shown() {
+    let dir = common::folder("trimmed_export");
+    let mut editor = Editor::new().unwrap();
+    let id = added(&mut editor, Edit::AddVideo(counting_with_tones(&dir)));
+    editor.apply(trim(id, Edge::Start, ms(1200))).unwrap();
+    let target = dir.join("film.mp4");
+
+    let ffmpeg = Path::new(env!("FFMPEG_DIR"))
+        .join("bin")
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg)
+        .run(&AtomicBool::new(false), |_| {})
+        .unwrap();
+
+    let mut exported = Editor::new().unwrap();
+    exported.apply(Edit::AddVideo(target)).unwrap();
+    let film = exported.film();
+    assert_eq!(film.frames(), 24);
+    assert_grey(&film.pictures(SMALL).frame(0).unwrap(), 36);
+    assert_pitch(&film, 100, 1000);
 }

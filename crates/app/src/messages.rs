@@ -1,8 +1,11 @@
 //! Turns the editor's errors into sentences for the user.
 
-use editor::{EditError, OpenError, PictureError, ProjectError, RenderError, SaveState};
+use editor::{
+    EditError, ExportError, OpenError, PictureError, ProjectError, RenderError, SaveState,
+    SoundError,
+};
 use rust_i18n::t;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub fn file_name(path: &Path) -> String {
     path.file_name()
@@ -47,6 +50,10 @@ pub fn render(error: &RenderError) -> String {
     }
 }
 
+pub fn sound(error: &SoundError) -> String {
+    t!("error_sound", file = file_name(&error.path)).into_owned()
+}
+
 pub fn project(error: &ProjectError) -> String {
     match error {
         ProjectError::Unreadable { path } => {
@@ -68,4 +75,27 @@ pub fn save_state(state: SaveState) -> String {
         SaveState::Failed => t!("not_saved"),
     }
     .into_owned()
+}
+
+pub fn export(error: &ExportError, target: &Path) -> String {
+    // The details are for the one who looks into it; the sentence says what to do.
+    eprintln!("export: {error}");
+    match error {
+        ExportError::EmptyFilm => t!("error_empty_film"),
+        ExportError::Missing { paths } => return missing_for_export(paths),
+        ExportError::TargetIsSource => t!("error_target_is_source", file = file_name(target)),
+        ExportError::NoProgram => t!("error_no_ffmpeg"),
+        ExportError::NoEncoder => t!("error_no_encoder"),
+        ExportError::CannotWrite { .. } => t!("error_cannot_write", file = file_name(target)),
+        ExportError::Picture(error) => return picture(error),
+        ExportError::Sound(error) => t!("error_sound", file = file_name(&error.path)),
+        ExportError::Encoding { .. } | ExportError::Cancelled => t!("error_export"),
+    }
+    .into_owned()
+}
+
+/// Why nothing is exported while originals are missing, with their names.
+pub fn missing_for_export(missing: &[PathBuf]) -> String {
+    let files: Vec<String> = missing.iter().map(|path| file_name(path)).collect();
+    t!("error_export_missing", files = files.join(", ")).into_owned()
 }

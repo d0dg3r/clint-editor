@@ -5,8 +5,14 @@ window_title:
   en: Clint
   de: Clint
 add_video:
-  en: Add video
-  de: Video hinzufügen
+  en: Add videos
+  de: Videos hinzufügen
+play:
+  en: Play
+  de: Abspielen
+pause:
+  en: Pause
+  de: Pause
 empty_preview:
   en: Add a video to start your film.
   de: Füge ein Video hinzu, um deinen Film zu beginnen.
@@ -34,6 +40,12 @@ error_picture_size:
 error_dialog:
   en: The file dialog cannot be opened.
   de: Der Dateidialog kann nicht geöffnet werden.
+error_sound:
+  en: "The sound of \"%{file}\" cannot be read."
+  de: "Der Ton von „%{file}“ kann nicht gelesen werden."
+error_no_sound:
+  en: There is no sound output. The film plays without sound.
+  de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.
 undo:
   en: Undo
   de: Rückgängig
@@ -136,3 +148,39 @@ split_keys:
 error_no_room_to_split:
   en: There is no room to split here. Move the playhead into the middle of a clip.
   de: Hier ist kein Platz zum Teilen. Setz die Abspielposition mitten in einen Clip.
+export_film:
+  en: Export film
+  de: Film exportieren
+exporting:
+  en: "Exporting \"%{file}\" …"
+  de: "„%{file}“ wird exportiert …"
+export_done:
+  en: "Your film \"%{file}\" is ready."
+  de: "Dein Film „%{file}“ ist fertig."
+show_in_folder:
+  en: Show in folder
+  de: Im Ordner zeigen
+cancel:
+  en: Cancel
+  de: Abbrechen
+error_empty_film:
+  en: There is nothing to export yet. Add a video first.
+  de: Es gibt noch nichts zu exportieren. Füge zuerst ein Video hinzu.
+error_target_is_source:
+  en: "\"%{file}\" is part of your film and is not overwritten. Choose another name."
+  de: "„%{file}“ ist Teil deines Films und wird nicht überschrieben. Wähle einen anderen Namen."
+error_no_ffmpeg:
+  en: The film cannot be exported because the FFmpeg program was not found. Install FFmpeg and try again.
+  de: Der Film kann nicht exportiert werden, weil das Programm FFmpeg nicht gefunden wurde. Installiere FFmpeg und versuche es erneut.
+error_no_encoder:
+  en: The film cannot be exported because the installed FFmpeg cannot make H.264 video.
+  de: Der Film kann nicht exportiert werden, weil das installierte FFmpeg kein H.264-Video erzeugen kann.
+error_cannot_write:
+  en: "\"%{file}\" cannot be saved there. Choose another folder."
+  de: "„%{file}“ kann dort nicht gespeichert werden. Wähle einen anderen Ordner."
+error_export:
+  en: The export failed. Check that there is enough free space and try again.
+  de: Der Export ist fehlgeschlagen. Prüfe, ob genug Speicherplatz frei ist, und versuche es erneut.
+error_export_missing:
+  en: "The film cannot be exported while files are missing: %{files}"
+  de: "Der Film kann nicht exportiert werden, solange Dateien fehlen: %{files}"

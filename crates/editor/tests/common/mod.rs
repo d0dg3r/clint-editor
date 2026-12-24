@@ -36,13 +36,32 @@ pub const H264: &[&str] = &["-c:v", "libopenh264", "-b:v", "4M", "-pix_fmt", "yu
 /// Writes a video at 30 fps; `pixel(frame, x, y)` gives the colour.
 pub fn video(
     path: &Path,
+    size: (u32, u32),
+    frames: u32,
+    codec: &[&str],
+    pixel: impl Fn(u32, u32, u32) -> [u8; 3],
+) {
+    video_at(path, 30, size, frames, codec, pixel);
+}
+
+/// Like `video`, with `rate` pictures per second.
+pub fn video_at(
+    path: &Path,
+    rate: u32,
     (width, height): (u32, u32),
     frames: u32,
     codec: &[&str],
     pixel: impl Fn(u32, u32, u32) -> [u8; 3],
 ) {
     let mut child = tool("ffmpeg")
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-r", "30"])
+        .args([
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-r",
+            &rate.to_string(),
+        ])
         .args(["-s", &format!("{width}x{height}"), "-i", "-"])
         .args(["-vf", "scale=out_color_matrix=bt709:out_range=tv"])
         .args(["-colorspace", "bt709", "-color_range", "tv"])
@@ -158,3 +177,5 @@ pub fn assert_matches_reference(picture: &editor::Picture, name: &str) {
         );
     }
 }
+
+pub mod sound;

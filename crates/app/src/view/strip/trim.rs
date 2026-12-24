@@ -148,6 +148,8 @@ impl MainView {
         }
         self.message = None;
         self.film_changed(window, cx);
+        // Also where the end could not be moved any further.
+        self.set_playhead(self.playhead, window, cx);
     }
 
     /// The mouse was released.
