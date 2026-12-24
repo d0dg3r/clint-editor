@@ -123,7 +123,6 @@ impl MainView {
             .unwrap_or_else(|| t!("unnamed_project").into_owned());
         let state = self.save.as_ref().map(|save| save.state());
         div()
-            .ml_auto()
             .flex()
             .items_center()
             .gap_2()

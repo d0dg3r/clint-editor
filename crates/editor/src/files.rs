@@ -3,6 +3,7 @@
 //! A project without a name lives in the app's data folder, next to a note of the project
 //! that was open last.
 
+use crate::history::History;
 use crate::project::Project;
 use crate::project_file::{self, ReadError};
 use crate::{Editor, SaveState};
@@ -202,6 +203,7 @@ impl Editor {
     /// Everything that belongs to one project is replaced here.
     fn switch_to(&mut self, project: Project, file: Option<PathBuf>) {
         self.project = project;
+        self.history = History::default();
         self.file = file;
         // Fresh decoders: nothing of the other project is read any further.
         let size = self.pictures.size();

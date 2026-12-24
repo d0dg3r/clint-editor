@@ -3,7 +3,7 @@ mod common;
 use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
-use editor::{CHANNELS, Edit, Editor, ExportError, PictureError, SAMPLE_RATE, Size};
+use editor::{CHANNELS, Edit, Editor, ExportError, Item, PictureError, SAMPLE_RATE, Size};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -366,4 +366,17 @@ fn a_film_with_missing_originals_is_not_exported_and_they_are_named() {
         })
     );
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "the old film");
+}
+
+#[test]
+fn edits_made_while_a_film_is_exported_do_not_change_it() {
+    let (mut editor, target) = red_film_over_an_old_one("edited_meanwhile");
+    let job = editor.export(&target).with_ffmpeg(ffmpeg());
+    let clip = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(clip))).unwrap();
+
+    job.run(&AtomicBool::new(false), |_| {}).unwrap();
+
+    let video = probe(&target, "v", "stream=nb_read_frames");
+    assert_has(&video, "nb_read_frames=30");
 }

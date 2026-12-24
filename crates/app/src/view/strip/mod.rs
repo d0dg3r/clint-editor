@@ -1,0 +1,144 @@
+//! The film strip below the preview: lanes above each other on one scale of film time, with
+//! the playhead across them. It takes the drags that move the playhead and reorder clips.
+
+mod main_track;
+mod ruler;
+mod thumbnails;
+
+use super::{MARGIN, MainView};
+use editor::{Item, Thumbnails};
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::*;
+use main_track::{DragClip, Landing};
+use ruler::Scrub;
+use rust_i18n::t;
+use std::path::Path;
+use std::time::Duration;
+
+/// A shorter film does not fill the whole width, so that clips stay a handy size.
+const SHORTEST_SHOWN: f32 = 8.;
+
+/// View state of the strip.
+pub struct Strip {
+    thumbnails: thumbnails::Cache,
+    /// Where the clip being dragged would land.
+    landing: Option<Landing>,
+}
+
+impl Strip {
+    pub fn new(maker: Option<Thumbnails>) -> Strip {
+        Strip {
+            thumbnails: thumbnails::Cache::new(maker),
+            landing: None,
+        }
+    }
+
+    /// Tries again to make the pictures that could not be made.
+    pub fn retry_thumbnails(&mut self) {
+        self.thumbnails.retry_failed();
+    }
+}
+
+/// How film time lies across the window. All lanes use the same.
+#[derive(Clone, Copy)]
+struct Scale {
+    pixels_per_second: f32,
+}
+
+impl Scale {
+    fn fit(length: Duration, width: Pixels) -> Scale {
+        // A little room behind the film to drop a clip at its end.
+        let shown = (length.as_secs_f32() * 1.03).max(SHORTEST_SHOWN);
+        Scale {
+            pixels_per_second: f32::from(width).max(1.) / shown,
+        }
+    }
+
+    fn x(&self, time: Duration) -> Pixels {
+        px(time.as_secs_f32() * self.pixels_per_second)
+    }
+
+    fn time(&self, x: Pixels) -> Duration {
+        Duration::from_secs_f32((f32::from(x) / self.pixels_per_second).max(0.))
+    }
+}
+
+pub fn file_name(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// A length such as "2.5 s".
+pub fn seconds(length: Duration) -> String {
+    let number = format!("{:.1}", length.as_secs_f64());
+    let number = number.replace('.', &t!("decimal_separator"));
+    t!("seconds", number = number).into_owned()
+}
+
+impl MainView {
+    pub(super) fn film_strip(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let width = window.viewport_size().width - MARGIN * 2.;
+        let scale = Scale::fit(self.layout.length, width);
+        let ruler = self.ruler(scale, cx);
+        let main_track = self.main_track(scale, window, cx);
+        let playhead = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(scale.x(self.playhead) - px(1.))
+            .w(px(2.))
+            .bg(cx.theme().foreground);
+        div()
+            .id("strip")
+            .relative()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .overflow_hidden()
+            // A click beside the clips ends the selection.
+            .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
+                    let time = scale.time(event.event.position.x - event.bounds.left());
+                    this.set_playhead(time, window, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DragClip>, _, cx| {
+                    let inside = event.bounds.contains(&event.event.position);
+                    let dragged = event.drag(cx).id;
+                    this.strip.landing = inside
+                        .then(|| {
+                            let x = event.event.position.x - event.bounds.left();
+                            Landing::at(&this.layout, dragged, scale.time(x))
+                        })
+                        .flatten();
+                    cx.notify();
+                }),
+            )
+            .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
+                if let Some(landing) = this.strip.landing.take() {
+                    this.selection = Some(Item::Clip(dragged.id));
+                    let to = landing.index;
+                    this.apply(
+                        editor::Edit::MoveClip {
+                            clip: dragged.id,
+                            to,
+                        },
+                        window,
+                        cx,
+                    );
+                }
+            }))
+            .child(ruler)
+            .child(main_track)
+            .child(playhead)
+    }
+}

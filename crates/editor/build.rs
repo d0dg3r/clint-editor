@@ -2,7 +2,7 @@
 //! Both can have the same library names, and the system's is often GPL.
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
@@ -25,18 +25,23 @@ fn main() {
     }
 }
 
-/// Windows looks next to the program first, so copy the DLLs beside the app and the tests.
-fn copy_dlls(bin: &std::path::Path) {
-    // OUT_DIR is target/<profile>/build/<package>-<hash>/out.
+/// Windows has no search path inside a program, so the DLLs go to two places.
+fn copy_dlls(bin: &Path) {
+    // Cargo adds link search paths below the target folder to PATH for `cargo run` and
+    // `cargo test`, wherever it puts the programs.
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    let profile = out.ancestors().nth(3).expect("unexpected OUT_DIR");
+    println!("cargo:rustc-link-search=native={}", out.display());
+    // Next to the app, so that it also starts without Cargo.
+    let profile = out
+        .ancestors()
+        .find(|folder| folder.file_name().is_some_and(|name| name == "build"))
+        .and_then(Path::parent)
+        .expect("OUT_DIR is not below target/<profile>/build");
     for entry in std::fs::read_dir(bin).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|e| e == "dll") {
-            let name = path.file_name().unwrap();
-            for folder in [profile.to_path_buf(), profile.join("deps")] {
-                std::fs::create_dir_all(&folder).unwrap();
-                std::fs::copy(&path, folder.join(name)).unwrap();
+            for folder in [&out, profile] {
+                std::fs::copy(&path, folder.join(path.file_name().unwrap())).unwrap();
             }
         }
     }

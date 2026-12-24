@@ -24,7 +24,7 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
-    pub renderer: Renderer,
+    pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
     pub decoding: Decoding,
 }
