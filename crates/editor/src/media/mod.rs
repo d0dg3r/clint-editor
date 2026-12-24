@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod decoder;
 pub mod frame;
+mod heif;
 pub mod libraries;
 pub mod video;
 

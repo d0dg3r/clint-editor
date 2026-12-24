@@ -314,25 +314,6 @@ fn a_gif_is_a_photo_only_if_it_does_not_move() {
     assert_colour(&picture, 320, 180, RED);
 }
 
-/// Phones store HEIC photos in tiles; showing one tile would be worse than saying no.
-#[test]
-fn a_heic_or_avif_photo_is_refused() {
-    let file = common::folder("avif").join("photo.avif");
-    let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", "color=red:size=64x64:duration=0.04"])
-        .args(["-frames:v", "1", "-c:v", "libsvtav1", "-y"])
-        .arg(&file)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    let mut editor = Editor::new().unwrap();
-
-    let result = editor.apply(Edit::AddVideo(file.clone()));
-
-    let reason = OpenError::UnsupportedCodec;
-    assert_eq!(result, Err(EditError::CannotOpen { path: file, reason }));
-}
-
 /// The handles of a clip trim a photo too, but nothing is cut away: it just stays for
 /// shorter or longer, and can be pulled as long again.
 #[test]
