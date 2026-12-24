@@ -19,7 +19,7 @@ This file is the single source for all agents. `CLAUDE.md`, `GEMINI.md` and `.gi
 - **Prototypes** are throwaway: a `prototype/<name>` branch, never merged. Record the result in an ADR.
 - **Licences:** no GPL code or libraries in the app. Keep the copyright notice of reused MIT code.
 - **Private data:** no private media, names, paths, addresses or tokens in code, tests, issues or screenshots. Capture only the app's own window, never the whole desktop.
-- **Name and logo:** do not use the names, faces, quotes or likenesses of real people in the app, docs or marketing. Do not call the product "Movie Maker".
+- **Name and logo:** do not use the names, faces, quotes or likenesses of real people in the app, logo or marketing (a brief, respectful tribute in `README.md` is the only exception). Do not call the product "Movie Maker".
 
 ## References (not part of this repo, gitignored)
 

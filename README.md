@@ -16,7 +16,7 @@
 
 **Built in Rust.** The app and its rendering engine are written in Rust, and the graphics card draws both the preview and the exported film. Rust is fast and rules out whole classes of memory errors that make programs crash. FFmpeg handles the video formats.
 
-**A nod to the Western.** The name also tips its hat to the classic Western and its quiet hero: few words, steady hand, job done. That is how the editor should feel.
+**A nod to a legend.** The name also tips its hat to Clint Eastwood (1930–2026) — actor, director, and storyteller whose quiet Western heroes stood for few words, a steady hand, and getting the job done. He passed away in December 2026, and this project carries his first name in quiet tribute to a lifetime in cinema. That is how the editor should feel.
 
 ## What version 1 will do
 
