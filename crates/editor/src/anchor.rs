@@ -1,0 +1,103 @@
+//! Anchors (ADR 0001): what lies above the main track belongs to a point in one clip's
+//! content, so it moves with that picture. Texts use this; overlays and pinned sounds are
+//! to use it the same way. `Project::anchors_mut` and `Project::delete_anchored` are where
+//! a new kind is added, and `Layout::anchored_to`.
+
+use crate::project::{ClipId, Layout, PlacedClip, microseconds};
+use serde::{Deserialize, Serialize};
+use std::ops::Range;
+use std::time::Duration;
+
+/// A point in the content of the anchor clip.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Anchor {
+    clip: ClipId,
+    /// In the clip's content, see `PlacedClip::content`. It is kept when trimming cuts it
+    /// away, so that the item returns to its picture when that comes back.
+    #[serde(rename = "point_us", with = "microseconds")]
+    point: Duration,
+}
+
+impl Anchor {
+    /// Anchors what is to start at a film time: in the clip shown then. Past the end of the
+    /// film that is the last clip, at its last moment. `None` without clips.
+    pub(crate) fn at(layout: &Layout, time: Duration) -> Option<Anchor> {
+        // Where two clips overlap in a transition, the one that started later.
+        let clip = layout.clips.iter().rfind(|clip| clip.start <= time)?;
+        let point = clip.content_at(time.min(clip.last_moment()));
+        Some(Anchor {
+            clip: clip.id,
+            point: microsecond(point),
+        })
+    }
+
+    pub(crate) fn clip(&self) -> ClipId {
+        self.clip
+    }
+
+    /// The anchor clip and the film time of the anchored point. `None` if a damaged project
+    /// file names a clip that is not there.
+    pub(crate) fn place<'a>(&self, layout: &'a Layout) -> Option<(&'a PlacedClip, Duration)> {
+        let clip = layout.clip(self.clip)?;
+        Some((clip, clip.film_time(self.point)))
+    }
+
+    /// Follows its point when the clip `split.first` is cut in two.
+    pub(crate) fn follow(&mut self, split: &Split) {
+        if self.clip != split.first {
+            return;
+        }
+        // Where it starts now: a point that is trimmed away counts as the clip's start.
+        let starts_at = if split.content.contains(&self.point) {
+            self.point
+        } else {
+            split.content.start
+        };
+        if starts_at >= split.at {
+            self.clip = split.second;
+            if split.from_zero {
+                self.point = self.point.saturating_sub(split.at);
+            }
+        }
+    }
+}
+
+/// One clip cut into two.
+pub(crate) struct Split {
+    /// The clip that was cut; it keeps its name and is the first part.
+    pub first: ClipId,
+    pub second: ClipId,
+    /// What the whole clip showed, and the point in it where it was cut.
+    pub content: Range<Duration>,
+    pub at: Duration,
+    /// The content of the second part is counted from zero again, as a photo's is.
+    pub from_zero: bool,
+}
+
+/// The finest the project file holds.
+pub(crate) fn microsecond(time: Duration) -> Duration {
+    Duration::from_micros(time.as_micros() as u64)
+}
+
+/// For each span from start to end the lane it is shown in, counted from zero: each takes
+/// the first one that is free, so those that overlap have different ones.
+pub(crate) fn lanes(spans: &[(Duration, Duration)]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..spans.len()).collect();
+    order.sort_by_key(|&i| spans[i].0);
+    // Where each lane becomes free.
+    let mut free: Vec<Duration> = Vec::new();
+    let mut lanes = vec![0; spans.len()];
+    for i in order {
+        let (start, end) = spans[i];
+        let lane = free
+            .iter()
+            .position(|&end| end <= start)
+            .unwrap_or_else(|| {
+                free.push(Duration::ZERO);
+                free.len() - 1
+            });
+        free[lane] = end;
+        lanes[i] = lane;
+    }
+    lanes
+}

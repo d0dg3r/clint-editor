@@ -6,9 +6,9 @@ use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
-use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TitleCard};
+use crate::project::{ClipId, ClipKind, Layout, PlacedClip, TextId, TitleCard};
 use crate::render::{Picture, Renderer, Size, Source};
-use crate::text::{TextLayer, TextStyle};
+use crate::text::{Setting, TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -43,7 +43,7 @@ pub struct Film {
 }
 
 impl Film {
-    /// Whether both sound the same and differ at most in the looks of clips.
+    /// Whether both sound the same and differ at most in the looks of clips and in texts.
     pub(crate) fn same_but_looks(&self, other: &Film) -> bool {
         let same_but_look = |(a, b): (&PlacedClip, &PlacedClip)| {
             let mut a = a.clone();
@@ -61,7 +61,9 @@ impl Film {
 
     /// Whether both look and sound the same.
     pub(crate) fn same_as(&self, other: &Film) -> bool {
-        self.same_but_looks(other) && self.layout.clips == other.layout.clips
+        self.same_but_looks(other)
+            && self.layout.clips == other.layout.clips
+            && self.layout.texts == other.layout.texts
     }
 
     /// Whether both look the same, however they sound.
@@ -85,6 +87,7 @@ impl Film {
         self.same_project(other)
             && self.layout.aspect_ratio == other.layout.aspect_ratio
             && seen(self) == seen(other)
+            && self.layout.texts == other.layout.texts
     }
 
     /// Whether this is a film of the same opened project as `other`, edited or not.
@@ -128,6 +131,7 @@ impl Film {
             size,
             videos: HashMap::new(),
             title: None,
+            texts: HashMap::new(),
         }
     }
 
@@ -156,14 +160,40 @@ pub struct Pictures {
     size: Size,
     videos: HashMap<ClipId, (PathBuf, Video)>,
     /// The words of the title card drawn last, which its next picture shows again.
-    title: Option<Title>,
+    title: Option<Drawn>,
+    /// The same for the texts over the picture that are shown.
+    texts: HashMap<TextId, Drawn>,
 }
 
-struct Title {
-    text: String,
+/// Words that have been drawn, and what they were drawn from.
+struct Drawn {
+    words: String,
     style: TextStyle,
+    position: Option<[f32; 2]>,
+    scale: f32,
     size: Size,
     layer: Option<TextLayer>,
+}
+
+impl Drawn {
+    fn shows(&self, setting: &Setting<'_>, size: Size) -> bool {
+        self.words == setting.words
+            && self.style == setting.style
+            && self.position == setting.position
+            && self.scale == setting.scale
+            && self.size == size
+    }
+
+    fn new(renderer: &Renderer, setting: &Setting<'_>, size: Size) -> Drawn {
+        Drawn {
+            words: setting.words.to_owned(),
+            style: setting.style,
+            position: setting.position,
+            scale: setting.scale,
+            size,
+            layer: renderer.text(setting, size),
+        }
+    }
 }
 
 impl Pictures {
@@ -227,18 +257,44 @@ impl Pictures {
 
     /// Draws the words of a title card, unless they are drawn already.
     fn draw_title(&mut self, card: &TitleCard) {
-        let drawn = self.title.as_ref().is_some_and(|title| {
-            title.text == card.text && title.style == card.style && title.size == self.size
-        });
-        if !drawn {
+        let setting = Setting {
+            words: &card.text,
+            style: card.style,
+            position: None,
+            scale: 1.0,
+        };
+        let size = self.size;
+        if !self.title.as_ref().is_some_and(|t| t.shows(&setting, size)) {
             let renderer = &self.film.machine.renderer;
-            self.title = Some(Title {
-                text: card.text.clone(),
-                style: card.style,
-                size: self.size,
-                layer: renderer.text(&card.text, card.style, self.size),
-            });
+            self.title = Some(Drawn::new(renderer, &setting, size));
         }
+    }
+
+    /// Draws the texts shown at a film time, and says how opaque each is, from back to front.
+    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32)> {
+        let layout = self.film.layout.clone();
+        let size = self.size;
+        let mut shown = Vec::new();
+        for text in &layout.texts {
+            let opacity = text.opacity_at(time);
+            if opacity <= 0.0 {
+                continue;
+            }
+            let setting = text.text.setting();
+            if !self
+                .texts
+                .get(&text.id)
+                .is_some_and(|t| t.shows(&setting, size))
+            {
+                let renderer = &self.film.machine.renderer;
+                self.texts
+                    .insert(text.id, Drawn::new(renderer, &setting, size));
+            }
+            shown.push((text.id, opacity));
+        }
+        self.texts
+            .retain(|id, _| shown.iter().any(|(shown, _)| shown == id));
+        shown
     }
 
     fn open(&self, source: &Path) -> Result<Video, PictureError> {
@@ -314,10 +370,20 @@ impl Pictures {
             },
             None => None,
         };
-        let words = card
+        // Past the end of the film there is nothing to write on.
+        let texts = match index {
+            Some(_) => self.draw_texts(time + SLACK),
+            None => Vec::new(),
+        };
+        let title = card
             .and(self.title.as_ref())
             .and_then(|title| title.layer.as_ref())
             .map(|layer| (layer, 1.0));
+        let texts = texts.iter().filter_map(|(id, opacity)| {
+            let layer = self.texts.get(id)?.layer.as_ref()?;
+            Some((layer, *opacity))
+        });
+        let words: Vec<_> = title.into_iter().chain(texts).collect();
         let source = source.as_ref().map(|(frame, orientation)| Source {
             frame,
             orientation: *orientation,
@@ -329,12 +395,7 @@ impl Pictures {
             .film
             .machine
             .renderer
-            .compose(
-                card.unwrap_or_default(),
-                source,
-                words.as_slice(),
-                self.size,
-            )
+            .compose(card.unwrap_or_default(), source, &words, self.size)
             .map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder,

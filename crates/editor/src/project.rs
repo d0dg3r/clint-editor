@@ -1,9 +1,11 @@
 //! The project model: pure data and rules, without any media access.
 
+use crate::anchor::{Anchor, Split};
 use crate::framing::fills;
 use crate::look::Look;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::text::TextStyle;
+use crate::texts::{self, PlacedText, StoredText};
 use crate::{AspectRatio, Borders, EditError, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -26,6 +28,8 @@ pub(crate) const PHOTO_LENGTH: Duration = Duration::from_secs(4);
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Project {
     main_track: Vec<Clip>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) texts: Vec<StoredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sounds: Vec<Sound>,
     next_id: u64,
@@ -173,6 +177,17 @@ impl ClipId {
     }
 }
 
+/// Names a text for as long as the project exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct TextId(pub(crate) u64);
+
+impl TextId {
+    /// A number for the interface to tell its elements apart.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+}
+
 /// Names a sound for as long as the project exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct SoundId(pub(crate) u64);
@@ -188,6 +203,7 @@ impl SoundId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Clip(ClipId),
+    Text(TextId),
     Sound(SoundId),
 }
 
@@ -196,6 +212,8 @@ pub enum Item {
 pub struct Layout {
     /// The main track, in order. The clips follow each other without gaps.
     pub clips: Vec<PlacedClip>,
+    /// In the order they were added: a later one is in front.
+    pub texts: Vec<PlacedText>,
     /// In the order they were added.
     pub sounds: Vec<PlacedSound>,
     /// The length of the film.
@@ -278,6 +296,12 @@ impl Layout {
 
     pub fn clip(&self, id: ClipId) -> Option<&PlacedClip> {
         self.clips.iter().find(|clip| clip.id == id)
+    }
+
+    /// What belongs to a clip, and is deleted with it.
+    pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
+        let texts = self.texts.iter().filter(|text| text.clip == clip);
+        texts.map(|text| Item::Text(text.id)).collect()
     }
 
     /// Whether a clip's picture leaves part of the film's empty, so that its border setting
@@ -384,10 +408,20 @@ impl Project {
         ClipId(self.new_number())
     }
 
-    /// Clips and sounds are named from the same numbers.
+    /// Clips and everything else that has a name take it from the same numbers.
     pub(crate) fn new_number(&mut self) -> u64 {
         self.next_id += 1;
         self.next_id
+    }
+
+    /// The anchors of everything that has one.
+    fn anchors_mut(&mut self) -> impl Iterator<Item = &mut Anchor> {
+        self.texts.iter_mut().map(|text| &mut text.anchor)
+    }
+
+    /// Removes everything that belongs to a clip.
+    fn delete_anchored(&mut self, clip: ClipId) {
+        self.texts.retain(|text| text.anchor.clip() != clip);
     }
 
     pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
@@ -441,6 +475,13 @@ impl Project {
         let first = &mut self.main_track[index];
         let mut second = first.clone();
         second.id = id;
+        let split = Split {
+            first: shown.id,
+            second: id,
+            content: shown.content.clone(),
+            at: point,
+            from_zero: first.is_still(),
+        };
         if first.is_still() {
             first.length = point;
             second.length -= point;
@@ -452,6 +493,9 @@ impl Project {
         first.levels.fade_out = Duration::ZERO;
         second.levels.fade_in = Duration::ZERO;
         self.main_track.insert(index + 1, second);
+        for anchor in self.anchors_mut() {
+            anchor.follow(&split);
+        }
         Some(id)
     }
 
@@ -485,6 +529,7 @@ impl Project {
     pub(crate) fn delete_clip(&mut self, id: ClipId) -> Option<()> {
         let index = self.index_of(id)?;
         self.main_track.remove(index);
+        self.delete_anchored(id);
         Some(())
     }
 
@@ -563,6 +608,7 @@ impl Project {
             });
             layout.length += length;
         }
+        layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds);
         layout
     }

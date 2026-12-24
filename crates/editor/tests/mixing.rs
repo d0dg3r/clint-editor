@@ -498,7 +498,14 @@ fn the_exported_film_has_the_same_mix() {
     let target = dir.join("film.mp4");
 
     let never = std::sync::atomic::AtomicBool::new(false);
-    editor.export(&target).run(&never, |_| {}).unwrap();
+    let ffmpeg = std::path::Path::new(env!("FFMPEG_DIR"))
+        .join("bin")
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg)
+        .run(&never, |_| {})
+        .unwrap();
 
     let decoded = common::tool("ffmpeg")
         .arg("-i")

@@ -1,5 +1,5 @@
 //! Words drawn as a transparent picture that the renderer lays over another one. Title
-//! cards use it, and texts over the picture will too.
+//! cards and texts over the picture use it.
 //!
 //! Only the fonts in `fonts/` are used, never one of the system, and they are rasterised in
 //! Rust, so a film looks the same everywhere. All sizes are relative to the film's picture.
@@ -34,6 +34,27 @@ impl TextStyle {
         TextStyle::LowerThird,
         TextStyle::Big,
     ];
+}
+
+/// What is to be drawn.
+pub(crate) struct Setting<'a> {
+    pub words: &'a str,
+    pub style: TextStyle,
+    /// Where the middle lies, as fractions of the picture; `None` for the style's place.
+    pub position: Option<[f32; 2]>,
+    /// The size as a multiple of the style's.
+    pub scale: f32,
+}
+
+struct Arranged {
+    look: Look,
+    font_size: f32,
+    buffer: Buffer,
+    padding: [f32; 2],
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
 }
 
 /// A transparent picture to be laid over the film's picture.
@@ -141,16 +162,15 @@ impl Typesetter {
         }
     }
 
-    /// The layer showing `words` in a style on a picture of the size `film`. `None` if
-    /// there is nothing to see.
-    pub(crate) fn draw(&mut self, words: &str, style: TextStyle, film: Size) -> Option<TextLayer> {
-        if words.trim().is_empty() {
+    /// Where on a picture of the size `film` the words or their box lie.
+    fn arrange(&mut self, setting: &Setting<'_>, film: Size) -> Option<Arranged> {
+        if setting.words.trim().is_empty() {
             return None;
         }
-        let words = words.replace("\r\n", "\n").replace('\t', "    ");
-        let look = look(style);
+        let words = setting.words.replace("\r\n", "\n").replace('\t', "    ");
+        let look = look(setting.style);
         let (film_width, film_height) = (film.width as f32, film.height as f32);
-        let mut font_size = look.size * film_width.min(film_height);
+        let mut font_size = look.size * setting.scale * film_width.min(film_height);
         let (buffer, block, padding) = loop {
             let padding = look.padding.map(|em| (em * font_size).round());
             let widest = (look.width * film_width - 2.0 * padding[0]).max(1.0);
@@ -171,6 +191,13 @@ impl Typesetter {
         let width = (block[0] + 2.0 * padding[0]).ceil();
         let height = (block[1] + 2.0 * padding[1]).ceil();
         let (left, top) = match look.place {
+            _ if setting.position.is_some() => {
+                let [x, y] = setting.position.unwrap_or_default();
+                (
+                    (x * film_width - width / 2.0).round(),
+                    (y * film_height - height / 2.0).round(),
+                )
+            }
             Place::Middle => (
                 ((film_width - width) / 2.0).round(),
                 ((film_height - height) / 2.0).round(),
@@ -180,6 +207,47 @@ impl Typesetter {
                 ((1.0 - below) * film_height - height).round(),
             ),
         };
+        // Wherever it was put, and whatever shape the film has, it stays in the picture.
+        let left = left.clamp(0.0, (film_width - width).max(0.0));
+        let top = top.clamp(0.0, (film_height - height).max(0.0));
+        Some(Arranged {
+            look,
+            font_size,
+            buffer,
+            padding,
+            left,
+            top,
+            width,
+            height,
+        })
+    }
+
+    /// The rectangle the words or their box take up: left, top, width and height as
+    /// fractions of the picture. `None` if there is nothing to see.
+    pub(crate) fn area(&mut self, setting: &Setting<'_>, film: Size) -> Option<[f32; 4]> {
+        let arranged = self.arrange(setting, film)?;
+        let (w, h) = (film.width as f32, film.height as f32);
+        Some([
+            arranged.left / w,
+            arranged.top / h,
+            arranged.width / w,
+            arranged.height / h,
+        ])
+    }
+
+    /// The layer showing words on a picture of the size `film`. `None` if there is nothing
+    /// to see.
+    pub(crate) fn draw(&mut self, setting: &Setting<'_>, film: Size) -> Option<TextLayer> {
+        let Arranged {
+            look,
+            font_size,
+            buffer,
+            padding,
+            left,
+            top,
+            width,
+            height,
+        } = self.arrange(setting, film)?;
         // Room around it for the shadow and for letters that reach out of their line.
         let margin = (0.3 * font_size).ceil();
         let size = Size {

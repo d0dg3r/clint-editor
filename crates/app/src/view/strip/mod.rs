@@ -5,6 +5,7 @@
 mod main_track;
 mod ruler;
 mod sound_lanes;
+mod text_lane;
 mod thumbnails;
 mod trim;
 mod trim_bar;
@@ -18,6 +19,7 @@ use main_track::{DragClip, Landing};
 use ruler::Scrub;
 use rust_i18n::t;
 use std::time::Duration;
+use text_lane::{DragText, HeldText};
 use trim::{DragTrim, Trimming};
 use trim_bar::ScrubSource;
 
@@ -32,6 +34,8 @@ pub struct Strip {
     waveforms: waveforms::Cache,
     /// The handle or sound held by the mouse.
     trimming: Option<Trimming>,
+    /// The text held in its lane.
+    held_text: Option<HeldText>,
 }
 
 impl Strip {
@@ -41,6 +45,7 @@ impl Strip {
             waveforms: waveforms::Cache::new(waveforms),
             landing: None,
             trimming: None,
+            held_text: None,
         }
     }
 
@@ -159,6 +164,7 @@ impl MainView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let ruler = self.ruler(scale, cx);
+        let text_lane = self.text_lane(scale, cx);
         let main_track = self.main_track(scale, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, cx);
         let playhead = div()
@@ -197,6 +203,11 @@ impl MainView {
                     cx.notify();
                 }),
             )
+            .on_drag_move(
+                cx.listener(move |this, event: &DragMoveEvent<DragText>, window, cx| {
+                    this.drag_text(event.event.position.x, scale, window, cx);
+                }),
+            )
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
                 if let Some(landing) = this.strip.landing.take() {
                     this.selection = Some(Item::Clip(dragged.id));
@@ -212,6 +223,7 @@ impl MainView {
                 }
             }))
             .child(ruler)
+            .children(text_lane)
             .child(main_track)
             .children(sound_lanes)
             .child(playhead)

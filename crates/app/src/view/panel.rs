@@ -113,6 +113,10 @@ impl MainView {
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }
+            Item::Text(_) => {
+                let text = self.selected_text()?.text.clone();
+                Some((t!("text").into_owned(), self.text_sections(&text, cx)))
+            }
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Sounds: recordings at their own film time next to the main track, and how loud they and
 //! the clips are. Pure data and rules, like the rest of the project model.
 
+use crate::anchor::lanes;
 use crate::project::{Edge, Item, Project, SoundId, microseconds};
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -123,21 +124,9 @@ pub(crate) fn place(sounds: &[Sound]) -> Vec<PlacedSound> {
             }
         })
         .collect();
-    let mut order: Vec<usize> = (0..placed.len()).collect();
-    order.sort_by_key(|&i| (placed[i].start, placed[i].id.number()));
-    // Where each lane becomes free.
-    let mut lanes: Vec<Duration> = Vec::new();
-    for i in order {
-        let start = placed[i].start;
-        let lane = lanes
-            .iter()
-            .position(|&end| end <= start)
-            .unwrap_or_else(|| {
-                lanes.push(Duration::ZERO);
-                lanes.len() - 1
-            });
-        lanes[lane] = placed[i].end();
-        placed[i].lane = lane;
+    let spans: Vec<_> = placed.iter().map(|s| (s.start, s.end())).collect();
+    for (sound, lane) in placed.iter_mut().zip(lanes(&spans)) {
+        sound.lane = lane;
     }
     placed
 }
@@ -209,6 +198,8 @@ impl Project {
                 let content = sound.content();
                 sound.levels = levels.within(content.end - content.start);
             }
+            // A text has nothing to be heard.
+            Item::Text(_) => return None,
         }
         Some(())
     }

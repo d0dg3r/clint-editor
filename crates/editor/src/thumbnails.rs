@@ -5,6 +5,7 @@ use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::{Renderer, Source};
+use crate::text::Setting;
 use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,7 +27,13 @@ impl Thumbnails {
 
     /// A title card as it looks in the film.
     pub fn title_card(&self, card: &TitleCard, size: Size) -> Result<Picture, PictureError> {
-        let words = self.renderer.text(&card.text, card.style, size);
+        let setting = Setting {
+            words: &card.text,
+            style: card.style,
+            position: None,
+            scale: 1.0,
+        };
+        let words = self.renderer.text(&setting, size);
         let words = words.as_ref().map(|layer| (layer, 1.0));
         self.renderer
             .compose(card.background, None, words.as_slice(), size)
