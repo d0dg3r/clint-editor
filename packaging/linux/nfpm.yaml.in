@@ -21,6 +21,7 @@ overrides:
       - libgcc-s1
       - libasound2 | libasound2t64
       - libxcb1
+      - libfontconfig1
       - libxkbcommon0
       - libxkbcommon-x11-0
       - libwayland-client0
@@ -34,13 +35,13 @@ overrides:
       - libegl1
       - va-driver-all
       - xdg-desktop-portal
-      - fontconfig
   rpm:
     depends:
       - libc.so.6(GLIBC_@GLIBC@)(64bit)
       - libgcc_s.so.1()(64bit)
       - libasound.so.2()(64bit)
       - libxcb.so.1()(64bit)
+      - libfontconfig.so.1()(64bit)
       - libxkbcommon.so.0()(64bit)
       - libxkbcommon-x11.so.0()(64bit)
       - libwayland-client.so.0()(64bit)
@@ -51,7 +52,6 @@ overrides:
       - mesa-vulkan-drivers
       - libva.so.2()(64bit)
       - xdg-desktop-portal
-      - fontconfig
   archlinux:
     depends:
       - glibc>=@GLIBC@
