@@ -31,6 +31,15 @@ Visual identity for **Clint** (*Clips Lined-up In No Time*): a 6-chamber film re
 | [wordmark-dark.svg](logo/wordmark-dark.svg), [wordmark-dark.png](logo/wordmark-dark.png) | Transparent `CLINT` wordmark for dark backgrounds |
 | [wordmark-light.svg](logo/wordmark-light.svg), [wordmark-light.png](logo/wordmark-light.png) | Transparent inverted `CLINT` wordmark for light backgrounds |
 
+## Start screen (`assets/start/`)
+
+| File | Description |
+|---|---|
+| [sunset-dark.webp](start/sunset-dark.webp), [sunset-dark.svg](start/sunset-dark.svg) | Background of an empty film in the dark theme (`1920×1080`): the reel sets as the sun behind mesas |
+| [sunset-light.webp](start/sunset-light.webp), [sunset-light.svg](start/sunset-light.svg) | The same by day, for the light theme |
+
+The app loads the `.webp`; after changing an `.svg`, render it again: `rsvg-convert sunset-dark.svg | magick - -strip -quality 90 sunset-dark.webp`.
+
 ## App Icons & Favicons (`assets/icons/`)
 
 | File | Target |

@@ -13,6 +13,8 @@ use std::sync::{Arc, OnceLock};
 
 const LOCKUP_DARK: &[u8] = include_bytes!("../../../../assets/logo/lockup-dark.png");
 const LOCKUP_LIGHT: &[u8] = include_bytes!("../../../../assets/logo/lockup-light.png");
+const SUNSET_DARK: &[u8] = include_bytes!("../../../../assets/start/sunset-dark.webp");
+const SUNSET_LIGHT: &[u8] = include_bytes!("../../../../assets/start/sunset-light.webp");
 /// A lower window has no room for the logo above the question.
 const ROOM_FOR_LOGO: Pixels = px(600.);
 
@@ -25,8 +27,18 @@ pub(super) fn brand_lockup(dark: bool) -> Arc<Image> {
         .clone()
 }
 
+/// The picture behind the start screen.
+fn sunset(dark: bool) -> Arc<Image> {
+    static DARK: OnceLock<Arc<Image>> = OnceLock::new();
+    static LIGHT: OnceLock<Arc<Image>> = OnceLock::new();
+    let slot = if dark { &DARK } else { &LIGHT };
+    let bytes = if dark { SUNSET_DARK } else { SUNSET_LIGHT };
+    slot.get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Webp, bytes.to_vec())))
+        .clone()
+}
+
 impl MainView {
-    pub(super) fn start_screen(&self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn start_screen(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let logo = (window.viewport_size().height >= ROOM_FOR_LOGO).then(|| {
             img(brand_lockup(cx.theme().is_dark()))
                 .w(px(220.))
@@ -87,7 +99,10 @@ impl MainView {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .pt_3()
+                .p_3()
+                .rounded_lg()
+                // Grey text would be hard to read on the picture.
+                .bg(cx.theme().background.opacity(0.85))
                 .child(
                     div()
                         .text_sm()
@@ -96,11 +111,9 @@ impl MainView {
                 )
                 .children(recent)
         });
-        div()
+        let content = div()
             .id("start")
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
+            .size_full()
             .overflow_y_scroll()
             .flex()
             .flex_col()
@@ -108,8 +121,6 @@ impl MainView {
             .justify_center()
             .gap_3()
             .p_3()
-            .rounded_lg()
-            .bg(cx.theme().muted)
             .children(logo)
             .children(empty)
             .child(div().text_xl().child(t!("start_question").into_owned()))
@@ -123,12 +134,25 @@ impl MainView {
                     .child(card)
                     .child(open),
             )
+            .child(t!("start_drop").into_owned())
+            .children(recent);
+        // The picture stays in place while the content scrolls over it.
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .rounded_lg()
+            .bg(cx.theme().muted)
             .child(
-                div()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(t!("start_drop").into_owned()),
+                img(sunset(cx.theme().is_dark()))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded_lg()
+                    .object_fit(ObjectFit::Cover),
             )
-            .children(recent)
+            .child(content)
     }
 
     /// Opens the project. A draft, which no one sees outside the app, can also be deleted.
