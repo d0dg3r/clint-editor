@@ -38,7 +38,7 @@ impl LengthSlider {
 }
 
 impl MainView {
-    /// Puts files behind the clip at the playhead.
+    /// Puts files behind the clip at the playhead, or opens the project among them.
     pub(super) fn add_files(
         &mut self,
         paths: Vec<PathBuf>,
@@ -49,7 +49,7 @@ impl MainView {
             return;
         }
         let playhead = self.playhead;
-        let action = Action::AddFiles { paths, playhead };
+        let action = Action::for_files(paths, playhead);
         self.perform(async move { Ok(Some(action)) }, window, cx);
     }
 

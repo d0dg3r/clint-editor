@@ -54,7 +54,7 @@ impl Claim {
 }
 
 /// A number for the file a path leads to, the same in every version of the app (FNV-1a).
-fn number(path: &Path) -> u64 {
+pub(crate) fn number(path: &Path) -> u64 {
     // The file may not exist yet, but links in its folder are followed all the same.
     let real = path.canonicalize().or_else(|error| {
         let name = path.file_name().ok_or(error)?;

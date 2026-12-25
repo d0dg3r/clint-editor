@@ -52,6 +52,26 @@ impl MainView {
             .label(t!("start_open").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx)));
+        // Without this, opening an empty project would look as if nothing had happened.
+        let empty = self.project.name.as_ref().map(|name| {
+            let bring_back = self.project.can_bring_back.then(|| {
+                Button::new("start-bring-back")
+                    .icon(IconName::Undo2)
+                    .label(t!("bring_back").into_owned())
+                    .disabled(!idle)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.perform(async { Ok(Some(Action::BringBack)) }, window, cx)
+                    }))
+            });
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .text_center()
+                .child(t!("empty_project", name = name).into_owned())
+                .children(bring_back)
+        });
         let mut recent = Vec::new();
         for (index, project) in self.recent.iter().take(RECENT).enumerate() {
             recent.push(if self.draft_to_delete.as_ref() == Some(&project.path) {
@@ -91,6 +111,7 @@ impl MainView {
             .rounded_lg()
             .bg(cx.theme().muted)
             .children(logo)
+            .children(empty)
             .child(div().text_xl().child(t!("start_question").into_owned()))
             .child(
                 div()

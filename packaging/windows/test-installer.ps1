@@ -18,6 +18,8 @@ Set-Content $project '{}'
 
 Run (Resolve-Path $Installer) '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER'
 if (-not (Test-Path $shortcut)) { throw 'no entry in the start menu' }
+$command = 'HKCU:\Software\Classes\Clint.Project\shell\open\command'
+if ((Get-ItemProperty $command).'(default)' -ne "`"$folder\clint.exe`" `"%1`"") { throw 'projects do not open by double-click' }
 foreach ($file in 'LICENSE', 'FFMPEG', 'FFMPEG-LICENSE', 'THIRD_PARTY_LICENSES') {
     if (-not (Test-Path "$folder\licenses\$file.txt")) { throw "$file.txt is missing" }
 }
@@ -40,5 +42,6 @@ Run "$folder\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep 1 }
 if (Test-Path $folder) { throw "$folder is still there" }
 if (Test-Path $shortcut) { throw 'the start menu entry is still there' }
+if (Test-Path $command) { throw 'projects are still assigned to the app' }
 if (-not (Test-Path $project)) { throw 'a project was deleted' }
 "PACKAGE OK: $Installer"

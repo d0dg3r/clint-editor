@@ -152,8 +152,12 @@ impl Editor {
         if let Some(draft) = self.open_draft().filter(|draft| **draft != path) {
             let _ = std::fs::remove_file(draft);
         }
+        if self.file.as_ref() != Some(&path) {
+            self.drop_backup(&path);
+        }
         self.file = Some(path);
         self.claim = claim;
+        self.keep_backup();
         self.saver.set_failed(false);
         self.remember();
         Ok(())
@@ -219,6 +223,7 @@ impl Editor {
             self.saver.set_failed(self.data_folder.is_some());
             return;
         };
+        self.keep_backup();
         match project_file::encode(&self.project) {
             Ok(contents) => self.saver.submit(file.clone(), contents),
             Err(error) => {
@@ -228,7 +233,7 @@ impl Editor {
         }
     }
 
-    fn is_draft(&self, path: &Path) -> bool {
+    pub(crate) fn is_draft(&self, path: &Path) -> bool {
         (self.data_folder.as_ref()).is_some_and(|folder| is_draft(folder, path))
     }
 
@@ -338,16 +343,21 @@ impl Editor {
         self.file = file;
         self.claim = claim;
         self.found.clear();
+        self.find_sources();
+        // Drops the decoders of the project that is left.
+        self.project_number += 1;
+        self.pictures.set_film(self.film());
+        self.saver.set_failed(false);
+    }
+
+    /// Notes which originals of the project can be opened.
+    pub(crate) fn find_sources(&mut self) {
         let sources: Vec<PathBuf> = self.project.sources().map(Path::to_owned).collect();
         for source in sources {
             if !self.found.contains(&source) && self.can_replace(&source, &source).is_ok() {
                 self.found.insert(source);
             }
         }
-        // Drops the decoders of the project that is left.
-        self.project_number += 1;
-        self.pictures.set_film(self.film());
-        self.saver.set_failed(false);
     }
 
     /// Notes which project to resume with.

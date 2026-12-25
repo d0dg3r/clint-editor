@@ -16,6 +16,10 @@ _Avoid_: Film (for the file)
 A project without a name. The app keeps it by itself until the user names it. In German the interface calls it "Unbenanntes Projekt".
 _Avoid_: Temporary project, the unnamed project
 
+**Backup**:
+What a named project held before it became empty. The app keeps it by itself, so that it can be brought back.
+_Avoid_: Version, copy
+
 **Film time**:
 A position in the finished film, measured from its start.
 _Avoid_: Timecode, absolute time

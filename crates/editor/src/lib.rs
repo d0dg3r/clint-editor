@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod anchor;
+mod backup;
 mod claim;
 mod drivers;
 mod export;

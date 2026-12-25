@@ -52,6 +52,12 @@ start_title_card:
 start_open:
   en: Open a project
   de: Ein Projekt öffnen
+empty_project:
+  en: "\"%{name}\" is open, but there are no clips in it."
+  de: "„%{name}“ ist geöffnet, enthält aber keine Clips."
+bring_back:
+  en: Bring back what was in it
+  de: Letzten Inhalt zurückholen
 start_drop:
   en: You can also drag files here.
   de: Du kannst Dateien auch hierher ziehen.
