@@ -1,14 +1,39 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: light)" srcset="assets/logo/banner-light.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner.svg">
-    <img src="assets/logo/banner.svg" alt="Clint: Clips Lined-up In No Time" width="720">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo/lockup-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/lockup-dark.svg">
+    <img src="assets/logo/lockup-dark.svg" alt="Clint: Clips Lined-up In No Time" width="420">
   </picture>
 </p>
 
 **Clint** is a simple video editor for people who have never edited a video. Line up your clips, add text and music, export the film. The name says it: **C**lips **L**ined-up **I**n **N**o **T**ime.
 
-> **Status: testing.** Version 1 is built and is being tried out. There is no release yet.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/editor-light.webp">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/editor-dark.webp">
+    <img src="docs/screenshots/editor-dark.webp" alt="Clint with a road trip film: the preview with its title on top, below it the film strip with texts, an overlay, five clips and music" width="960">
+  </picture>
+</p>
+
+<p align="center">
+  <a href="https://github.com/d0dg3r/clint-editor/releases/tag/nightly"><b>Download the nightly build</b></a> for Windows and Linux
+</p>
+
+> **Status: testing.** Version 1 is built and is being tried out. There is no release yet, only the nightly build: tested automatically, so expect rough edges.
+
+## See it
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/transitions.webp" alt="A circle opens from a hot spring to a bison in the snow, with the eight kinds of transition beside it"><br><b>Transitions.</b> Click between two clips and pick one of eight.</td>
+    <td width="50%"><img src="docs/screenshots/effects.webp" alt="A sunset at the sea with small pictures of every effect beside it"><br><b>Effects.</b> Each one is shown on your own clip before you choose.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/overlays.webp" alt="A small video of a bison in the corner of a video of a hot spring"><br><b>Picture in picture.</b> Drag a video, photo or logo to where it belongs.</td>
+    <td width="50%"><img src="docs/screenshots/export.webp" alt="The export window with 1080p, 4K, vertical and small for sending"><br><b>Export.</b> Choose what the film is for. Clint knows the settings.</td>
+  </tr>
+</table>
 
 ## Why Clint
 
@@ -52,6 +77,8 @@ How the packages, releases and nightly builds are made: [docs/releasing.md](docs
 ## Credits
 
 The feature set is inspired by Gerbera Studio (MIT).
+
+The pictures in the screenshots are in the public domain or CC0, see [their sources](docs/screenshots/README.md).
 
 Clint is an independent project. It is not affiliated with or endorsed by Microsoft and contains no code or assets from Windows Movie Maker.
 
