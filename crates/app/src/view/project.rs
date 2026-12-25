@@ -3,6 +3,7 @@
 
 use super::strip::kind_name;
 use super::{Action, MainView, about};
+use crate::command_line::EXTENSION;
 use crate::messages;
 use editor::RecentProject;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -13,7 +14,6 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::path::PathBuf;
 
-const EXTENSION: &str = "clint";
 /// The narrowest window that shows the project's name beside the playback controls.
 const NAME_ROOM: Pixels = px(820.);
 
@@ -47,6 +47,8 @@ pub struct ProjectInfo {
     /// `None` for a project without a name.
     pub name: Option<String>,
     pub missing: Vec<PathBuf>,
+    /// The project is empty, and what it held before can be brought back.
+    pub can_bring_back: bool,
 }
 
 /// The app's data folder, where the drafts are kept.

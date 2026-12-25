@@ -27,6 +27,7 @@ MinVersion=10.0.17763
 PrivilegesRequired=lowest
 WizardStyle=modern
 CloseApplications=yes
+ChangesAssociations=yes
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
@@ -45,6 +46,13 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\clint.exe"; IconFilename: "{app}\clint.ico"
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\clint.exe"; IconFilename: "{app}\clint.ico"; Tasks: desktopicon
+
+[Registry]
+; A double-click on a project opens it.
+Root: HKA; Subkey: "Software\Classes\.clint"; ValueType: string; ValueData: "Clint.Project"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\Classes\Clint.Project"; ValueType: string; ValueData: "{#AppName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Clint.Project\DefaultIcon"; ValueType: string; ValueData: "{app}\clint.ico"
+Root: HKA; Subkey: "Software\Classes\Clint.Project\shell\open\command"; ValueType: string; ValueData: """{app}\clint.exe"" ""%1"""
 
 [Run]
 Filename: "{app}\clint.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent

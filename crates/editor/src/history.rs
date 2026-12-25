@@ -49,6 +49,27 @@ impl History {
         self.past.iter().chain(&self.future).chain(&self.open)
     }
 
+    /// What a film that is empty now held before it was emptied, step by step or at once: the
+    /// fullest state on the way here. `None` if it was not emptied in this session.
+    pub(crate) fn before_empty(&self) -> Option<&Project> {
+        // Undo leaves the states behind it to redo, everything else in the past.
+        let undone = self.future.last().is_some_and(|state| !state.is_empty());
+        let way = if undone { &self.future } else { &self.past };
+        let mut fullest = None;
+        let mut most = 0;
+        for state in way.iter().rev() {
+            let count = state.item_count();
+            if count < most {
+                break;
+            }
+            if count > most {
+                fullest = Some(state);
+                most = count;
+            }
+        }
+        fullest
+    }
+
     pub(crate) fn can_undo(&self, now: &Project) -> bool {
         !self.past.is_empty() || self.open.as_ref().is_some_and(|before| before != now)
     }

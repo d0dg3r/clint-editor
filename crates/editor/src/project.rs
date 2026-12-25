@@ -591,6 +591,11 @@ impl Project {
             && self.overlays.is_empty()
     }
 
+    /// How many things the film is made of.
+    pub(crate) fn item_count(&self) -> usize {
+        self.main_track.len() + self.texts.len() + self.sounds.len() + self.overlays.len()
+    }
+
     /// What the film begins with.
     pub(crate) fn first_clip(&self) -> Option<&ClipKind> {
         self.main_track.first().map(|clip| &clip.kind)

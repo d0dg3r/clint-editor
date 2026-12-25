@@ -23,6 +23,7 @@ mod text;
 mod title_card;
 mod transition;
 
+use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
 use crate::export_dialog::{self, ExportDialog};
 use crate::measure::{Measure, Next};
@@ -123,11 +124,16 @@ enum Action {
         paths: Vec<PathBuf>,
         at: Duration,
     },
-    /// Continues where the user left off, with the app's data folder.
-    Resume(PathBuf),
+    /// Continues where the user left off, or with the project the app was started with.
+    Resume {
+        data_folder: PathBuf,
+        project: Option<PathBuf>,
+    },
     Open(PathBuf),
     NewProject,
     DeleteDraft(PathBuf),
+    /// Fills an empty project with what it held before.
+    BringBack,
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
@@ -138,6 +144,17 @@ enum Action {
         from: PathBuf,
         to: PathBuf,
     },
+}
+
+impl Action {
+    /// What to do with files the user chose or dropped: a project is opened, everything else
+    /// goes into the film.
+    fn for_files(mut paths: Vec<PathBuf>, playhead: Duration) -> Action {
+        match paths.iter().position(|path| is_project(path)) {
+            Some(project) => Action::Open(paths.swap_remove(project)),
+            None => Action::AddFiles { paths, playhead },
+        }
+    }
 }
 
 /// What an action leaves for the window to do.
@@ -247,8 +264,12 @@ impl MainView {
             return this;
         }
         match project::data_folder() {
-            Some(folder) => {
-                this.perform(async move { Ok(Some(Action::Resume(folder))) }, window, cx)
+            Some(data_folder) => {
+                let resume = Action::Resume {
+                    data_folder,
+                    project: command_line::project(),
+                };
+                this.perform(async move { Ok(Some(resume)) }, window, cx)
             }
             None => this.message = Some(t!("error_data_folder").into_owned()),
         }
@@ -326,6 +347,7 @@ impl MainView {
             let project = ProjectInfo {
                 name: editor.project_name(),
                 missing: editor.missing(),
+                can_bring_back: editor.can_bring_back(),
             };
             (project, editor.film())
         };
@@ -595,7 +617,7 @@ impl MainView {
         self.perform(
             async move {
                 let paths = chosen.await?;
-                Ok((!paths.is_empty()).then_some(Action::AddFiles { paths, playhead }))
+                Ok((!paths.is_empty()).then(|| Action::for_files(paths, playhead)))
             },
             window,
             cx,
@@ -1014,7 +1036,7 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut outcome = Outcome::default();
     let renews_recent = matches!(
         action,
-        Action::Resume(_)
+        Action::Resume { .. }
             | Action::Open(_)
             | Action::NewProject
             | Action::DeleteDraft(_)
@@ -1030,13 +1052,23 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
             .map_err(|error| messages::edit(&error)),
-        Action::Resume(folder) => {
+        Action::Resume {
+            data_folder,
+            project,
+        } => {
             // Even if the last project cannot be opened, a new one is.
             outcome.switched = true;
-            editor.resume(&folder).map_err(|error| match error {
-                ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
-                error => messages::project(&error),
-            })
+            let resumed = editor.resume(&data_folder);
+            match project {
+                // What became of the last one does not matter then.
+                Some(project) => editor
+                    .open(&project)
+                    .map_err(|error| messages::project(&error)),
+                None => resumed.map_err(|error| match error {
+                    ProjectError::InUse { .. } => t!("error_already_open").into_owned(),
+                    error => messages::project(&error),
+                }),
+            }
         }
         Action::Open(path) => {
             let opened = editor.open(&path);
@@ -1050,6 +1082,10 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map_err(|error| messages::project(&error)),
         Action::DeleteDraft(path) => editor
             .delete_draft(&path)
+            .map_err(|error| messages::project(&error)),
+        Action::BringBack => editor
+            .bring_back()
+            .map(|()| outcome.found = true)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
         Action::Export {

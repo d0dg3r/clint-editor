@@ -10,6 +10,6 @@ Exec=clint %F
 Icon=clint
 Terminal=false
 Categories=AudioVideo;Video;AudioVideoEditing;
-MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
+MimeType=application/x-clint;video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
 StartupNotify=true
 StartupWMClass=clint

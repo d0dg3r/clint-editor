@@ -88,9 +88,11 @@ libraries "$lib" avcodec avfilter avformat avutil swresample swscale
 mkdir -p "$root/usr/bin"
 ln -s "../lib/$PACKAGE/$PACKAGE" "$root/usr/bin/$PACKAGE"
 
-mkdir -p "$share/applications" "$share/metainfo" "$share/icons"
+mkdir -p "$share/applications" "$share/metainfo" "$share/icons" "$share/mime/packages"
 install -m644 assets/icons/clint.desktop "$share/applications/$PACKAGE.desktop"
 cp -r assets/icons/hicolor "$share/icons/"
+# Named after the app id, or Flatpak would not pass it on to the system.
+install -m644 "$here/mime.xml" "$share/mime/packages/$APP_ID.xml"
 fill "$here/metainfo.xml.in" >"$share/metainfo/$APP_ID.metainfo.xml"
 packaging/notices.sh "$share/doc/$PACKAGE"
 if command -v desktop-file-validate >/dev/null; then desktop-file-validate "$share/applications/$PACKAGE.desktop"; fi
