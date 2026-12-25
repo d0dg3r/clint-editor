@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <!-- The background of an empty film: a sun that is the reel of the logo sets behind mesas.
+       The middle stays calm, because the start screen writes on it. -->
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#17141a" stop-opacity="1"/><stop offset="0.42" stop-color="#42201f" stop-opacity="1"/><stop offset="0.68" stop-color="#9c4123" stop-opacity="1"/><stop offset="0.82" stop-color="#e88a3c" stop-opacity="1"/></linearGradient>
+    <linearGradient id="sun" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffcf7a" stop-opacity="0.1"/><stop offset="0.24" stop-color="#ffc46c" stop-opacity="0.14"/><stop offset="0.5" stop-color="#ffb75c" stop-opacity="0.85"/></linearGradient>
+    <radialGradient id="glow"><stop offset="0" stop-color="#ffb35a" stop-opacity="0.5"/><stop offset="1" stop-color="#ffb35a" stop-opacity="0"/></radialGradient>
+    <radialGradient id="scrim"><stop offset="0" stop-color="#120c0e" stop-opacity="0.5"/><stop offset="0.5" stop-color="#120c0e" stop-opacity="0.425"/><stop offset="1" stop-color="#120c0e" stop-opacity="0"/></radialGradient>
+    <mask id="reel" maskUnits="userSpaceOnUse" x="620" y="528" width="680" height="680"><circle cx="960" cy="868" r="340" fill="#fff"/><g fill="#000"><circle cx="1158.9" cy="868.0" r="67.3"/><circle cx="1059.5" cy="1040.3" r="67.3"/><circle cx="860.6" cy="1040.3" r="67.3"/><circle cx="761.1" cy="868.0" r="67.3"/><circle cx="860.5" cy="695.7" r="67.3"/><circle cx="1059.5" cy="695.7" r="67.3"/><circle cx="960" cy="868" r="17"/></g><g fill="none" stroke="#000"><circle cx="960" cy="868" r="68" stroke-width="9"/><circle cx="960" cy="868" r="316" stroke-width="6"/></g></mask>
+  </defs>
+  <rect width="1920" height="1080" fill="url(#sky)"/>
+  <ellipse cx="960" cy="868" rx="900" ry="430" fill="url(#glow)"/>
+  <ellipse cx="960" cy="500" rx="780" ry="430" fill="url(#scrim)"/>
+  <circle cx="960" cy="868" r="340" fill="url(#sun)" mask="url(#reel)"/>
+  <polygon points="0,1080 0,898 -3,898 71,812 110,796 115,699 120,689 162,696 204,696 246,691 288,693 330,692 336,703 344,796 385,816 453,898 373,898 423,839 450,828 455,762 460,760 483,761 506,754 512,765 520,828 547,842 593,898 1326,898 1390,822 1425,808 1430,723 1435,713 1478,721 1520,717 1526,727 1534,808 1570,826 1629,898 1467,898 1560,789 1610,768 1615,646 1620,641 1659,633 1698,637 1737,640 1776,635 1815,642 1821,651 1829,768 1882,794 1968,898 1920,898 1920,1080" fill="#7a3423"/>
+  <polygon points="0,1080 0,958 -194,958 -113,864 -70,846 -65,740 -60,730 -21,729 18,732 57,730 96,729 135,732 141,744 149,846 194,868 269,958 1547,958 1621,872 1660,856 1665,759 1670,757 1705,756 1740,756 1746,763 1754,856 1795,876 1863,958 1709,958 1768,889 1800,876 1805,798 1810,790 1848,793 1886,791 1924,790 1962,789 2000,790 2006,801 2014,876 2046,892 2101,958 1920,958 1920,1080" fill="#3f1d1b"/>
+  <polygon points="0,1002 360,985 960,998 1535,980 1920,998 1920,1080 0,1080" fill="#130e10"/>
+  <g transform="translate(312,1000) scale(1.65)" fill="none" stroke="#130e10" stroke-linecap="round" stroke-linejoin="round"><path d="M0,4V-92" stroke-width="15"/><path d="M0,-34H-24V-64M0,-24H22V-54" stroke-width="10.5"/></g>
+  <g transform="translate(438,996) scale(0.7)" fill="none" stroke="#130e10" stroke-linecap="round" stroke-linejoin="round"><path d="M0,4V-92" stroke-width="15"/><path d="M0,-34H-24V-64M0,-24H22V-54" stroke-width="10.5"/></g>
+  <g transform="translate(1580,992) scale(1.2)" fill="none" stroke="#130e10" stroke-linecap="round" stroke-linejoin="round"><path d="M0,4V-92" stroke-width="15"/><path d="M0,-34H-24V-64M0,-24H22V-54" stroke-width="10.5"/></g>
+</svg>
