@@ -580,3 +580,15 @@ ago_hours:
 ago_days:
   en: "%{count} d ago"
   de: "vor %{count} Tg."
+delete_draft:
+  en: Delete this unnamed project
+  de: Dieses unbenannte Projekt löschen
+delete_draft_question:
+  en: Delete for good? Your videos and photos stay.
+  de: Endgültig löschen? Deine Videos und Fotos bleiben.
+keep:
+  en: Keep
+  de: Behalten
+error_cannot_delete:
+  en: "\"%{file}\" cannot be deleted."
+  de: "„%{file}“ kann nicht gelöscht werden."

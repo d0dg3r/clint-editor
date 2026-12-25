@@ -27,6 +27,10 @@ pub enum ProjectError {
     CannotSave {
         path: PathBuf,
     },
+    /// The draft could not be removed, or `path` is not a draft.
+    CannotDelete {
+        path: PathBuf,
+    },
     /// The project was not saved over one of the files it uses, which are never changed.
     FileOfTheFilm {
         path: PathBuf,
@@ -51,6 +55,7 @@ impl std::fmt::Display for ProjectError {
                 write!(f, "{} is from a newer version", path.display())
             }
             ProjectError::CannotSave { path } => write!(f, "cannot save {}", path.display()),
+            ProjectError::CannotDelete { path } => write!(f, "cannot delete {}", path.display()),
             ProjectError::FileOfTheFilm { path } => {
                 write!(f, "{} is a file of the film", path.display())
             }
