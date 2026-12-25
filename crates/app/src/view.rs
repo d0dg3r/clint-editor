@@ -97,6 +97,8 @@ pub struct MainView {
     project: ProjectInfo,
     /// The projects to go back to.
     recent: Vec<RecentProject>,
+    /// The draft of which the start screen asks whether to delete it.
+    draft_to_delete: Option<PathBuf>,
     save: Option<SaveStatus>,
     ask_for_missing: bool,
     focus: FocusHandle,
@@ -125,6 +127,7 @@ enum Action {
     Resume(PathBuf),
     Open(PathBuf),
     NewProject,
+    DeleteDraft(PathBuf),
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
@@ -219,6 +222,7 @@ impl MainView {
             export: None,
             project: ProjectInfo::default(),
             recent: Vec::new(),
+            draft_to_delete: None,
             save,
             ask_for_missing: true,
             focus,
@@ -749,6 +753,7 @@ impl MainView {
         self.message = outcome.message;
         if let Some(recent) = outcome.recent {
             self.recent = recent;
+            self.draft_to_delete = None;
         }
         // Names of clips mean nothing in another project.
         if outcome.switched {
@@ -1009,7 +1014,11 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
     let mut outcome = Outcome::default();
     let renews_recent = matches!(
         action,
-        Action::Resume(_) | Action::Open(_) | Action::NewProject | Action::SaveAs(_)
+        Action::Resume(_)
+            | Action::Open(_)
+            | Action::NewProject
+            | Action::DeleteDraft(_)
+            | Action::SaveAs(_)
     );
     let result = match action {
         Action::AddFiles { paths, playhead } => {
@@ -1038,6 +1047,9 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::NewProject => editor
             .new_project()
             .map(|()| outcome.switched = true)
+            .map_err(|error| messages::project(&error)),
+        Action::DeleteDraft(path) => editor
+            .delete_draft(&path)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
         Action::Export {

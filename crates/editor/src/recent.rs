@@ -1,9 +1,10 @@
 //! The projects the user can go back to: the named ones that were open before, noted in the
 //! data folder, and the drafts lying there.
 
-use crate::Editor;
+use crate::claim::{Claim, Taken};
 use crate::project::ClipKind;
 use crate::project_file;
+use crate::{Editor, ProjectError};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -107,5 +108,27 @@ impl Editor {
             .collect();
         projects.sort_by_key(|project| std::cmp::Reverse(project.changed));
         projects
+    }
+
+    /// Deletes a draft for good; the videos, photos and sounds in it stay. Named projects are
+    /// files of the user and refused, and so is a draft that is open, here or in another app.
+    pub fn delete_draft(&self, path: &Path) -> Result<(), ProjectError> {
+        let cannot_delete = || ProjectError::CannotDelete {
+            path: path.to_owned(),
+        };
+        let folder = self.data_folder.as_ref().ok_or_else(cannot_delete)?;
+        if !is_draft(folder, path) {
+            return Err(cannot_delete());
+        }
+        let in_use = ProjectError::InUse { path: None };
+        if self.file.as_deref() == Some(path) {
+            return Err(in_use);
+        }
+        // Held until the file is gone, so that no one opens it meanwhile.
+        let _claim = Claim::take(folder, path, None).map_err(|Taken| in_use)?;
+        std::fs::remove_file(path).map_err(|error| {
+            eprintln!("cannot delete {}: {error}", path.display());
+            cannot_delete()
+        })
     }
 }

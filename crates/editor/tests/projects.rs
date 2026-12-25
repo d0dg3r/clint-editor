@@ -176,6 +176,59 @@ fn a_new_project_leaves_the_drafts_before_it_alone() {
 }
 
 #[test]
+fn a_draft_is_deleted_without_the_files_in_it() {
+    let dir = common::folder("delete_draft");
+    let data = dir.join("data");
+    let red = dir.join("red.mp4");
+    clip_video(&red, common::RED);
+    let mut editor = started(&data);
+    editor.apply(Edit::AddMedia(red.clone())).unwrap();
+    editor.new_project().unwrap();
+    editor.apply(title_card()).unwrap();
+    editor.new_project().unwrap();
+    let recent = editor.recent_projects();
+    let with_red = editor::ClipKind::Video {
+        source: red.clone(),
+    };
+    let (gone, kept): (Vec<_>, Vec<_>) =
+        (recent.into_iter()).partition(|draft| draft.begins_with == Some(with_red.clone()));
+
+    editor.delete_draft(&gone[0].path).unwrap();
+
+    assert_eq!(editor.recent_projects(), kept);
+    assert!(red.exists());
+    drop(editor);
+    assert_eq!(started(&data).recent_projects(), kept);
+}
+
+#[test]
+fn only_drafts_that_no_one_has_open_are_deleted() {
+    let dir = common::folder("delete_refused");
+    let data = dir.join("data");
+    let named = dir.join("named.clint");
+    let mut editor = started(&data);
+    editor.save_as(&named).unwrap();
+    editor.new_project().unwrap();
+    editor.apply(title_card()).unwrap();
+    editor.finish_saving().unwrap();
+    let open = data.join("unnamed.clint");
+    assert!(open.exists());
+    let mut second = Editor::new().unwrap();
+    assert!(second.resume(&data).is_err());
+
+    let in_use = Err(ProjectError::InUse { path: None });
+    assert_eq!(editor.delete_draft(&open), in_use);
+    assert_eq!(second.delete_draft(&open), in_use);
+    let note = data.join("last-project");
+    for path in [named, note] {
+        let refused = ProjectError::CannotDelete { path: path.clone() };
+        assert_eq!(editor.delete_draft(&path), Err(refused));
+        assert!(path.exists());
+    }
+    assert!(open.exists());
+}
+
+#[test]
 fn a_new_project_is_still_open_after_a_restart() {
     let dir = common::folder("new_restart");
     let data = dir.join("data");

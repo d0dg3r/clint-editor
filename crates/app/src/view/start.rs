@@ -1,8 +1,9 @@
 //! What an empty project shows in place of the preview: the question what the film starts
 //! with. Files can be dropped here as anywhere in the window.
 
-use super::MainView;
 use super::project::{RECENT, recent_age, recent_label};
+use super::{Action, MainView};
+use editor::RecentProject;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -51,40 +52,14 @@ impl MainView {
             .label(t!("start_open").into_owned())
             .disabled(!idle)
             .on_click(cx.listener(|this, _, window, cx| this.choose_project(window, cx)));
-        let recent = self
-            .recent
-            .iter()
-            .take(RECENT)
-            .enumerate()
-            .map(|(index, project)| {
-                let path = project.path.clone();
-                Button::new(("recent", index))
-                    .ghost()
-                    .w_full()
-                    .disabled(!idle)
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .gap_3()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(recent_label(project)),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(recent_age(project)),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_recent(path.clone(), window, cx)
-                    }))
+        let mut recent = Vec::new();
+        for (index, project) in self.recent.iter().take(RECENT).enumerate() {
+            recent.push(if self.draft_to_delete.as_ref() == Some(&project.path) {
+                self.delete_question(index, project, cx)
+            } else {
+                self.recent_row(index, project, cx)
             });
+        }
         let recent = (!self.recent.is_empty()).then(|| {
             div()
                 .w_full()
@@ -133,5 +108,110 @@ impl MainView {
                     .child(t!("start_drop").into_owned()),
             )
             .children(recent)
+    }
+
+    /// Opens the project. A draft, which no one sees outside the app, can also be deleted.
+    fn recent_row(&self, index: usize, project: &RecentProject, cx: &mut Context<Self>) -> Div {
+        let open = project.path.clone();
+        let draft = project.name.is_none().then(|| project.path.clone());
+        let open = Button::new(("recent", index))
+            .ghost()
+            .flex_1()
+            .min_w_0()
+            .disabled(self.busy)
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(recent_label(project)),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(recent_age(project)),
+                    ),
+            )
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.open_recent(open.clone(), window, cx)),
+            );
+        let delete = draft.map(|draft| {
+            Button::new(("delete-draft", index))
+                .ghost()
+                .icon(IconName::Trash)
+                .tooltip(t!("delete_draft").into_owned())
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.draft_to_delete = Some(draft.clone());
+                    cx.notify();
+                }))
+        });
+        // The ages stay in one column, with and without the button.
+        let end = div().flex_none().w(px(32.)).children(delete);
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(open)
+            .child(end)
+    }
+
+    /// Takes the place of the draft's row, because deleting cannot be undone.
+    fn delete_question(
+        &self,
+        index: usize,
+        project: &RecentProject,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let draft = project.path.clone();
+        let delete = Button::new(("delete-for-good", index))
+            .danger()
+            .label(t!("delete").into_owned())
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let draft = draft.clone();
+                this.perform(
+                    async move { Ok(Some(Action::DeleteDraft(draft))) },
+                    window,
+                    cx,
+                );
+            }));
+        let keep = Button::new(("keep-draft", index))
+            .label(t!("keep").into_owned())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.draft_to_delete = None;
+                cx.notify();
+            }));
+        div()
+            .w_full()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(180.))
+                    .child(div().truncate().child(recent_label(project)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t!("delete_draft_question").into_owned()),
+                    ),
+            )
+            .child(keep)
+            .child(delete)
     }
 }
