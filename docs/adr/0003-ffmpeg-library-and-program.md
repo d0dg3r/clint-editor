@@ -15,7 +15,21 @@ The [prototype](https://github.com/d0dg3r/clint-editor/blob/0bca7c5/prototypes/p
 | program, GPU | 660 / 832 ms | 0% | 1.5 |
 | program, CPU | 1139 / 1477 ms | 39.4% | 1.2 |
 
-The program also missed the limits on a desktop with an i7-12700K and an RTX 3080. Windows and an LGPL-only build have not been measured.
+The program also missed the limits on a desktop with an i7-12700K and an RTX 3080.
+
+The app with its LGPL-only FFmpeg build (nightly of 2026-12-25) was measured on the same notebook in [#5](https://github.com/d0dg3r/clint-editor/issues/5), with one track, GPU decoding (VAAPI) and the balanced power profile. It met all limits; for rare key frames the seek limits apply to the first picture shown:
+
+| Source | First picture, median / 95% | Exact picture, median / 95% | Dropped | Pictures per second while dragging |
+|---|---|---|---|---|
+| 1080p, 30 fps | 40 / 48 ms | 61 / 77 ms | 0% | 51.5 |
+| 1080p, 60 fps | 45 / 66 ms | 67 / 95 ms | 0% | 57.2 |
+| 4K, 30 fps | 96 / 122 ms | 139 / 166 ms | 0% | 28.0 |
+| 1080p, a key frame every 10 s | 51 / 54 ms | 207 / 363 ms | 0% | 31.2 |
+| eight clips of 3 s, 30 and 60 fps | 50 / 107 ms | 82 / 131 ms | 0% | 46.2 |
+
+A film of 33 seconds exported there played in mpv with picture and sound in step.
+
+Windows has not been measured.
 
 ## Considered Options
 
