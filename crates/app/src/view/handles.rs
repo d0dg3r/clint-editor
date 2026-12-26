@@ -123,7 +123,7 @@ impl MainView {
 
     /// The preview with the frame on it.
     pub(super) fn preview_with_handles(&mut self, cx: &mut Context<Self>) -> Div {
-        let area = self.preview.element(cx);
+        let area = self.preview.element();
         let view = cx.entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -146,6 +146,7 @@ impl MainView {
         let frame = self.frame(cx);
         area.relative()
             .child(measure)
+            .child(self.places.preview())
             .children(frame)
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DragOnPicture>, window, cx| {

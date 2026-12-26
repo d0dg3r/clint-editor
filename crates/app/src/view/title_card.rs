@@ -55,6 +55,8 @@ pub struct TitleCardControls {
 impl TitleCardControls {
     pub fn new(window: &mut Window, cx: &mut Context<MainView>) -> Self {
         let text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6));
+        // Its cursor also moves while the film plays and the interface is kept as drawn.
+        cx.observe(&text, |_, _, cx| cx.notify()).detach();
         let events = cx.subscribe_in(&text, window, |this, text, event, window, cx| match event {
             InputEvent::Change => {
                 let text = text.read(cx).value().to_string();

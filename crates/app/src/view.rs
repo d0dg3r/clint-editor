@@ -16,6 +16,7 @@ mod panel;
 mod pin;
 mod preview;
 mod project;
+mod screen;
 mod speed;
 mod start;
 mod strip;
@@ -47,6 +48,7 @@ use keys::{
 };
 use project::ProjectInfo;
 use rust_i18n::t;
+pub use screen::{Places, Screen};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -71,6 +73,7 @@ pub struct MainView {
     selection: Option<Item>,
     playhead: Duration,
     preview: preview::Preview,
+    places: Places,
     /// Plays the film and composes the preview. It reads its own snapshot of the film, so
     /// it never waits for the editor. `None` without usable graphics.
     transport: Option<Transport>,
@@ -220,6 +223,7 @@ impl MainView {
             selection: None,
             playhead: Duration::ZERO,
             preview: preview::Preview::default(),
+            places: Places::default(),
             transport,
             measure: Measure::from_arguments(),
             sound_problem,
@@ -449,10 +453,26 @@ impl MainView {
         }
     }
 
-    /// Takes over what the player has to show since the last redraw.
-    fn follow_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn is_playing(&self) -> bool {
+        self.transport
+            .as_ref()
+            .is_some_and(|transport| transport.player.is_playing())
+    }
+
+    /// Whether the player has to be asked for pictures without anything else happening.
+    fn expects_pictures(&self) -> bool {
+        let transport = self.transport.as_ref();
+        // Once more after the end, to take over that playback has stopped.
+        transport.is_some_and(|transport| transport.player.is_busy() || transport.was_playing)
+            || self.measure.is_some()
+    }
+
+    /// Takes over what the player has to show since the last frame of the window. Returns
+    /// whether the window has to be drawn anew. The interface itself is only told to if
+    /// more has changed than the picture and the playhead, see `screen.rs`.
+    fn follow_player(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(transport) = &mut self.transport else {
-            return;
+            return false;
         };
         if transport.output.is_lost() {
             // The device was unplugged: go on with the new default one.
@@ -461,6 +481,7 @@ impl MainView {
         }
         if let Some(error) = transport.player.take_sound_error() {
             self.message = Some(messages::sound(&error));
+            cx.notify();
         }
         // A transition is shown, not the whole film behind it.
         if let Some(stop) = transport.stop_at
@@ -471,13 +492,21 @@ impl MainView {
         }
         // The playhead goes with the film, also over its last step to the end.
         let playing = transport.player.is_playing();
+        let was_at_start = self.playhead.is_zero();
         if playing || transport.was_playing && transport.dragging.is_none() {
             self.playhead = transport.player.position();
         }
+        if transport.was_playing != playing || was_at_start != self.playhead.is_zero() {
+            cx.notify();
+        }
         transport.was_playing = playing;
-        if let Some(shown) = transport.player.take_picture()
+        let shown = transport.player.take_picture();
+        // Without clips no picture says when the playhead has moved on.
+        let redraw = shown.is_some() || self.layout.clips.is_empty();
+        if let Some(shown) = shown
             && !self.layout.clips.is_empty()
         {
+            let had_error = self.preview.error.is_some();
             match &shown.picture {
                 Ok(picture) => {
                     self.preview.error = None;
@@ -490,6 +519,9 @@ impl MainView {
                     cx.defer_in(window, Self::look_for_files);
                 }
             }
+            if had_error || self.preview.error.is_some() {
+                cx.notify();
+            }
             if self.measure.is_some() {
                 // The next redraw begins once this one is on the screen.
                 cx.on_next_frame(window, move |this, _, _| {
@@ -499,22 +531,20 @@ impl MainView {
                 });
             }
         }
-        self.measure_step(cx);
-        let busy = self
-            .transport
-            .as_ref()
-            .is_some_and(|transport| transport.player.is_busy());
-        if busy || self.measure.is_some() {
-            window.request_animation_frame();
+        if playing && self.strip_turns() {
+            cx.notify();
         }
+        self.measure_step(redraw, cx);
+        redraw
     }
 
-    fn measure_step(&mut self, cx: &mut Context<Self>) {
+    fn measure_step(&mut self, redraws: bool, cx: &mut Context<Self>) {
         let (Some(measure), Some(transport)) = (&mut self.measure, &mut self.transport) else {
             return;
         };
         let player = &mut transport.player;
-        match measure.step(player.length(), player.position(), player.is_playing()) {
+        let (length, position) = (player.length(), player.position());
+        match measure.step(length, position, player.is_playing(), redraws) {
             Next::Nothing => {}
             Next::Seek(time) => {
                 self.playhead = time;
@@ -924,10 +954,9 @@ impl MainView {
             .tooltip(t!("delete_keys").into_owned())
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
-        let playback = self
-            .transport
-            .as_ref()
-            .map(|transport| transport.controls(self.playhead, self.layout.length, cx));
+        let playback = self.transport.as_ref().map(|transport| {
+            transport.controls(self.playhead, self.layout.length, &self.places, cx)
+        });
         // Both sides grow alike, which keeps playback in the middle.
         let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
         div()
@@ -1127,7 +1156,7 @@ fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_player(window, cx);
+        self.places.clear();
         // Keys are lost when the focused element disappears.
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
@@ -1216,8 +1245,6 @@ impl Render for MainView {
                 }
             })
             .p(MARGIN)
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .child(self.header(window, cx))
             .children(self.missing_files(cx))
             .child(middle)

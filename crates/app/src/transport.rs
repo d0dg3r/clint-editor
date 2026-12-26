@@ -3,8 +3,8 @@
 
 use crate::messages::decimal;
 use crate::sound::Output;
-use crate::view::MainView;
 use crate::view::keys::ToStart;
+use crate::view::{MainView, Places};
 use editor::{Film, Player, Size};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -63,6 +63,7 @@ impl Transport {
         &self,
         position: Duration,
         length: Duration,
+        places: &Places,
         cx: &mut Context<MainView>,
     ) -> impl IntoElement {
         let playing = self.player.is_playing() || self.dragging == Some(true);
@@ -85,6 +86,16 @@ impl Transport {
             .tooltip(t!("to_start_keys").into_owned())
             .disabled(position.is_zero())
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToStart), cx));
+        // As wide as any time of the film, so that nothing moves while it plays. The time
+        // itself is drawn by `screen.rs`.
+        let widest: String = clock(length)
+            .chars()
+            .map(|c| if c.is_ascii_digit() { '0' } else { c })
+            .collect();
+        let room = div()
+            .relative()
+            .child(div().invisible().child(widest))
+            .child(places.clock());
         div()
             .flex()
             .flex_none()
@@ -93,7 +104,7 @@ impl Transport {
             .child(to_start)
             .child(play)
             .child(
-                div().flex().gap_1().child(clock(position)).child(
+                div().flex().gap_1().child(room).child(
                     div()
                         .text_color(cx.theme().muted_foreground)
                         .child(format!("/ {}", clock(length))),
@@ -103,7 +114,7 @@ impl Transport {
 }
 
 /// A time as minutes, seconds and tenths, with hours only when there are some.
-fn clock(time: Duration) -> String {
+pub fn clock(time: Duration) -> String {
     let tenths = (time.as_millis() + 50) / 100;
     let (seconds, tenth) = (tenths / 10, tenths % 10);
     let (minutes, seconds) = (seconds / 60, seconds % 60);
