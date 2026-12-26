@@ -1,7 +1,6 @@
 //! The large picture of the film. The pictures come from the player, see `playback.rs`.
 
 use editor::Picture;
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use std::sync::Arc;
 
@@ -13,8 +12,9 @@ pub struct Preview {
 }
 
 impl Preview {
-    pub fn element(&self, cx: &App) -> Div {
-        let area = div()
+    /// The room for the picture, which `screen.rs` draws below the interface.
+    pub fn element(&self) -> Div {
+        div()
             .flex_1()
             .min_w_0()
             .min_h_0()
@@ -23,15 +23,10 @@ impl Preview {
             .justify_center()
             .rounded_lg()
             .overflow_hidden()
-            .bg(cx.theme().muted);
-        match &self.picture {
-            Some(picture) => area.child(
-                img(picture.clone())
-                    .size_full()
-                    .object_fit(ObjectFit::Contain),
-            ),
-            None => area,
-        }
+    }
+
+    pub fn picture(&self) -> Option<Arc<RenderImage>> {
+        self.picture.clone()
     }
 
     pub fn show(&mut self, picture: Option<Picture>, window: &mut Window) {

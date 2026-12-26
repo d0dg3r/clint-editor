@@ -42,7 +42,7 @@ fn main() {
         let opened = gpui_kit::open_window(options, cx, |window, cx| {
             window.set_window_title(&rust_i18n::t!("window_title"));
             theme::follow_system(window, cx);
-            cx.new(|cx| view::MainView::new(window, cx))
+            cx.new(|cx| view::Screen::new(window, cx))
         });
         if let Err(error) = opened {
             eprintln!("cannot open the window: {error}");

@@ -74,6 +74,8 @@ pub struct TextControls {
 impl TextControls {
     pub fn new(window: &mut Window, cx: &mut Context<MainView>) -> Self {
         let words = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6));
+        // Its cursor also moves while the film plays and the interface is kept as drawn.
+        cx.observe(&words, |_, _, cx| cx.notify()).detach();
         let typed = cx.subscribe_in(
             &words,
             window,

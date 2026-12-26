@@ -102,8 +102,14 @@ impl Measure {
         }
     }
 
-    /// Call once per redraw.
-    pub fn step(&mut self, film_length: Duration, position: Duration, playing: bool) -> Next {
+    /// Call once per frame of the window. `redraws` says whether it is drawn anew.
+    pub fn step(
+        &mut self,
+        film_length: Duration,
+        position: Duration,
+        playing: bool,
+        redraws: bool,
+    ) -> Next {
         match &mut self.step {
             Step::Loading | Step::Done => Next::Nothing,
             Step::Seek {
@@ -144,7 +150,7 @@ impl Measure {
             }
             Step::Play(true) => {
                 if playing && position < PLAY {
-                    self.redraws += 1;
+                    self.redraws += u32::from(redraws);
                     return Next::Nothing;
                 }
                 self.played = self.playing_since.map_or(Duration::ZERO, |at| at.elapsed());

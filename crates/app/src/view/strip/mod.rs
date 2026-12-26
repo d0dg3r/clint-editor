@@ -60,6 +60,8 @@ pub struct Strip {
     seen_playhead: Duration,
     /// Where the scroll bar's thumb is held, from its left end.
     thumb_held: Pixels,
+    /// The width at the last drawing.
+    width: Pixels,
 }
 
 impl Strip {
@@ -74,6 +76,7 @@ impl Strip {
             viewport: Viewport::default(),
             seen_playhead: Duration::ZERO,
             thumb_held: px(0.),
+            width: px(0.),
         }
     }
 
@@ -179,6 +182,7 @@ impl MainView {
             self.strip.viewport = view;
         }
         self.strip.seen_playhead = self.playhead;
+        self.strip.width = width;
         // Both show thumbnails, which are kept for as long as one of them does.
         self.strip.thumbnails.begin();
         let trim_bar = self.trim_bar(scale, window, cx);
@@ -219,6 +223,14 @@ impl MainView {
             .children(trim_bar)
             .children(film_strip)
             .children(scroll_bar)
+    }
+
+    /// Whether the playhead has left the part of the strip that was drawn last.
+    pub(super) fn strip_turns(&self) -> bool {
+        let width = self.strip.width;
+        let scale = self.scale(width);
+        let view = self.strip.viewport;
+        view.following(scale.x(self.playhead), width, self.strip_content(scale)) != view
     }
 
     fn scrubbing(&self) -> bool {
@@ -442,13 +454,9 @@ impl MainView {
         let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, width, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, window, cx);
-        let playhead = div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .left(scale.x(self.playhead) - px(1.))
-            .w(px(2.))
-            .bg(cx.theme().foreground);
+        let playhead = self
+            .places
+            .playhead(move |time| Some(scale.x(time) - scroll));
         // All lanes, as wide as the zoom makes them and moved by the scrolling.
         let lanes = div()
             .relative()
@@ -462,8 +470,7 @@ impl MainView {
             .children(overlay_lanes)
             .children(seams)
             .child(main_track)
-            .children(sound_lanes)
-            .child(playhead);
+            .children(sound_lanes);
         div()
             .id("strip")
             .w_full()
@@ -520,7 +527,9 @@ impl MainView {
                     );
                 }
             }))
+            .relative()
             .child(lanes)
+            .child(playhead)
     }
 }
 

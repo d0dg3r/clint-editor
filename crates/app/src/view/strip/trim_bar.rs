@@ -117,29 +117,30 @@ impl MainView {
             .child(self.trim_handle(&clip, Edge::End, place, cx));
 
         // While an end is moved the playhead stands on it.
-        let point = match self
+        let held = self
             .strip
             .trimming
             .filter(|held| held.item == Item::Clip(clip.id))
-        {
-            Some(held) => Some(match held.edge {
+            .map(|held| match held.edge {
                 Some(Edge::End) => clip.content.end,
                 _ => clip.content.start,
-            }),
-            // Also while another clip changes into this one or out of it.
-            None => (clip.start..clip.end())
-                .contains(&self.playhead)
-                .then(|| clip.content_at(self.playhead)),
+            });
+        let playhead = {
+            let clip = clip.clone();
+            self.places.playhead(move |time| {
+                // Also while another clip changes into this one or out of it.
+                let within = (clip.start..clip.end()).contains(&time);
+                let point = held.or_else(|| within.then(|| clip.content_at(time)))?;
+                Some(scale.x(point))
+            })
         };
-        let playhead = point.map(|point| {
-            div()
-                .absolute()
-                .top(px(-3.))
-                .bottom(px(-3.))
-                .left(scale.x(point) - px(1.))
-                .w(px(2.))
-                .bg(cx.theme().foreground)
-        });
+        let playhead = div()
+            .absolute()
+            .top(px(-3.))
+            .bottom(px(-3.))
+            .left_0()
+            .right_0()
+            .child(playhead);
 
         let source = div()
             .id("trim-source")
@@ -158,7 +159,7 @@ impl MainView {
             .child(faded(px(0.), from))
             .child(faded(to, width - to))
             .child(kept)
-            .children(playhead)
+            .child(playhead)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
