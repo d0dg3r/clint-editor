@@ -4,6 +4,7 @@ use super::Input;
 use super::decoder::{Decoder, Decoding, Devices};
 use super::frame::{Frame, Orientation};
 use super::heif;
+use super::shrink::Shrinker;
 use crate::render::Size;
 use ffmpeg_sys_next as ff;
 use std::ffi::c_int;
@@ -58,6 +59,10 @@ pub struct Video {
     photo: bool,
     /// The picture of a photo once it is decoded, ready for the renderer.
     still: Option<Frame>,
+    /// Preview: the longer side a copied picture may have. Export leaves this unset.
+    largest: Option<u32>,
+    /// Scales pictures on the graphics card while `largest` is set.
+    shrinker: Option<Shrinker>,
 }
 
 // The FFmpeg objects are owned by this value alone and have no thread affinity.
@@ -132,6 +137,8 @@ impl Video {
                 ahead: None,
                 photo,
                 still: None,
+                largest: None,
+                shrinker: None,
             };
             // A GIF is a moving picture only if there is a second one.
             if gif {
@@ -159,7 +166,18 @@ impl Video {
             ahead: None,
             photo: true,
             still: Some(photo.frame),
+            largest: None,
+            shrinker: None,
         })
+    }
+
+    /// Preview copies: pictures larger than `largest` on their longer side are made
+    /// smaller on the graphics card first. `None` copies them as they are, for export.
+    pub fn show_within(&mut self, largest: Option<u32>) {
+        if self.largest != largest {
+            self.largest = largest;
+            self.shrinker = None;
+        }
     }
 
     /// Whether the file could not be read, so that pictures given since may be old ones.
@@ -256,7 +274,8 @@ impl Video {
                     self.use_cpu();
                     return frame;
                 }
-                match frame.downloaded() {
+                let frame = frame.share()?;
+                match self.copied(&frame) {
                     Some(copy) => return Some(copy),
                     // Seen with VAAPI on Intel: one lost picture is skipped.
                     None => wanted = at - 1,
@@ -288,13 +307,24 @@ impl Video {
         }
         let (frame, _) = self.current.as_ref()?;
         if frame.on_graphics_card() {
-            match frame.downloaded() {
+            let frame = frame.share()?;
+            match self.copied(&frame) {
                 Some(copy) => Some(copy),
                 None => self.frame_at(time),
             }
         } else {
             frame.share()
         }
+    }
+
+    /// A copy of a picture that is still on the graphics card.
+    fn copied(&mut self, frame: &Frame) -> Option<Frame> {
+        if let Some(largest) = self.largest
+            && let Some(copy) = Shrinker::copy(&mut self.shrinker, frame, largest)
+        {
+            return Some(copy);
+        }
+        frame.downloaded()
     }
 
     /// The timestamp of a time from the start of the video.
@@ -311,6 +341,7 @@ impl Video {
                 self.decoder = decoder;
                 self.current = None;
                 self.ahead = None;
+                self.shrinker = None;
             }
         }
     }

@@ -254,6 +254,51 @@ fn the_graphics_card_decodes_where_it_can() {
     assert_colour(&picture, 480, 270, YELLOW);
 }
 
+#[test]
+fn a_large_video_shown_small_keeps_its_quarters() {
+    let file = common::folder("large_shown_small").join("quarters.mp4");
+    common::video(
+        &file,
+        (3840, 2160),
+        5,
+        common::H264,
+        common::quarters(3840, 2160),
+    );
+
+    let picture = editor_with(&file)
+        .picture_at(Duration::ZERO, PREVIEW)
+        .unwrap();
+
+    assert_eq!(picture.size, PREVIEW);
+    assert_colour(&picture, 160, 90, RED);
+    assert_colour(&picture, 480, 90, GREEN);
+    assert_colour(&picture, 160, 270, BLUE);
+    assert_colour(&picture, 480, 270, YELLOW);
+}
+
+/// CI has no graphics card. Run by hand on real machines: `cargo test -- --ignored`.
+#[test]
+#[ignore = "needs a graphics card that decodes H.264"]
+fn the_graphics_card_shows_a_large_video_small() {
+    let file = common::folder("graphics_card_large").join("quarters.mp4");
+    common::video(
+        &file,
+        (3840, 2160),
+        5,
+        common::H264,
+        common::quarters(3840, 2160),
+    );
+
+    let picture = editor_with(&file)
+        .picture_at(Duration::from_millis(66), PREVIEW)
+        .unwrap();
+
+    println!("decoded with {:?}", picture.hardware_decoder);
+    assert!(picture.hardware_decoder.is_some());
+    assert_colour(&picture, 160, 90, RED);
+    assert_colour(&picture, 480, 270, YELLOW);
+}
+
 /// Phones also record HEVC and AV1. AV1 takes another decoder on the CPU than on the card.
 #[test]
 fn hevc_and_av1_videos_show_their_picture() {
