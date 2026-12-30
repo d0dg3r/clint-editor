@@ -15,6 +15,11 @@ flatpak install --user -y --noninteractive --reinstall "$file"
 # In the home folder, because the app does not see the /tmp of the system.
 work=$(mktemp -d "$HOME/clint-flatpak-test.XXXX")
 trap 'rm -r "$work"' EXIT
+root=$(flatpak info --user --show-location "$APP_ID")
+test -x "$root/files/lib/$PACKAGE/whisper-cli"
+"$root/files/lib/$PACKAGE/whisper-cli" -h >/dev/null 2>&1
+if find "$root/files" -name 'ggml*.bin' | grep -q .; then exit 1; fi
+grep -q 'Copyright (c) 2023-2026 The ggml authors' "$root/files/share/doc/$PACKAGE/WHISPER-LICENSE.txt"
 ffmpeg=(flatpak run --user "--command=/app/lib/$PACKAGE/ffmpeg" "$APP_ID")
 "${ffmpeg[@]}" -v error -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine -t 2 \
   -c:v mpeg4 -q:v 4 -pix_fmt yuv420p -c:a aac "$work/clip.mp4"

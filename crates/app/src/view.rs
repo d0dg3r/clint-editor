@@ -16,6 +16,7 @@ mod panel;
 mod pin;
 mod preview;
 mod project;
+mod recognise;
 mod screen;
 mod speed;
 mod start;
@@ -27,13 +28,15 @@ mod transition;
 use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
 use crate::export_dialog::{self, ExportDialog};
+use crate::mcp::{Ask, Verdict, WindowMcp};
 use crate::measure::{Measure, Next};
+use crate::recording::{MicError, Recording};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
     Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, RecentProject, SaveState,
-    SaveStatus,
+    SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -50,7 +53,10 @@ use project::ProjectInfo;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -64,6 +70,15 @@ const ADD_ROOM: Pixels = px(1000.);
 const FRAMES_PER_SECOND: u32 = 30;
 
 pub struct MainView {
+    /// The MCP server of this window, while the person has turned MCP on. Dropped before
+    /// the editor, so that a reader never outlives the project lock.
+    mcp: Option<WindowMcp>,
+    /// The receiver of the MCP server that is on now, so a stopped server cannot drop a later ask.
+    agent_asks: Option<Arc<Mutex<Receiver<Ask>>>>,
+    /// The change the window is asking about now.
+    agent_ask: Option<Ask>,
+    /// Further changes, shown one after the other.
+    agent_waiting: VecDeque<Ask>,
     /// Shared with the background tasks that decode. `None` without usable graphics.
     editor: Option<Arc<Mutex<Editor>>>,
     /// What the editor says about the film, as of the last change.
@@ -72,6 +87,8 @@ pub struct MainView {
     can_redo: bool,
     selection: Option<Item>,
     playhead: Duration,
+    /// The playhead in milliseconds, for MCP to read while the window holds the film.
+    shared_playhead: Arc<AtomicU64>,
     preview: preview::Preview,
     places: Places,
     /// Plays the film and composes the preview. It reads its own snapshot of the film, so
@@ -80,6 +97,8 @@ pub struct MainView {
     measure: Option<Measure>,
     /// Why the film is silent.
     sound_problem: Option<String>,
+    /// The spoken comment being recorded, if any.
+    recording: Option<Recording>,
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
@@ -126,6 +145,15 @@ enum Action {
     AddSounds {
         paths: Vec<PathBuf>,
         at: Duration,
+    },
+    /// Places a recorded comment as a sound pinned at the playhead.
+    AddComment {
+        path: PathBuf,
+        at: Duration,
+    },
+    /// Runs recognition again on a comment sound.
+    RecogniseComment {
+        sound: SoundId,
     },
     /// Continues where the user left off, or with the project the app was started with.
     Resume {
@@ -216,17 +244,23 @@ impl MainView {
             });
         }
         let mut this = Self {
+            mcp: None,
+            agent_asks: None,
+            agent_ask: None,
+            agent_waiting: VecDeque::new(),
             editor,
             layout: Layout::default(),
             can_undo: false,
             can_redo: false,
             selection: None,
             playhead: Duration::ZERO,
+            shared_playhead: Arc::new(AtomicU64::new(0)),
             preview: preview::Preview::default(),
             places: Places::default(),
             transport,
             measure: Measure::from_arguments(),
             sound_problem,
+            recording: None,
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
@@ -252,6 +286,9 @@ impl MainView {
             }),
             // Stop the player's threads before the program ends.
             _quit: cx.on_app_quit(|this, _| {
+                this.drop_agent_asks();
+                this.agent_asks = None;
+                this.mcp = None;
                 this.transport = None;
                 async {}
             }),
@@ -306,6 +343,155 @@ impl MainView {
                 self.set_playhead(start, window, cx);
             }
         }
+    }
+
+    /// Turns MCP on or off. A fresh start leaves it off. Reading does not change the film.
+    /// A change waits until the person accepts it.
+    fn toggle_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp.is_some() {
+            // Answer waiting changes before the server thread is joined.
+            self.drop_agent_asks();
+            self.agent_asks = None;
+            self.mcp = None;
+        } else {
+            match WindowMcp::start(self.editor.clone(), Arc::clone(&self.shared_playhead)) {
+                Ok((server, asked)) => {
+                    self.mcp = Some(server);
+                    let asked = Arc::new(Mutex::new(asked));
+                    self.agent_asks = Some(asked.clone());
+                    self.watch_agent(asked, window, cx);
+                }
+                Err(error) => self.message = Some(error),
+            }
+        }
+        cx.notify();
+    }
+
+    /// Brings each change the agent asks for into the window.
+    fn watch_agent(
+        &self,
+        asked: Arc<Mutex<Receiver<Ask>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let waiting = asked.clone();
+                let received = cx
+                    .background_executor()
+                    .spawn(async move { lock(&waiting).recv() })
+                    .await;
+                match received {
+                    Ok(ask) => {
+                        if this
+                            .update_in(cx, |this, window, cx| this.take_agent_ask(ask, window, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        let asked = asked.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            if this
+                                .agent_asks
+                                .as_ref()
+                                .is_some_and(|current| Arc::ptr_eq(current, &asked))
+                            {
+                                this.drop_agent_asks();
+                                this.agent_asks = None;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn take_agent_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp.is_none() {
+            let _ = ask.reply.send(Verdict::Refused);
+            return;
+        }
+        if self.agent_ask.is_some() {
+            self.agent_waiting.push_back(ask);
+        } else {
+            self.show_agent_ask(ask, window, cx);
+        }
+    }
+
+    fn show_next_agent_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_ask.is_none()
+            && let Some(ask) = self.agent_waiting.pop_front()
+        {
+            self.show_agent_ask(ask, window, cx);
+        }
+    }
+
+    /// Shows the change and pauses, so the person can read it and answer.
+    fn show_agent_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_ask = Some(ask);
+        if self.is_playing() {
+            self.set_playhead(self.playhead, window, cx);
+        }
+        // During playback the interface is kept as it was drawn.
+        cx.notify();
+    }
+
+    /// Drops every unanswered change. The agent is refused and the film stays as it was.
+    fn drop_agent_asks(&mut self) {
+        if let Some(ask) = self.agent_ask.take() {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        for ask in self.agent_waiting.drain(..) {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+    }
+
+    /// Applies the change the person accepted, the same way a hand edit does.
+    fn accept_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(ask) = self.agent_ask.take() else {
+            return;
+        };
+        let edit = ask.edit.clone();
+        let verdict = match self.edit(window, cx, {
+            let edit = edit.clone();
+            move |editor| editor.apply(edit)
+        }) {
+            Some(Ok(_)) => {
+                if matches!(edit, Edit::RecogniseComment { .. })
+                    && let Some(editor) = self.editor.clone()
+                    && let Some(problem) = lock(&editor).recognition_problem()
+                {
+                    self.message = Some(messages::recognition(&problem));
+                }
+                Verdict::Accepted
+            }
+            Some(Err(error)) => {
+                let said = messages::edit(&error);
+                self.message = Some(said.clone());
+                Verdict::Failed(said)
+            }
+            None => Verdict::Failed(t!("error_graphics").into_owned()),
+        };
+        let _ = ask.reply.send(verdict);
+        self.show_next_agent_ask(window, cx);
+        cx.notify();
+    }
+
+    /// Leaves the film as it was.
+    fn refuse_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ask) = self.agent_ask.take() {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        self.show_next_agent_ask(window, cx);
+        cx.notify();
     }
 
     /// Ends the step that `adjust` began, if one is open.
@@ -383,9 +569,25 @@ impl MainView {
         cx.notify();
     }
 
+    /// Notes where the playhead is, so that MCP reads the same place as the window.
+    fn remember_playhead(&self) {
+        let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+        self.shared_playhead.store(millis, Ordering::SeqCst);
+    }
+
+    /// Whether a spoken comment is being recorded: the film stays quiet and the playhead still.
+    fn recording_holds(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Moves the playhead and shows the picture there.
     fn set_playhead(&mut self, time: Duration, window: &mut Window, cx: &mut Context<Self>) {
-        self.playhead = time.min(self.layout.length);
+        let time = time.min(self.layout.length);
+        if self.recording_holds() && time != self.playhead {
+            return;
+        }
+        self.playhead = time;
+        self.remember_playhead();
         if let Some(transport) = &mut self.transport {
             transport.stop_at = None;
         }
@@ -401,6 +603,9 @@ impl MainView {
     /// Moves the playhead while the mouse is held on the ruler: playback waits and only key
     /// pictures are shown, which are quick to reach.
     fn scrub_to(&mut self, time: Duration, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -412,6 +617,7 @@ impl MainView {
         transport.dragging.get_or_insert(playing);
         self.playhead = time.min(self.layout.length);
         transport.player.scrub(self.playhead);
+        self.remember_playhead();
         cx.notify();
     }
 
@@ -420,6 +626,7 @@ impl MainView {
     fn end_scrub(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A slider whose panel disappeared under the mouse never reports its release.
         self.end_look_step(cx);
+        let recording = self.recording.is_some();
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -427,13 +634,16 @@ impl MainView {
             return;
         };
         transport.player.seek(self.playhead);
-        if was_playing {
+        if was_playing && !recording {
             transport.player.resume();
         }
         cx.notify();
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         // Nothing old may lie over the film while it plays.
         if !self.busy {
             self.message = None;
@@ -449,6 +659,7 @@ impl MainView {
             } else {
                 transport.player.play();
             }
+            self.remember_playhead();
             cx.notify();
         }
     }
@@ -491,11 +702,18 @@ impl MainView {
             transport.player.pause();
         }
         // The playhead goes with the film, also over its last step to the end.
+        let recording = self.recording.is_some();
+        let playing = transport.player.is_playing();
+        if recording && playing {
+            transport.player.pause();
+        }
         let playing = transport.player.is_playing();
         let was_at_start = self.playhead.is_zero();
-        if playing || transport.was_playing && transport.dragging.is_none() {
+        if !recording && (playing || transport.was_playing && transport.dragging.is_none()) {
             self.playhead = transport.player.position();
         }
+        let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+        self.shared_playhead.store(millis, Ordering::SeqCst);
         if transport.was_playing != playing || was_at_start != self.playhead.is_zero() {
             cx.notify();
         }
@@ -542,22 +760,28 @@ impl MainView {
         let (Some(measure), Some(transport)) = (&mut self.measure, &mut self.transport) else {
             return;
         };
+        let recording = self.recording.is_some();
         let player = &mut transport.player;
         let (length, position) = (player.length(), player.position());
         match measure.step(length, position, player.is_playing(), redraws) {
             Next::Nothing => {}
-            Next::Seek(time) => {
+            Next::Seek(time) if !recording => {
                 self.playhead = time;
+                let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+                self.shared_playhead.store(millis, Ordering::SeqCst);
                 player.seek(time);
             }
-            Next::Scrub(time) => {
+            Next::Scrub(time) if !recording => {
                 self.playhead = time;
+                let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+                self.shared_playhead.store(millis, Ordering::SeqCst);
                 player.scrub(time);
             }
-            Next::Play => {
+            Next::Play if !recording => {
                 player.reset_statistics();
                 player.play();
             }
+            Next::Seek(_) | Next::Scrub(_) | Next::Play => {}
             Next::Quit => {
                 let report =
                     measure.report(player.length(), player.statistics(), player.playback_size());
@@ -649,6 +873,67 @@ impl MainView {
                 let paths = chosen.await?;
                 Ok((!paths.is_empty()).then(|| Action::for_files(paths, playhead)))
             },
+            window,
+            cx,
+        );
+    }
+
+    /// Starts recording a spoken comment, or stops it and places the sound.
+    fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recording.is_some() {
+            self.stop_recording(window, cx);
+            return;
+        }
+        if self.busy || self.editor.is_none() {
+            return;
+        }
+        if self.layout.clip_at(self.playhead).is_none() {
+            self.message = Some(t!("error_no_clip").into_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(transport) = &mut self.transport
+            && transport.player.is_playing()
+        {
+            transport.player.pause();
+            self.playhead = transport.player.position();
+        }
+        self.remember_playhead();
+        match Recording::start() {
+            Ok(recording) => {
+                self.recording = Some(recording);
+                self.message = None;
+            }
+            Err(MicError::Missing) => {
+                self.message = Some(t!("error_no_microphone").into_owned());
+            }
+            Err(MicError::Refused) => {
+                self.message = Some(t!("error_microphone_refused").into_owned());
+            }
+        }
+        cx.notify();
+    }
+
+    fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recording) = self.recording.take() else {
+            return;
+        };
+        let at = self.playhead;
+        let path = std::env::temp_dir().join(format!(
+            "clint-comment-{}.wav",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_millis())
+                .unwrap_or(0)
+        ));
+        if recording.finish(&path).is_err() {
+            let _ = std::fs::remove_file(&path);
+            self.message = Some(t!("error_no_microphone").into_owned());
+            cx.notify();
+            return;
+        }
+        self.perform(
+            async move { Ok(Some(Action::AddComment { path, at })) },
             window,
             cx,
         );
@@ -811,6 +1096,7 @@ impl MainView {
         if outcome.switched {
             self.selection = None;
             self.playhead = Duration::ZERO;
+            self.remember_playhead();
             self.zoom_to_fit(cx);
         }
         if outcome.switched || outcome.found {
@@ -850,7 +1136,7 @@ impl MainView {
 
     /// The actions on top: what can be added, the project, and the way out as a film.
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let idle = !self.busy && self.editor.is_some();
+        let idle = !self.busy && self.editor.is_some() && self.recording.is_none();
         let has_clips = !self.layout.clips.is_empty();
         let width = window.viewport_size().width;
         let add = |id: &'static str, icon: IconName, label: Cow<'_, str>| {
@@ -866,6 +1152,15 @@ impl MainView {
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let sound = add("add-sound", IconName::Music, t!("add_sound"))
             .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
+        let recording = self.recording.is_some();
+        let comment_label = if recording {
+            t!("stop_recording")
+        } else {
+            t!("record_comment")
+        };
+        let comment = add("record-comment", IconName::Mic, comment_label)
+            .disabled(self.busy || self.editor.is_none())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_recording(window, cx)));
         let title_card = add("add-title-card", IconName::Captions, t!("add_title_card"))
             .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
         let text = add("add-text", IconName::Type, t!("text"))
@@ -904,6 +1199,7 @@ impl MainView {
             .gap_2()
             .child(media)
             .child(sound)
+            .child(comment)
             .child(title_card)
             .child(text)
             .child(overlay)
@@ -955,7 +1251,13 @@ impl MainView {
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
         let playback = self.transport.as_ref().map(|transport| {
-            transport.controls(self.playhead, self.layout.length, &self.places, cx)
+            transport.controls(
+                self.playhead,
+                self.layout.length,
+                &self.places,
+                self.recording_holds(),
+                cx,
+            )
         });
         // Both sides grow alike, which keeps playback in the middle.
         let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
@@ -1011,6 +1313,33 @@ impl MainView {
         };
         let said = |text: String| div().flex_1().min_w_0().child(text).into_any_element();
         let mut notices: Vec<Div> = Vec::new();
+        if let Some(ask) = &self.agent_ask {
+            let what = ask.consent.clone();
+            let accept = Button::new("mcp-accept")
+                .primary()
+                .label(t!("mcp_accept").into_owned())
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.accept_agent(window, cx)));
+            let refuse = Button::new("mcp-refuse")
+                .label(t!("mcp_refuse").into_owned())
+                .on_click(cx.listener(|this, _, window, cx| this.refuse_agent(window, cx)));
+            notices.push(
+                card(cx)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(t!("mcp_consent_title").into_owned())
+                    .child(what)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(refuse)
+                            .child(accept),
+                    ),
+            );
+        }
         if let Some(notice) = deleted {
             let close = close("close-deleted", |this| this.deleted_with_clip = None);
             notices.push(row(notice.into_any_element(), Some(close)));
@@ -1077,6 +1406,37 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         }
         Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
+        Action::AddComment { path, at } => {
+            // Recording, the sound and its texts are one undo step.
+            editor.begin_step();
+            let result = editor
+                .apply(Edit::AddComment {
+                    path: path.clone(),
+                    at,
+                })
+                .map(|item| {
+                    outcome.added = item;
+                    if let Some(Item::Sound(sound)) = item {
+                        let _ = editor.apply(Edit::RecogniseComment { sound });
+                    }
+                })
+                .map_err(|error| messages::edit(&error))
+                .and_then(|()| match editor.recognition_problem() {
+                    Some(problem) => Err(messages::recognition(&problem)),
+                    None => Ok(()),
+                });
+            editor.end_step();
+            let _ = std::fs::remove_file(&path);
+            result
+        }
+        Action::RecogniseComment { sound } => editor
+            .apply(Edit::RecogniseComment { sound })
+            .map(|_| ())
+            .map_err(|error| messages::edit(&error))
+            .and_then(|()| match editor.recognition_problem() {
+                Some(problem) => Err(messages::recognition(&problem)),
+                None => Ok(()),
+            }),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
@@ -1199,7 +1559,13 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
-            .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
+            .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+                if this.recording.is_some() {
+                    this.toggle_recording(window, cx);
+                } else {
+                    this.select(None, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))

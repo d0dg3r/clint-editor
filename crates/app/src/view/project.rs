@@ -151,6 +151,7 @@ impl MainView {
                 .child(messages::save_state(state))
         });
         let idle = !self.busy && self.editor.is_some();
+        let mcp_on = self.mcp.is_some();
         let recent: Vec<(String, PathBuf)> = (self.recent.iter().take(RECENT))
             .map(|project| (recent_label(project), project.path.clone()))
             .collect();
@@ -188,7 +189,12 @@ impl MainView {
                             .on_click(open),
                     )
                 });
+                let mcp =
+                    window.listener_for(&view, |this, _, window, cx| this.toggle_mcp(window, cx));
+                let mcp_label = if mcp_on { t!("mcp_off") } else { t!("mcp_on") };
                 menu.separator()
+                    .item(item(mcp_label).on_click(mcp))
+                    .separator()
                     .item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
             });
         div()

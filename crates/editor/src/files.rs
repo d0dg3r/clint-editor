@@ -143,6 +143,7 @@ impl Editor {
         let claim = self.claim(&path)?;
         // Nothing older may arrive after this.
         self.saver.status().wait();
+        let recordings = self.recordings_folder();
         project_file::encode(&self.project)
             .and_then(|contents| project_file::replace(&path, &contents))
             .map_err(|error| {
@@ -157,6 +158,11 @@ impl Editor {
         }
         self.file = Some(path);
         self.claim = claim;
+        self.take_recordings_along(recordings);
+        // The project now names the recordings at their new place.
+        if let Ok(contents) = project_file::encode(&self.project) {
+            let _ = project_file::replace(self.file.as_ref().expect("just set"), &contents);
+        }
         self.keep_backup();
         self.saver.set_failed(false);
         self.remember();

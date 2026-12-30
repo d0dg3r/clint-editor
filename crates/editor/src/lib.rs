@@ -19,6 +19,7 @@ mod project;
 mod project_file;
 mod quality;
 mod recent;
+mod recordings;
 mod render;
 mod saver;
 mod sounds;
@@ -28,6 +29,7 @@ mod texts;
 mod thumbnails;
 mod transition;
 mod waveforms;
+mod whisper;
 
 pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
@@ -57,6 +59,7 @@ pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
+pub use whisper::RecognitionError;
 
 use claim::Claim;
 use film::Machine;
@@ -85,6 +88,12 @@ pub enum Edit {
     InsertMedia { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
+    /// Lays a spoken comment over the film from a film time on and pins it to the clip
+    /// there. Without a clip the film stays as it is. Texts wait for `RecogniseComment`.
+    AddComment { path: PathBuf, at: Duration },
+    /// Runs recognition on a comment sound. The texts of that recognition are replaced.
+    /// An ordinary sound is left as it is. Failure leaves the previous texts.
+    RecogniseComment { sound: SoundId },
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
     /// lets it keep its film time again. Neither moves the sound.
     PinSound { sound: SoundId, pinned: bool },
@@ -196,6 +205,8 @@ pub enum EditError {
     /// There is no clip that a text, an overlay or a pinned sound could belong to, or none
     /// behind a transition.
     NoClip,
+    /// The file has no audible sound, so it cannot be a spoken comment.
+    Silent,
 }
 
 impl std::fmt::Display for EditError {
@@ -211,6 +222,7 @@ impl std::fmt::Display for EditError {
             }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
             EditError::NoClip => write!(f, "there is no clip"),
+            EditError::Silent => write!(f, "the recording is silent"),
         }
     }
 }
@@ -250,6 +262,32 @@ impl std::fmt::Display for PictureError {
 
 impl std::error::Error for PictureError {}
 
+/// Below this the recording is treated as silence.
+const SILENT: f32 = 1e-4;
+
+/// Whether the sound of `path` stays below [`SILENT`] for its whole length.
+fn silent(path: &Path, length: Duration) -> bool {
+    let Some(mut audio) = Audio::open(path) else {
+        return true;
+    };
+    let samples = (length.as_secs_f64() * f64::from(SAMPLE_RATE)).ceil() as i64;
+    if samples <= 0 {
+        return true;
+    }
+    let chunk = i64::from(SAMPLE_RATE);
+    let mut at = 0;
+    while at < samples {
+        let n = (samples - at).min(chunk) as usize;
+        let mut buf = vec![0.0; n * CHANNELS];
+        audio.add(at, &mut buf);
+        if buf.iter().any(|sample| sample.abs() > SILENT) {
+            return false;
+        }
+        at += n as i64;
+    }
+    true
+}
+
 /// A film being edited.
 pub struct Editor {
     project: Project,
@@ -268,6 +306,14 @@ pub struct Editor {
     machine: Arc<Machine>,
     /// Behind `picture_at`, with the decoders of the pictures shown last.
     pictures: Pictures,
+    /// The Whisper program tests chose, if any.
+    whisper: Option<PathBuf>,
+    /// The model file tests chose, if any. Then nothing is downloaded.
+    whisper_model: Option<PathBuf>,
+    /// Where the model is downloaded from, if tests named another place.
+    whisper_model_url: Option<String>,
+    /// Why the last recognition added no texts.
+    recognition_problem: Option<whisper::RecognitionError>,
 }
 
 impl Editor {
@@ -307,6 +353,10 @@ impl Editor {
                 pictures
             },
             machine,
+            whisper: None,
+            whisper_model: None,
+            whisper_model_url: None,
+            recognition_problem: None,
         })
     }
 
@@ -476,6 +526,29 @@ impl Editor {
                 let (path, length) = self.import_sound(&path)?;
                 let id = self.project.add_sound(path, length, at);
                 Ok(Some(Item::Sound(id)))
+            }
+            Edit::AddComment { path, at } => {
+                self.recognition_problem = None;
+                if self.project.layout().clip_at(at).is_none() {
+                    return Err(EditError::NoClip);
+                }
+                let (path, length) = self.import_sound(&path)?;
+                if silent(&path, length) {
+                    return Err(EditError::Silent);
+                }
+                let path = self.keep_recording(path)?;
+                let id = self.project.add_sound(path, length, at);
+                self.project.pin_sound(id, true)?;
+                self.project.mark_comment(id);
+                Ok(Some(Item::Sound(id)))
+            }
+            Edit::RecogniseComment { sound } => {
+                self.recognition_problem = None;
+                self.layout().sound(sound).ok_or(EditError::Gone)?;
+                if self.project.is_comment(sound) {
+                    self.recognise_comment(sound);
+                }
+                Ok(None)
             }
             Edit::Delete(Item::Sound(sound)) => {
                 self.project.delete_sound(sound).ok_or(EditError::Gone)?;

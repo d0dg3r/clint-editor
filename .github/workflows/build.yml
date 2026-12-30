@@ -61,6 +61,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libclang-dev pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev \
             libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            cmake g++ \
             patchelf desktop-file-utils appstream flatpak flatpak-builder xvfb xauth
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/nfpm.deb" "$NFPM"
           echo "${{ matrix.nfpm_sha256 }}  $RUNNER_TEMP/nfpm.deb" | sha256sum -c -
@@ -73,8 +74,22 @@ jobs:
         with:
           key: package-${{ matrix.os }}
 
+      - name: Restore the Whisper source
+        id: whisper
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/downloads
+          key: whisper-${{ runner.os }}-${{ hashFiles('xtask/src/main.rs') }}
+
       - name: Build deb, rpm and Arch package
         run: packaging/linux/package.sh deb rpm arch
+
+      - name: Save the Whisper source
+        if: steps.whisper.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/downloads
+          key: ${{ steps.whisper.outputs.cache-primary-key }}
 
       - name: Build Flatpak
         run: packaging/linux/package.sh --skip-build flatpak

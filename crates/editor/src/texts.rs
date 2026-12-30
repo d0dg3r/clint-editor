@@ -2,7 +2,9 @@
 //! like the rest of the project model.
 
 use crate::anchor::{Anchor, lanes};
-use crate::project::{ClipId, Layout, Project, SHOWN_LENGTH, TextId, microsecond, microseconds};
+use crate::project::{
+    ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
+};
 use crate::text::{Setting, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -85,6 +87,9 @@ pub(crate) struct StoredText {
     pub(crate) anchor: Anchor,
     #[serde(flatten)]
     text: Text,
+    /// The comment sound these words were taken from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_sound: Option<SoundId>,
 }
 
 /// A text where it lies in the film.
@@ -98,6 +103,8 @@ pub struct PlacedText {
     /// The lane it is shown in, counted from zero. Texts that overlap have different ones.
     pub lane: usize,
     pub text: Text,
+    /// The comment sound these words were taken from, if they came from speech.
+    pub from_sound: Option<SoundId>,
 }
 
 impl PlacedText {
@@ -144,6 +151,7 @@ pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
                 start,
                 lane: 0,
                 text: stored.text.clone().within(),
+                from_sound: stored.from_sound,
             })
         })
         .collect();
@@ -163,6 +171,26 @@ impl Project {
             id,
             anchor,
             text: text.within(),
+            from_sound: None,
+        });
+        Some(id)
+    }
+
+    /// A text that stays on `clip`, starting at film time `at` as far as that clip shows it.
+    pub(crate) fn add_text_on_clip(
+        &mut self,
+        clip: ClipId,
+        at: Duration,
+        text: Text,
+        from_sound: Option<SoundId>,
+    ) -> Option<TextId> {
+        let anchor = Anchor::on_clip(&self.layout(), clip, at)?;
+        let id = TextId(self.new_number());
+        self.texts.push(StoredText {
+            id,
+            anchor,
+            text: text.within(),
+            from_sound,
         });
         Some(id)
     }
@@ -190,5 +218,10 @@ impl Project {
         let index = self.texts.iter().position(|text| text.id == id)?;
         self.texts.remove(index);
         Some(())
+    }
+
+    /// Takes away every text that came from this comment sound.
+    pub(crate) fn delete_texts_from(&mut self, sound: SoundId) {
+        self.texts.retain(|text| text.from_sound != Some(sound));
     }
 }

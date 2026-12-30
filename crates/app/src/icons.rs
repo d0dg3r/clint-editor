@@ -13,6 +13,7 @@ icon_assets!(
         Film,
         ImagePlus,
         Layers2,
+        Mic,
         Music,
         Redo2,
         RotateCw,

@@ -1,6 +1,9 @@
 //! `clint --export film.mp4 a.mp4 b.mp4 …` lines up the videos and exports them without a
 //! window. The tests of the packages use it to check an installed app.
 //!
+//! `clint --mcp` is the stdio bridge of an MCP host. It talks to the open window and does
+//! not open the project.
+//!
 //! `clint holiday.clint` opens a project; file managers start the app like this.
 
 use editor::Editor;

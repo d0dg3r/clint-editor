@@ -4,9 +4,13 @@
 #   podman run --rm -v "$PWD:/clint:ro" debian:13 /clint/packaging/linux/test-package.sh /clint/dist/clint-….deb
 set -euxo pipefail
 file=$1
+# Ubuntu and Arch containers leave /usr/share/doc out. The licences have to be installed.
 case $file in
   *.deb)
     export DEBIAN_FRONTEND=noninteractive
+    if [ -f /etc/dpkg/dpkg.cfg.d/excludes ]; then
+      sed -i '\|^path-exclude=/usr/share/doc/\*$|d' /etc/dpkg/dpkg.cfg.d/excludes
+    fi
     apt-get update -q
     apt-get install -qy --no-install-recommends "$file" mesa-vulkan-drivers xvfb xauth >/dev/null
     remove() { apt-get purge -qy clint; }
@@ -16,6 +20,7 @@ case $file in
     remove() { dnf remove -qy clint; }
     ;;
   *.pkg.tar.zst)
+    sed -i 's| usr/share/doc/\*||' /etc/pacman.conf
     pacman -Syu --noconfirm --noprogressbar vulkan-swrast xorg-server-xvfb xorg-xauth >/dev/null
     pacman -U --noconfirm --noprogressbar "$file"
     remove() { pacman -R --noconfirm clint; }
@@ -27,6 +32,13 @@ esac
 ldd /usr/lib/clint/clint
 if ldd /usr/lib/clint/clint | grep 'not found'; then exit 1; fi
 if ldd /usr/lib/clint/clint | grep -E 'lib(av|sw)' | grep -v /usr/lib/clint/; then exit 1; fi
+
+# Every package ships the Whisper program beside the app; the model is not in the package.
+test -x /usr/lib/clint/whisper-cli
+/usr/lib/clint/whisper-cli -h >/dev/null 2>&1
+if find /usr/lib/clint /usr/share/doc/clint -name 'ggml*.bin' | grep -q .; then exit 1; fi
+test -s /usr/share/doc/clint/WHISPER-LICENSE.txt
+grep -q 'Copyright (c) 2023-2026 The ggml authors' /usr/share/doc/clint/WHISPER-LICENSE.txt
 
 program=/usr/lib/clint/ffmpeg
 [ -x $program ] || program=ffmpeg

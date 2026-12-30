@@ -1,14 +1,14 @@
 # Packages and releases
 
-| System | Package | FFmpeg libraries | `ffmpeg` program for the export |
-|---|---|---|---|
-| Windows 10 and 11, x64 and ARM | `…-windows-…-setup.exe`, installs per user | in the package | in the package |
-| Debian 12, Ubuntu 22.04 and newer, x86_64 and ARM | `.deb` | in the package | from the system |
-| Fedora, x86_64 and ARM | `.rpm` | in the package | in the package |
-| Arch, x86_64 and ARM | `.pkg.tar.zst` | in the package | from the system |
-| Other Linux systems, x86_64 and ARM | `.flatpak` | in the package | in the package |
+| System | Package | FFmpeg libraries | `ffmpeg` program for the export | Whisper program |
+|---|---|---|---|---|
+| Windows 10 and 11, x64 and ARM | `…-windows-…-setup.exe`, installs per user | in the package | in the package | in the package |
+| Debian 12, Ubuntu 22.04 and newer, x86_64 and ARM | `.deb` | in the package | from the system | in the package |
+| Fedora, x86_64 and ARM | `.rpm` | in the package | in the package | in the package |
+| Arch, x86_64 and ARM | `.pkg.tar.zst` | in the package | from the system | in the package |
+| Other Linux systems, x86_64 and ARM | `.flatpak` | in the package | in the package | in the package |
 
-The libraries are the pinned LGPL build from `xtask/src/main.rs` everywhere (ADR 0003). The systems' own FFmpeg is GPL or has another version. The program comes from the system where that one has x264, which gives better pictures than the OpenH264 of the LGPL build.
+The libraries are the pinned LGPL build from `xtask/src/main.rs` everywhere (ADR 0003). The systems' own FFmpeg is GPL or has another version. The program comes from the system where that one has x264, which gives better pictures than the OpenH264 of the LGPL build. Every package ships the Whisper program from the pinned whisper.cpp source (ADR 0005). The speech model is not in the package.
 
 ## Make a release
 

@@ -10,6 +10,39 @@ add_media:
 add_sound:
   en: Sound
   de: Ton
+record_comment:
+  en: Record comment
+  de: Kommentar aufnehmen
+stop_recording:
+  en: Stop recording
+  de: Aufnahme beenden
+error_no_microphone:
+  en: There is no microphone. Connect one, then try again.
+  de: Es gibt kein Mikrofon. Schliesse eines an und versuch es erneut.
+error_microphone_refused:
+  en: Clint is not allowed to use the microphone. Allow it in the system settings, then try again.
+  de: Clint darf das Mikrofon nicht nutzen. Erlaube es in den Systemeinstellungen und versuch es erneut.
+error_silent:
+  en: The recording is silent. Nothing was added to the film.
+  de: Die Aufnahme ist still. Es wurde nichts zum Film hinzugefügt.
+error_no_whisper:
+  en: The speech recognition program is missing. The comment stays on the film.
+  de: Das Programm für die Spracherkennung fehlt. Der Kommentar bleibt im Film.
+error_recognition:
+  en: The words could not be written as texts. The comment stays on the film.
+  de: Die Wörter konnten nicht als Texte geschrieben werden. Der Kommentar bleibt im Film.
+error_whisper_download:
+  en: The speech model could not be downloaded. The comment stays on the film.
+  de: Das Sprachmodell konnte nicht geladen werden. Der Kommentar bleibt im Film.
+error_whisper_model:
+  en: The speech model failed its check. The comment stays on the film.
+  de: Das Sprachmodell hat die Prüfung nicht bestanden. Der Kommentar bleibt im Film.
+recognise_again:
+  en: Recognise again
+  de: Erneut erkennen
+recognise_again_hint:
+  en: The texts of this comment are replaced, even if they were edited.
+  de: Die Texte dieses Kommentars werden ersetzt, auch wenn sie geändert wurden.
 clip_binding:
   en: Clip
   de: Clip
@@ -496,6 +529,204 @@ corner_bottom_right:
 project:
   en: Project
   de: Projekt
+mcp_on:
+  en: Turn MCP on
+  de: MCP einschalten
+mcp_off:
+  en: Turn MCP off
+  de: MCP ausschalten
+mcp_refused:
+  en: Open Clint and turn MCP on.
+  de: Öffne Clint und schalte MCP ein.
+error_mcp:
+  en: MCP could not be turned on.
+  de: MCP konnte nicht eingeschaltet werden.
+mcp_consent_title:
+  en: An agent wants to change the film.
+  de: Ein Agent möchte den Film ändern.
+mcp_accept:
+  en: Accept
+  de: Annehmen
+mcp_refuse:
+  en: Refuse
+  de: Ablehnen
+mcp_change_accepted:
+  en: The change was accepted.
+  de: Die Änderung wurde angenommen.
+mcp_change_refused:
+  en: The change was refused. The film is unchanged.
+  de: Die Änderung wurde abgelehnt. Der Film bleibt, wie er war.
+mcp_change_unknown:
+  en: That change is not offered.
+  de: Diese Änderung wird nicht angeboten.
+mcp_want_add_media:
+  en: "Add %{file}."
+  de: "%{file} hinzufügen."
+mcp_want_insert_media:
+  en: "Insert %{file} at %{time}."
+  de: "%{file} bei %{time} einfügen."
+mcp_want_add_sound:
+  en: "Add the sound %{file} at %{time}."
+  de: "Den Ton %{file} bei %{time} hinzufügen."
+mcp_want_add_comment:
+  en: "Set %{file} as a comment, pinned at the playhead %{time}."
+  de: "%{file} als Kommentar setzen, angeheftet an der Abspielposition %{time}."
+mcp_want_add_comment_at_playhead:
+  en: "Set %{file} as a comment, pinned at the playhead %{time}. The named time is not used."
+  de: "%{file} als Kommentar setzen, angeheftet an der Abspielposition %{time}. Die genannte Zeit wird nicht verwendet."
+mcp_want_recognise_comment:
+  en: Recognise a comment.
+  de: Einen Kommentar erkennen.
+mcp_want_title_card:
+  en: "Add the title card \"%{words}\"."
+  de: "Die Titelkarte «%{words}» hinzufügen."
+mcp_want_set_title_card:
+  en: "Change a title card to \"%{words}\"."
+  de: "Eine Titelkarte in «%{words}» ändern."
+mcp_want_add_text:
+  en: "Add the text \"%{words}\" at %{time}."
+  de: "Den Text «%{words}» bei %{time} hinzufügen."
+mcp_want_set_text:
+  en: "Change a text to \"%{words}\"."
+  de: "Einen Text in «%{words}» ändern."
+mcp_want_move_text:
+  en: "Move a text to %{time}."
+  de: "Einen Text nach %{time} verschieben."
+mcp_want_add_overlay:
+  en: "Lay %{file} over the film at %{time}."
+  de: "%{file} bei %{time} über den Film legen."
+mcp_want_set_overlay:
+  en: Change an overlay.
+  de: Ein Overlay ändern.
+mcp_want_move_overlay:
+  en: "Move an overlay to %{time}."
+  de: "Ein Overlay nach %{time} verschieben."
+mcp_want_raise_overlay:
+  en: Put an overlay in front.
+  de: Ein Overlay nach vorn legen.
+mcp_want_lower_overlay:
+  en: Put an overlay behind.
+  de: Ein Overlay nach hinten legen.
+mcp_want_delete:
+  en: "Delete a %{what}."
+  de: "%{what} löschen."
+mcp_want_trim:
+  en: Trim a clip.
+  de: Einen Clip kürzen.
+mcp_want_split:
+  en: "Split the clip at %{time}."
+  de: "Den Clip bei %{time} teilen."
+mcp_want_move_clip:
+  en: Move a clip.
+  de: Einen Clip verschieben.
+mcp_want_levels:
+  en: Change how loud something is.
+  de: Ändern, wie laut etwas ist.
+mcp_want_effect:
+  en: Change the look of a clip.
+  de: Das Aussehen eines Clips ändern.
+mcp_want_adjustments:
+  en: Change brightness, contrast or saturation of a clip.
+  de: Helligkeit, Kontrast oder Sättigung eines Clips ändern.
+mcp_want_set_length:
+  en: Change how long a clip is shown.
+  de: Ändern, wie lange ein Clip gezeigt wird.
+mcp_want_aspect:
+  en: Change the shape of the film.
+  de: Die Form des Films ändern.
+mcp_want_borders:
+  en: Change the borders of a clip.
+  de: Die Ränder eines Clips ändern.
+mcp_want_rotate:
+  en: Turn a clip.
+  de: Einen Clip drehen.
+mcp_want_speed:
+  en: Change how fast a clip plays.
+  de: Ändern, wie schnell ein Clip läuft.
+mcp_want_transition:
+  en: Change how a clip changes into the next.
+  de: Ändern, wie ein Clip in den nächsten übergeht.
+mcp_want_pin:
+  en: Pin a sound to its clip.
+  de: Einen Ton an seinen Clip heften.
+mcp_want_unpin:
+  en: Let a sound keep its film time.
+  de: Einen Ton bei seiner Filmzeit lassen.
+mcp_want_move_sound:
+  en: "Move a sound to %{time}."
+  de: "Einen Ton nach %{time} verschieben."
+mcp_want_trim_sound:
+  en: Trim a sound.
+  de: Einen Ton kürzen.
+mcp_want_relocate:
+  en: "Find %{file}."
+  de: "%{file} suchen."
+mcp_item_clip:
+  en: clip
+  de: einen Clip
+mcp_item_text:
+  en: text
+  de: einen Text
+mcp_item_sound:
+  en: sound
+  de: einen Ton
+mcp_item_overlay:
+  en: overlay
+  de: ein Overlay
+mcp_item_transition:
+  en: transition
+  de: einen Übergang
+mcp_tool_read_project:
+  en: Read the clips, sounds, texts and the playhead of the open project. Does not change the film.
+  de: Die Clips, Töne, Texte und die Abspielposition des offenen Projekts lesen. Ändert den Film nicht.
+mcp_tool_change_film:
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+mcp_instructions:
+  en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
+  de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
+mcp_did_not_start:
+  en: MCP did not start.
+  de: MCP ist nicht gestartet.
+mcp_no_socket:
+  en: There is no place for the MCP socket.
+  de: Es gibt keinen Ort für den MCP-Socket.
+mcp_no_pipe:
+  en: There is no place for the MCP pipe.
+  de: Es gibt keinen Ort für die MCP-Pipe.
+mcp_already_on:
+  en: MCP is already on in another window.
+  de: MCP ist schon in einem anderen Fenster an.
+mcp_cannot_read_user:
+  en: Cannot read the user of a process.
+  de: Der Benutzer eines Prozesses kann nicht gelesen werden.
+mcp_cannot_name_user:
+  en: Cannot name the user.
+  de: Der Benutzer kann nicht benannt werden.
+mcp_change_missing:
+  en: "Missing %{name}."
+  de: "%{name} fehlt."
+mcp_unknown_style:
+  en: That text style is not offered.
+  de: Dieser Textstil wird nicht angeboten.
+mcp_unknown_effect:
+  en: That effect is not offered.
+  de: Dieser Effekt wird nicht angeboten.
+mcp_unknown_speed:
+  en: That speed is not offered.
+  de: Diese Geschwindigkeit wird nicht angeboten.
+mcp_unknown_ratio:
+  en: That shape of the film is not offered.
+  de: Diese Form des Films wird nicht angeboten.
+mcp_unknown_borders:
+  en: Those borders are not offered.
+  de: Diese Ränder werden nicht angeboten.
+mcp_unknown_transition:
+  en: That transition is not offered.
+  de: Dieser Übergang wird nicht angeboten.
+mcp_unknown_corner:
+  en: That corner is not offered.
+  de: Diese Ecke wird nicht angeboten.
 about:
   en: About Clint
   de: Über Clint

@@ -1,0 +1,732 @@
+//! MCP in the open window (ADR 0004). The host starts `clint --mcp`; that bridge talks to
+//! the window over a local socket and does not open the project. MCP stays off until the
+//! person turns it on. Reading does not change the film. Every change waits until the
+//! person accepts it in the window.
+
+use crate::mcp_change::{self, ChangeRequest};
+use editor::{ClipKind, Edit, Editor, Layout};
+use rmcp::{
+    ErrorData, ServerHandler, ServiceExt,
+    handler::server::wrapper::Parameters,
+    model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+    transport::stdio,
+};
+use rust_i18n::t;
+use serde_json::json;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+/// A change an agent wants. The film stays as it is until the person answers.
+pub struct Ask {
+    pub edit: Edit,
+    /// What the window shows before the person accepts or refuses.
+    pub consent: String,
+    pub reply: oneshot::Sender<Verdict>,
+}
+
+/// What the person answered, or what became of an accepted change.
+#[derive(Debug)]
+pub enum Verdict {
+    Accepted,
+    Refused,
+    Failed(String),
+}
+
+/// The editor the window holds, if graphics work.
+pub type SharedEditor = Option<Arc<Mutex<Editor>>>;
+
+/// The playhead in milliseconds, shared with the MCP server.
+pub type SharedPlayhead = Arc<AtomicU64>;
+
+/// The MCP server of the open window, while the person has turned MCP on.
+pub struct WindowMcp {
+    stop: Arc<AtomicBool>,
+    cancel: CancellationToken,
+    thread: Option<JoinHandle<()>>,
+    /// Dropped with the server, so a waiting change is refused.
+    _asks: Sender<Ask>,
+}
+
+impl WindowMcp {
+    /// Listens for the stdio bridge. Fails if the socket cannot be made, or if another
+    /// window already has MCP on. The receiver brings each change to the window.
+    pub fn start(
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+    ) -> Result<(WindowMcp, Receiver<Ask>), String> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let cancel = CancellationToken::new();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let (asks, asked) = mpsc::channel();
+        let thread_stop = Arc::clone(&stop);
+        let thread_cancel = cancel.clone();
+        let thread_asks = asks.clone();
+        let thread = thread::Builder::new()
+            .name("clint-mcp".into())
+            .spawn(move || {
+                listen(
+                    editor,
+                    playhead,
+                    thread_asks,
+                    thread_stop,
+                    thread_cancel,
+                    ready_tx,
+                )
+            })
+            .map_err(|error| error.to_string())?;
+        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+            Ok(Ok(())) => Ok((
+                WindowMcp {
+                    stop,
+                    cancel,
+                    thread: Some(thread),
+                    _asks: asks,
+                },
+                asked,
+            )),
+            Ok(Err(error)) => {
+                stop.store(true, Ordering::SeqCst);
+                cancel.cancel();
+                let _ = thread.join();
+                Err(error)
+            }
+            Err(_) => {
+                stop.store(true, Ordering::SeqCst);
+                cancel.cancel();
+                let _ = thread.join();
+                Err(t!("mcp_did_not_start").into_owned())
+            }
+        }
+    }
+}
+
+impl Drop for WindowMcp {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.cancel.cancel();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+        remove_socket();
+    }
+}
+
+/// `clint --mcp`: the stdio bridge. `None` if the program was started for something else.
+pub fn bridge() -> Option<i32> {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next()? != "--mcp" {
+        return None;
+    }
+    Some(run_bridge())
+}
+
+fn run_bridge() -> i32 {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("cannot start MCP: {error}");
+            return 1;
+        }
+    };
+    runtime.block_on(async {
+        match connect().await {
+            Ok(stream) => {
+                if let Err(error) = forward(stream).await {
+                    eprintln!("MCP bridge: {error}");
+                    1
+                } else {
+                    0
+                }
+            }
+            Err(_) => refuse().await,
+        }
+    })
+}
+
+async fn refuse() -> i32 {
+    let server = ClintServer::refusing();
+    match server.serve(stdio()).await {
+        Ok(running) => {
+            let _ = running.waiting().await;
+            0
+        }
+        Err(error) => {
+            eprintln!("MCP bridge: {error}");
+            1
+        }
+    }
+}
+
+fn listen(
+    editor: SharedEditor,
+    playhead: SharedPlayhead,
+    asks: Sender<Ask>,
+    stop: Arc<AtomicBool>,
+    cancel: CancellationToken,
+    ready: mpsc::Sender<Result<(), String>>,
+) {
+    let runtime = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            let _ = ready.send(Err(error.to_string()));
+            return;
+        }
+    };
+    runtime.block_on(async move {
+        if let Err(error) = serve_window(editor, playhead, asks, stop, cancel, ready).await {
+            eprintln!("MCP: {error}");
+        }
+    });
+}
+
+#[derive(Clone)]
+struct ClintServer {
+    editor: SharedEditor,
+    playhead: SharedPlayhead,
+    asks: Option<Sender<Ask>>,
+    refuse: bool,
+}
+
+impl ClintServer {
+    fn reading(editor: SharedEditor, playhead: SharedPlayhead, asks: Sender<Ask>) -> Self {
+        Self {
+            editor,
+            playhead,
+            asks: Some(asks),
+            refuse: false,
+        }
+    }
+
+    fn refusing() -> Self {
+        Self {
+            editor: None,
+            playhead: Arc::new(AtomicU64::new(0)),
+            asks: None,
+            refuse: true,
+        }
+    }
+}
+
+/// A translated tool description that the MCP macros can keep.
+fn leaked(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn read_project_description() -> &'static str {
+    static TEXT: OnceLock<&'static str> = OnceLock::new();
+    TEXT.get_or_init(|| leaked(t!("mcp_tool_read_project").into_owned()))
+}
+
+fn change_film_description() -> &'static str {
+    static TEXT: OnceLock<&'static str> = OnceLock::new();
+    TEXT.get_or_init(|| leaked(t!("mcp_tool_change_film").into_owned()))
+}
+
+#[tool_router]
+impl ClintServer {
+    /// Reads the clips, sounds and texts of the open project. Does not change the film.
+    #[tool(name = "read_project", description = read_project_description())]
+    fn read_project(&self) -> Result<CallToolResult, ErrorData> {
+        if self.refuse {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("mcp_refused").into_owned(),
+            )]));
+        }
+        let Some(editor) = &self.editor else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("error_graphics").into_owned(),
+            )]));
+        };
+        let layout = lock(editor).layout();
+        let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
+        let body = serde_json::to_string_pretty(&snapshot(&layout, playhead))
+            .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
+        Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
+    }
+
+    /// Asks the person to accept a change. The film is not changed here.
+    #[tool(name = "change_film", description = change_film_description())]
+    async fn change_film(
+        &self,
+        Parameters(request): Parameters<ChangeRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if self.refuse {
+            return Ok(refused_mcp());
+        }
+        let Some(editor) = &self.editor else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("error_graphics").into_owned(),
+            )]));
+        };
+        let Some(asks) = &self.asks else {
+            return Ok(refused_mcp());
+        };
+        let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
+        let (edit, consent) = {
+            let layout = lock(editor).layout();
+            match mcp_change::asked(&request, &layout, playhead) {
+                Ok(asked) => asked,
+                Err(reason) => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(reason)]));
+                }
+            }
+        };
+        let (reply, answer) = oneshot::channel();
+        if asks
+            .send(Ask {
+                edit,
+                consent,
+                reply,
+            })
+            .is_err()
+        {
+            return Ok(refused_mcp());
+        }
+        match answer.await {
+            Ok(Verdict::Accepted) => Ok(CallToolResult::success(vec![ContentBlock::text(
+                t!("mcp_change_accepted").into_owned(),
+            )])),
+            Ok(Verdict::Refused) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("mcp_change_refused").into_owned(),
+            )])),
+            Ok(Verdict::Failed(reason)) => {
+                Ok(CallToolResult::error(vec![ContentBlock::text(reason)]))
+            }
+            Err(_) => Ok(refused_mcp()),
+        }
+    }
+}
+
+fn refused_mcp() -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(t!("mcp_refused").into_owned())])
+}
+
+#[tool_handler]
+impl ServerHandler for ClintServer {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(t!("mcp_instructions").into_owned())
+    }
+}
+
+fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
+    json!({
+        "playhead_ms": millis(playhead),
+        "length_ms": millis(layout.length),
+        "clips": layout.clips.iter().map(|clip| {
+            let (kind, source, title) = match &clip.kind {
+                ClipKind::Video { source } => ("video", Some(path_text(source)), None),
+                ClipKind::Photo { source } => ("photo", Some(path_text(source)), None),
+                ClipKind::TitleCard(card) => ("title_card", None, Some(card.text.clone())),
+            };
+            json!({
+                "id": clip.id.number(),
+                "kind": kind,
+                "source": source,
+                "title": title,
+                "start_ms": millis(clip.start),
+                "length_ms": millis(clip.length),
+            })
+        }).collect::<Vec<_>>(),
+        "sounds": layout.sounds.iter().map(|sound| {
+            json!({
+                "id": sound.id.number(),
+                "source": path_text(&sound.source),
+                "clip": sound.clip.map(|clip| clip.number()),
+                "start_ms": millis(sound.start),
+                "length_ms": millis(sound.length),
+            })
+        }).collect::<Vec<_>>(),
+        "texts": layout.texts.iter().map(|text| {
+            json!({
+                "id": text.id.number(),
+                "clip": text.clip.number(),
+                "words": text.text.words,
+                "start_ms": millis(text.start),
+                "length_ms": millis(text.text.length),
+                "from_sound": text.from_sound.map(|sound| sound.number()),
+            })
+        }).collect::<Vec<_>>(),
+    })
+}
+
+fn millis(time: Duration) -> u64 {
+    u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn path_text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Where the window and the bridge meet. Only this user can reach it.
+fn socket_path() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+            Some(PathBuf::from(runtime).join("clint").join("mcp.sock"))
+        } else {
+            Some(dirs::data_dir()?.join("clint").join("mcp.sock"))
+        }
+    }
+    #[cfg(windows)]
+    {
+        Some(PathBuf::from(format!(
+            r"\\.\pipe\clint-mcp-{}",
+            windows_user::sid_text().ok()?
+        )))
+    }
+}
+
+fn remove_socket() {
+    #[cfg(unix)]
+    if let Some(path) = socket_path() {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+// --- Unix socket ------------------------------------------------------------------
+
+#[cfg(unix)]
+async fn serve_window(
+    editor: SharedEditor,
+    playhead: SharedPlayhead,
+    asks: Sender<Ask>,
+    stop: Arc<AtomicBool>,
+    cancel: CancellationToken,
+    ready: mpsc::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    use tokio::net::UnixListener;
+
+    let path = match socket_path() {
+        Some(path) => path,
+        None => {
+            let error = t!("mcp_no_socket").into_owned();
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
+    if let Some(folder) = path.parent()
+        && let Err(error) = std::fs::create_dir_all(folder)
+            .and_then(|()| std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)))
+    {
+        let error = error.to_string();
+        let _ = ready.send(Err(error.clone()));
+        return Err(error);
+    }
+    if path.exists() {
+        if tokio::net::UnixStream::connect(&path).await.is_ok() {
+            let error = t!("mcp_already_on").into_owned();
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+    let listener = match UnixListener::bind(&path) {
+        Ok(listener) => listener,
+        Err(error) => {
+            let error = error.to_string();
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
+    if let Err(error) = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)) {
+        let _ = std::fs::remove_file(&path);
+        let error = error.to_string();
+        let _ = ready.send(Err(error.clone()));
+        return Err(error);
+    }
+    let _ = ready.send(Ok(()));
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            accepted = listener.accept() => {
+                let (stream, _) = accepted.map_err(|error| error.to_string())?;
+                if !same_user(&stream) {
+                    continue;
+                }
+                let server = ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                // A finished session must not cancel the window's listener.
+                let session = cancel.child_token();
+                tokio::spawn(async move {
+                    if let Ok(running) = server.serve_with_ct(stream, session).await {
+                        let _ = running.waiting().await;
+                    }
+                });
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&path);
+    Ok(())
+}
+
+#[cfg(unix)]
+fn same_user(stream: &tokio::net::UnixStream) -> bool {
+    stream
+        .peer_cred()
+        .ok()
+        .is_some_and(|cred| cred.uid() == current_uid())
+}
+
+#[cfg(unix)]
+fn current_uid() -> u32 {
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    // SAFETY: geteuid has no arguments and always succeeds.
+    unsafe { geteuid() }
+}
+
+#[cfg(unix)]
+async fn connect() -> std::io::Result<tokio::net::UnixStream> {
+    let path = socket_path().ok_or_else(|| std::io::Error::other("no MCP socket"))?;
+    tokio::net::UnixStream::connect(path).await
+}
+
+#[cfg(unix)]
+async fn forward(stream: tokio::net::UnixStream) -> std::io::Result<()> {
+    copy_stdio(stream).await
+}
+
+// --- Windows named pipe -----------------------------------------------------------
+
+#[cfg(windows)]
+async fn serve_window(
+    editor: SharedEditor,
+    playhead: SharedPlayhead,
+    asks: Sender<Ask>,
+    stop: Arc<AtomicBool>,
+    cancel: CancellationToken,
+    ready: mpsc::Sender<Result<(), String>>,
+) -> Result<(), String> {
+    let name = match socket_path() {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => {
+            let error = t!("mcp_no_pipe").into_owned();
+            let _ = ready.send(Err(error.clone()));
+            return Err(error);
+        }
+    };
+    let mut first = true;
+    let mut ready = Some(ready);
+    loop {
+        if stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let server = match windows_user::create_pipe(&name, first) {
+            Ok(server) => server,
+            Err(error) => {
+                let error = error.to_string();
+                if let Some(ready) = ready.take() {
+                    let _ = ready.send(Err(error.clone()));
+                }
+                return Err(error);
+            }
+        };
+        first = false;
+        if let Some(ready) = ready.take() {
+            let _ = ready.send(Ok(()));
+        }
+        tokio::select! {
+            _ = cancel.cancelled() => break,
+            connected = server.connect() => {
+                connected.map_err(|error| error.to_string())?;
+                if !windows_user::same_user(&server) {
+                    continue;
+                }
+                let handler =
+                    ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                // A finished session must not cancel the window's listener.
+                let session = cancel.child_token();
+                tokio::spawn(async move {
+                    if let Ok(running) = handler.serve_with_ct(server, session).await {
+                        let _ = running.waiting().await;
+                    }
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+async fn connect() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    let name = socket_path().ok_or_else(|| std::io::Error::other("no MCP pipe"))?;
+    tokio::net::windows::named_pipe::ClientOptions::new().open(name)
+}
+
+#[cfg(windows)]
+async fn forward(stream: tokio::net::windows::named_pipe::NamedPipeClient) -> std::io::Result<()> {
+    copy_stdio(stream).await
+}
+
+async fn copy_stdio<S>(mut stream: S) -> std::io::Result<()>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut stdio = tokio::io::join(tokio::io::stdin(), tokio::io::stdout());
+    tokio::io::copy_bidirectional(&mut stdio, &mut stream).await?;
+    Ok(())
+}
+
+#[cfg(windows)]
+mod windows_user {
+    use rust_i18n::t;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::AsRawHandle;
+    use tokio::net::windows::named_pipe::NamedPipeServer;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+        SDDL_REVISION_1,
+    };
+    use windows_sys::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    pub fn sid_text() -> Result<String, String> {
+        let sid = current_sid()?;
+        sid_to_string(&sid)
+    }
+
+    pub fn create_pipe(name: &str, first: bool) -> std::io::Result<NamedPipeServer> {
+        let sddl = format!(
+            "D:P(A;;GA;;;{})",
+            sid_text().map_err(std::io::Error::other)?
+        );
+        let mut descriptor = std::ptr::null_mut();
+        let wide: Vec<u16> = OsStr::new(&sddl).encode_wide().chain(Some(0)).collect();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let mut attributes = windows_sys::Win32::Security::SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<windows_sys::Win32::Security::SECURITY_ATTRIBUTES>()
+                as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let created = unsafe {
+            tokio::net::windows::named_pipe::ServerOptions::new()
+                .first_pipe_instance(first)
+                .reject_remote_clients(true)
+                .create_with_security_attributes_raw(
+                    name,
+                    &mut attributes as *mut _ as *mut std::ffi::c_void,
+                )
+        };
+        unsafe {
+            LocalFree(descriptor as _);
+        }
+        created
+    }
+
+    pub fn same_user(server: &NamedPipeServer) -> bool {
+        let mut pid = 0u32;
+        let handle = server.as_raw_handle() as HANDLE;
+        if unsafe { GetNamedPipeClientProcessId(handle, &mut pid) } == 0 {
+            return false;
+        }
+        let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if process.is_null() {
+            return false;
+        }
+        let theirs = token_sid(process);
+        unsafe {
+            CloseHandle(process);
+        }
+        match (current_sid(), theirs) {
+            (Ok(ours), Ok(theirs)) => ours == theirs,
+            _ => false,
+        }
+    }
+
+    fn current_sid() -> Result<Vec<u8>, String> {
+        token_sid(unsafe { GetCurrentProcess() })
+    }
+
+    fn token_sid(process: HANDLE) -> Result<Vec<u8>, String> {
+        let mut token = std::ptr::null_mut();
+        if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
+            return Err(t!("mcp_cannot_read_user").into_owned());
+        }
+        let mut needed = 0u32;
+        unsafe {
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+        }
+        let mut buffer = vec![0u8; needed as usize];
+        let ok = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                buffer.as_mut_ptr() as *mut _,
+                needed,
+                &mut needed,
+            )
+        };
+        unsafe {
+            CloseHandle(token);
+        }
+        if ok == 0 {
+            return Err(t!("mcp_cannot_read_user").into_owned());
+        }
+        let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
+        let sid = user.User.Sid;
+        let length = unsafe { windows_sys::Win32::Security::GetLengthSid(sid) } as usize;
+        let mut bytes = vec![0u8; length];
+        unsafe {
+            std::ptr::copy_nonoverlapping(sid as *const u8, bytes.as_mut_ptr(), length);
+        }
+        Ok(bytes)
+    }
+
+    fn sid_to_string(sid: &[u8]) -> Result<String, String> {
+        let mut wide = std::ptr::null_mut();
+        let ok = unsafe { ConvertSidToStringSidW(sid.as_ptr() as *mut _, &mut wide) };
+        if ok == 0 {
+            return Err(t!("mcp_cannot_name_user").into_owned());
+        }
+        let mut length = 0;
+        unsafe {
+            while *wide.add(length) != 0 {
+                length += 1;
+            }
+        }
+        let text = String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(wide, length) });
+        unsafe {
+            LocalFree(wide as _);
+        }
+        Ok(text)
+    }
+}
