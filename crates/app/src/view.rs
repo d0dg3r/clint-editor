@@ -1163,7 +1163,11 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
                     at,
                 })
                 .map(|item| outcome.added = item)
-                .map_err(|error| messages::edit(&error));
+                .map_err(|error| messages::edit(&error))
+                .and_then(|()| match editor.recognition_problem() {
+                    Some(problem) => Err(messages::recognition(&problem)),
+                    None => Ok(()),
+                });
             let _ = std::fs::remove_file(&path);
             result
         }

@@ -18,7 +18,16 @@ fn tone(path: PathBuf, seconds: u32) -> PathBuf {
     path
 }
 
+fn with_whisper(editor: &mut Editor, beside: &Path) {
+    let model = beside.with_file_name("ggml-base.bin");
+    std::fs::write(&model, b"stand-in model").unwrap();
+    let stand_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media/whisper-stretches.sh");
+    editor.use_whisper(stand_in);
+    editor.use_whisper_model(model);
+}
+
 fn comment(editor: &mut Editor, path: &Path, at: u64) -> SoundId {
+    with_whisper(editor, path);
     let edit = Edit::AddComment {
         path: path.to_owned(),
         at: ms(at),

@@ -25,6 +25,18 @@ error_microphone_refused:
 error_silent:
   en: The recording is silent. Nothing was added to the film.
   de: Die Aufnahme ist still. Es wurde nichts zum Film hinzugefügt.
+error_no_whisper:
+  en: The speech recognition program is missing. The comment stays on the film, but there are no texts.
+  de: Das Programm für die Spracherkennung fehlt. Der Kommentar bleibt im Film, aber es gibt keine Texte.
+error_recognition:
+  en: The words could not be written as texts. The comment stays on the film.
+  de: Die Wörter konnten nicht als Texte geschrieben werden. Der Kommentar bleibt im Film.
+error_whisper_download:
+  en: The speech model could not be downloaded. The comment stays on the film, but there are no texts.
+  de: Das Sprachmodell konnte nicht geladen werden. Der Kommentar bleibt im Film, aber es gibt keine Texte.
+error_whisper_model:
+  en: The speech model failed its check. The comment stays on the film, but there are no texts.
+  de: Das Sprachmodell hat die Prüfung nicht bestanden. Der Kommentar bleibt im Film, aber es gibt keine Texte.
 clip_binding:
   en: Clip
   de: Clip

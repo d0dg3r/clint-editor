@@ -29,6 +29,7 @@ mod texts;
 mod thumbnails;
 mod transition;
 mod waveforms;
+mod whisper;
 
 pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
@@ -58,6 +59,7 @@ pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
+pub use whisper::RecognitionError;
 
 use claim::Claim;
 use film::Machine;
@@ -301,6 +303,14 @@ pub struct Editor {
     machine: Arc<Machine>,
     /// Behind `picture_at`, with the decoders of the pictures shown last.
     pictures: Pictures,
+    /// The Whisper program tests chose, if any.
+    whisper: Option<PathBuf>,
+    /// The model file tests chose, if any. Then nothing is downloaded.
+    whisper_model: Option<PathBuf>,
+    /// Where the model is downloaded from, if tests named another place.
+    whisper_model_url: Option<String>,
+    /// Why the last recognition added no texts.
+    recognition_problem: Option<whisper::RecognitionError>,
 }
 
 impl Editor {
@@ -340,6 +350,10 @@ impl Editor {
                 pictures
             },
             machine,
+            whisper: None,
+            whisper_model: None,
+            whisper_model_url: None,
+            recognition_problem: None,
         })
     }
 
@@ -511,6 +525,7 @@ impl Editor {
                 Ok(Some(Item::Sound(id)))
             }
             Edit::AddComment { path, at } => {
+                self.recognition_problem = None;
                 if self.project.layout().clip_at(at).is_none() {
                     return Err(EditError::NoClip);
                 }
@@ -521,6 +536,7 @@ impl Editor {
                 let path = self.keep_recording(path)?;
                 let id = self.project.add_sound(path, length, at);
                 self.project.pin_sound(id, true)?;
+                self.recognise_comment(id);
                 Ok(Some(Item::Sound(id)))
             }
             Edit::Delete(Item::Sound(sound)) => {
