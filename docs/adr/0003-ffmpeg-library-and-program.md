@@ -39,7 +39,7 @@ The same films were measured on 2026-12-30 on Windows 11 ARM (Snapdragon X Plus,
 | 1080p, a key frame every 10 s | 33 / 33 ms | 533 / 949 ms | 0% | 59.8 |
 | eight clips of 3 s, 30 and 60 fps | 100 / 116 ms | 150 / 250 ms | 0% | 50.2 |
 
-A film of 33 seconds exported there decoded completely with the FFmpeg that comes with Clint. The owner checked sound by ear and playback in a common player on Windows and reported nothing wrong. That build did not shrink pictures on the graphics card: `scale_d3d11` rejected the options `w` and `h` ([#53](https://github.com/d0dg3r/clint-editor/issues/53)). With `width` and `height` the same filter still failed on that graphics card, because it could not open the textures it scales into. A later build, not yet released, decodes with D3D12VA and shrinks with `scale_d3d12`. Measured again on 2026-12-30 on the same machine, one track, it met the limits and dropped no picture:
+A film of 33 seconds exported there decoded completely with the FFmpeg that comes with Clint. The owner checked sound by ear and playback in a common player on Windows and reported nothing wrong. That build did not shrink pictures on the graphics card: `scale_d3d11` rejected the options `w` and `h` ([#53](https://github.com/d0dg3r/clint-editor/issues/53)). With `width` and `height` the same filter still failed on that graphics card, because it could not open the textures it scales into. A later build decodes with D3D12VA and shrinks with `scale_d3d12`. Measured again on 2026-12-30 on the same machine, one track, it met the limits and dropped no picture:
 
 | Source | First picture, median / 95% | Exact picture, median / 95% | Dropped | Pictures per second while dragging |
 |---|---|---|---|---|
