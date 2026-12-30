@@ -19,6 +19,7 @@ mod project;
 mod project_file;
 mod quality;
 mod recent;
+mod recordings;
 mod render;
 mod saver;
 mod sounds;
@@ -85,6 +86,9 @@ pub enum Edit {
     InsertMedia { path: PathBuf, playhead: Duration },
     /// Lays the sound of a file over the film, from a film time on.
     AddSound { path: PathBuf, at: Duration },
+    /// Lays a spoken comment over the film from a film time on and pins it to the clip
+    /// there. Without a clip the film stays as it is.
+    AddComment { path: PathBuf, at: Duration },
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
     /// lets it keep its film time again. Neither moves the sound.
     PinSound { sound: SoundId, pinned: bool },
@@ -196,6 +200,8 @@ pub enum EditError {
     /// There is no clip that a text, an overlay or a pinned sound could belong to, or none
     /// behind a transition.
     NoClip,
+    /// The file has no audible sound, so it cannot be a spoken comment.
+    Silent,
 }
 
 impl std::fmt::Display for EditError {
@@ -211,6 +217,7 @@ impl std::fmt::Display for EditError {
             }
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
             EditError::NoClip => write!(f, "there is no clip"),
+            EditError::Silent => write!(f, "the recording is silent"),
         }
     }
 }
@@ -249,6 +256,32 @@ impl std::fmt::Display for PictureError {
 }
 
 impl std::error::Error for PictureError {}
+
+/// Below this the recording is treated as silence.
+const SILENT: f32 = 1e-4;
+
+/// Whether the sound of `path` stays below [`SILENT`] for its whole length.
+fn silent(path: &Path, length: Duration) -> bool {
+    let Some(mut audio) = Audio::open(path) else {
+        return true;
+    };
+    let samples = (length.as_secs_f64() * f64::from(SAMPLE_RATE)).ceil() as i64;
+    if samples <= 0 {
+        return true;
+    }
+    let chunk = i64::from(SAMPLE_RATE);
+    let mut at = 0;
+    while at < samples {
+        let n = (samples - at).min(chunk) as usize;
+        let mut buf = vec![0.0; n * CHANNELS];
+        audio.add(at, &mut buf);
+        if buf.iter().any(|sample| sample.abs() > SILENT) {
+            return false;
+        }
+        at += n as i64;
+    }
+    true
+}
 
 /// A film being edited.
 pub struct Editor {
@@ -475,6 +508,19 @@ impl Editor {
             Edit::AddSound { path, at } => {
                 let (path, length) = self.import_sound(&path)?;
                 let id = self.project.add_sound(path, length, at);
+                Ok(Some(Item::Sound(id)))
+            }
+            Edit::AddComment { path, at } => {
+                if self.project.layout().clip_at(at).is_none() {
+                    return Err(EditError::NoClip);
+                }
+                let (path, length) = self.import_sound(&path)?;
+                if silent(&path, length) {
+                    return Err(EditError::Silent);
+                }
+                let path = self.keep_recording(path)?;
+                let id = self.project.add_sound(path, length, at);
+                self.project.pin_sound(id, true)?;
                 Ok(Some(Item::Sound(id)))
             }
             Edit::Delete(Item::Sound(sound)) => {

@@ -10,6 +10,21 @@ add_media:
 add_sound:
   en: Sound
   de: Ton
+record_comment:
+  en: Record comment
+  de: Kommentar aufnehmen
+stop_recording:
+  en: Stop recording
+  de: Aufnahme beenden
+error_no_microphone:
+  en: There is no microphone. Connect one, then try again.
+  de: Es gibt kein Mikrofon. Schliesse eines an und versuch es erneut.
+error_microphone_refused:
+  en: Clint is not allowed to use the microphone. Allow it in the system settings, then try again.
+  de: Clint darf das Mikrofon nicht nutzen. Erlaube es in den Systemeinstellungen und versuch es erneut.
+error_silent:
+  en: The recording is silent. Nothing was added to the film.
+  de: Die Aufnahme ist still. Es wurde nichts zum Film hinzugefügt.
 clip_binding:
   en: Clip
   de: Clip

@@ -28,6 +28,7 @@ use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
 use crate::export_dialog::{self, ExportDialog};
 use crate::measure::{Measure, Next};
+use crate::recording::{MicError, Recording};
 use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
@@ -80,6 +81,8 @@ pub struct MainView {
     measure: Option<Measure>,
     /// Why the film is silent.
     sound_problem: Option<String>,
+    /// The spoken comment being recorded, if any.
+    recording: Option<Recording>,
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
@@ -125,6 +128,11 @@ enum Action {
     /// Lays the sound of files over the film, from the film time `at` on.
     AddSounds {
         paths: Vec<PathBuf>,
+        at: Duration,
+    },
+    /// Places a recorded comment as a sound pinned at the playhead.
+    AddComment {
+        path: PathBuf,
         at: Duration,
     },
     /// Continues where the user left off, or with the project the app was started with.
@@ -227,6 +235,7 @@ impl MainView {
             transport,
             measure: Measure::from_arguments(),
             sound_problem,
+            recording: None,
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
@@ -654,6 +663,66 @@ impl MainView {
         );
     }
 
+    /// Starts recording a spoken comment, or stops it and places the sound.
+    fn toggle_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.recording.is_some() {
+            self.stop_recording(window, cx);
+            return;
+        }
+        if self.busy || self.editor.is_none() {
+            return;
+        }
+        if self.layout.clip_at(self.playhead).is_none() {
+            self.message = Some(t!("error_no_clip").into_owned());
+            cx.notify();
+            return;
+        }
+        if let Some(transport) = &mut self.transport
+            && transport.player.is_playing()
+        {
+            transport.player.pause();
+            self.playhead = transport.player.position();
+        }
+        match Recording::start() {
+            Ok(recording) => {
+                self.recording = Some(recording);
+                self.message = None;
+            }
+            Err(MicError::Missing) => {
+                self.message = Some(t!("error_no_microphone").into_owned());
+            }
+            Err(MicError::Refused) => {
+                self.message = Some(t!("error_microphone_refused").into_owned());
+            }
+        }
+        cx.notify();
+    }
+
+    fn stop_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(recording) = self.recording.take() else {
+            return;
+        };
+        let at = self.playhead;
+        let path = std::env::temp_dir().join(format!(
+            "clint-comment-{}.wav",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_millis())
+                .unwrap_or(0)
+        ));
+        if recording.finish(&path).is_err() {
+            let _ = std::fs::remove_file(&path);
+            self.message = Some(t!("error_no_microphone").into_owned());
+            cx.notify();
+            return;
+        }
+        self.perform(
+            async move { Ok(Some(Action::AddComment { path, at })) },
+            window,
+            cx,
+        );
+    }
+
     fn choose_sounds(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.playhead;
         let chosen = project::choose_files(cx);
@@ -850,7 +919,7 @@ impl MainView {
 
     /// The actions on top: what can be added, the project, and the way out as a film.
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let idle = !self.busy && self.editor.is_some();
+        let idle = !self.busy && self.editor.is_some() && self.recording.is_none();
         let has_clips = !self.layout.clips.is_empty();
         let width = window.viewport_size().width;
         let add = |id: &'static str, icon: IconName, label: Cow<'_, str>| {
@@ -866,6 +935,15 @@ impl MainView {
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let sound = add("add-sound", IconName::Music, t!("add_sound"))
             .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
+        let recording = self.recording.is_some();
+        let comment_label = if recording {
+            t!("stop_recording")
+        } else {
+            t!("record_comment")
+        };
+        let comment = add("record-comment", IconName::Mic, comment_label)
+            .disabled(self.busy || self.editor.is_none())
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_recording(window, cx)));
         let title_card = add("add-title-card", IconName::Captions, t!("add_title_card"))
             .on_click(cx.listener(|this, _, window, cx| this.add_title_card(window, cx)));
         let text = add("add-text", IconName::Type, t!("text"))
@@ -904,6 +982,7 @@ impl MainView {
             .gap_2()
             .child(media)
             .child(sound)
+            .child(comment)
             .child(title_card)
             .child(text)
             .child(overlay)
@@ -1077,6 +1156,17 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         }
         Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
+        Action::AddComment { path, at } => {
+            let result = editor
+                .apply(Edit::AddComment {
+                    path: path.clone(),
+                    at,
+                })
+                .map(|item| outcome.added = item)
+                .map_err(|error| messages::edit(&error));
+            let _ = std::fs::remove_file(&path);
+            result
+        }
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
@@ -1199,7 +1289,13 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
-            .on_action(cx.listener(|this, _: &Deselect, _, cx| this.select(None, cx)))
+            .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+                if this.recording.is_some() {
+                    this.toggle_recording(window, cx);
+                } else {
+                    this.select(None, cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))

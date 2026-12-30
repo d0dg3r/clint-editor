@@ -9,6 +9,7 @@ mod export_dialog;
 mod icons;
 mod measure;
 mod messages;
+mod recording;
 mod sound;
 mod theme;
 mod transport;
