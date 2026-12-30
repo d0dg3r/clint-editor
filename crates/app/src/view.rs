@@ -1222,13 +1222,22 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &ToEnd, window, cx| {
                 this.set_playhead(this.layout.length, window, cx)
             }))
-            .capture_any_mouse_up(cx.listener(|this, _, window, cx| this.release_held(window, cx)))
+            // Capture: a click in the ruler stops the bubble, so the release would otherwise
+            // never end the scrub and playback could not start.
+            .capture_any_mouse_up(cx.listener(|this, event: &MouseUpEvent, window, cx| {
+                this.release_held(window, cx);
+                if event.button == MouseButton::Left {
+                    this.end_scrub(event, window, cx);
+                }
+            }))
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.release_held(window, cx)),
+                cx.listener(|this, event, window, cx| {
+                    this.release_held(window, cx);
+                    this.end_scrub(event, window, cx);
+                }),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(Self::end_scrub))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::end_scrub))
             // Files from the file manager, wherever they are let go.
             .on_drop(cx.listener(|this, files: &ExternalPaths, window, cx| {
                 this.add_files(files.paths().to_vec(), window, cx)

@@ -65,6 +65,7 @@ impl MainView {
                     this.scrub_to(time, cx);
                 }),
             )
+            // Keep the selection: a click here must not count as a click beside the clips.
             .on_click(|_, _, cx| cx.stop_propagation())
             .on_drag(Scrub, |_, _, _, cx| cx.new(|_| Scrub))
             .children(marks)
