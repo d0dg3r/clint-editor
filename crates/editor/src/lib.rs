@@ -301,7 +301,11 @@ impl Editor {
             claim: None,
             found: HashSet::new(),
             project_number: 0,
-            pictures: nothing.pictures(size),
+            pictures: {
+                let mut pictures = nothing.pictures(size);
+                pictures.for_preview();
+                pictures
+            },
             machine,
         })
     }

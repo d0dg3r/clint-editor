@@ -183,6 +183,7 @@ impl Film {
         Pictures {
             film: self.clone(),
             size,
+            preview: false,
             videos: HashMap::new(),
             card_words: HashMap::new(),
             overlays: HashMap::new(),
@@ -226,6 +227,8 @@ pub(crate) fn sample_of(time: Duration) -> u64 {
 pub struct Pictures {
     film: Film,
     size: Size,
+    /// Preview copies a smaller picture; export keeps the source as it is.
+    preview: bool,
     videos: HashMap<ClipId, (PathBuf, Video)>,
     /// The same for the overlays that are shown or soon will be.
     overlays: HashMap<OverlayId, (PathBuf, Video)>,
@@ -306,6 +309,32 @@ impl Pictures {
 
     pub fn set_size(&mut self, size: Size) {
         self.size = size;
+        self.fit_videos();
+    }
+
+    /// The preview: a source larger than the picture is made smaller on the graphics
+    /// card before it is copied. Export does not call this.
+    pub(crate) fn for_preview(&mut self) {
+        self.preview = true;
+        self.fit_videos();
+    }
+
+    fn fit_videos(&mut self) {
+        let largest = self
+            .preview
+            .then_some(self.size.width.max(self.size.height));
+        for (_, video) in self.videos.values_mut() {
+            video.show_within(largest);
+        }
+        for (_, video) in self.overlays.values_mut() {
+            video.show_within(largest);
+        }
+    }
+
+    fn fit(&self, video: &mut Video) {
+        if self.preview {
+            video.show_within(Some(self.size.width.max(self.size.height)));
+        }
     }
 
     /// Picture number `frame` of the film. Black where there is no clip.
@@ -337,6 +366,7 @@ impl Pictures {
             && !self.videos.contains_key(&clip.id)
             && let Some(mut video) = self.open_ahead(source)
         {
+            self.fit(&mut video);
             // Reading the first picture now also warms up the decoder.
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
@@ -349,6 +379,7 @@ impl Pictures {
                 && !self.overlays.contains_key(&overlay.id)
                 && let Some(mut video) = self.open_ahead(&overlay.source)
             {
+                self.fit(&mut video);
                 video.frame_at(Duration::ZERO);
                 self.overlays
                     .insert(overlay.id, (overlay.source.clone(), video));
@@ -389,7 +420,8 @@ impl Pictures {
                 continue;
             }
             if !self.overlays.contains_key(&overlay.id) {
-                let video = self.open(&overlay.source)?;
+                let mut video = self.open(&overlay.source)?;
+                self.fit(&mut video);
                 self.overlays
                     .insert(overlay.id, (overlay.source.clone(), video));
             }
@@ -575,7 +607,8 @@ impl Pictures {
                     });
                 }
                 if !self.videos.contains_key(&clip.id) {
-                    let video = self.open(source)?;
+                    let mut video = self.open(source)?;
+                    self.fit(&mut video);
                     self.videos.insert(clip.id, (source.clone(), video));
                 }
                 let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");

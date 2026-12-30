@@ -211,7 +211,8 @@ fn time_of(sample: u64) -> Duration {
 impl Player {
     /// A paused player at the start of `film`, composing pictures in `size`.
     pub fn new(film: Film, size: Size) -> Player {
-        let pictures = film.pictures(size);
+        let mut pictures = film.pictures(size);
+        pictures.for_preview();
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 film,
