@@ -18,7 +18,7 @@ const WHISPER_ARCHIVE: &str = "whisper.cpp-1.9.6.tar.gz";
 const WHISPER_URL: &str = "https://github.com/ggml-org/whisper.cpp/archive/refs/tags/v1.9.6.tar.gz";
 const WHISPER_SHA256: &str = "7ab15dc88022d2425ad94dcffd8abbf1b6d7018089b4e48d6b40780738e0b445";
 /// Changing the build flags rebuilds the program even if the source is the same.
-const WHISPER_RECIPE: &str = "whisper.cpp-1.9.6-cpu-static-1";
+const WHISPER_RECIPE: &str = "whisper.cpp-1.9.6-cpu-static-2";
 
 /// File name and SHA-256 of the archive for this system.
 fn archive() -> Result<(&'static str, &'static str), String> {
@@ -129,7 +129,14 @@ fn fetch_whisper() -> Result<(), String> {
     cmake.arg("-S").arg(&source).arg("-B").arg(&build).args([
         "-DCMAKE_BUILD_TYPE=Release",
         "-DBUILD_SHARED_LIBS=OFF",
-        "-DGGML_NATIVE=OFF",
+        // MSVC on ARM cannot name a lower CPU baseline, so whisper.cpp refuses
+        // GGML_NATIVE=OFF there. Elsewhere the program must not depend on the
+        // build machine's CPU.
+        if cfg!(all(windows, target_arch = "aarch64")) {
+            "-DGGML_NATIVE=ON"
+        } else {
+            "-DGGML_NATIVE=OFF"
+        },
         "-DGGML_OPENMP=OFF",
         "-DGGML_BLAS=OFF",
         "-DGGML_CCACHE=OFF",
