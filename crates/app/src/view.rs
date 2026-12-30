@@ -27,6 +27,7 @@ mod transition;
 use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
 use crate::export_dialog::{self, ExportDialog};
+use crate::mcp::WindowMcp;
 use crate::measure::{Measure, Next};
 use crate::recording::{MicError, Recording};
 use crate::sound::Output;
@@ -65,6 +66,9 @@ const ADD_ROOM: Pixels = px(1000.);
 const FRAMES_PER_SECOND: u32 = 30;
 
 pub struct MainView {
+    /// The MCP server of this window, while the person has turned MCP on. Dropped before
+    /// the editor, so that a reader never outlives the project lock.
+    mcp: Option<WindowMcp>,
     /// Shared with the background tasks that decode. `None` without usable graphics.
     editor: Option<Arc<Mutex<Editor>>>,
     /// What the editor says about the film, as of the last change.
@@ -224,6 +228,7 @@ impl MainView {
             });
         }
         let mut this = Self {
+            mcp: None,
             editor,
             layout: Layout::default(),
             can_undo: false,
@@ -261,6 +266,7 @@ impl MainView {
             }),
             // Stop the player's threads before the program ends.
             _quit: cx.on_app_quit(|this, _| {
+                this.mcp = None;
                 this.transport = None;
                 async {}
             }),
@@ -315,6 +321,19 @@ impl MainView {
                 self.set_playhead(start, window, cx);
             }
         }
+    }
+
+    /// Turns MCP on or off. A fresh start leaves it off. Reading does not change the film.
+    fn toggle_mcp(&mut self, cx: &mut Context<Self>) {
+        if self.mcp.is_some() {
+            self.mcp = None;
+        } else {
+            match WindowMcp::start(self.editor.clone()) {
+                Ok(server) => self.mcp = Some(server),
+                Err(_) => self.message = Some(t!("error_mcp").into_owned()),
+            }
+        }
+        cx.notify();
     }
 
     /// Ends the step that `adjust` began, if one is open.

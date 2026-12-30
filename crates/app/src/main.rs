@@ -7,6 +7,7 @@ mod command_line;
 mod export;
 mod export_dialog;
 mod icons;
+mod mcp;
 mod measure;
 mod messages;
 mod recording;
@@ -28,6 +29,11 @@ fn main() {
     let german = sys_locale::get_locale().is_some_and(|locale| locale.starts_with("de"));
     let language = if german { "de" } else { "en" };
     rust_i18n::set_locale(language);
+
+    // The host starts this bridge; it does not open a window or the project.
+    if let Some(code) = mcp::bridge() {
+        std::process::exit(code);
+    }
 
     let app = gpui_kit::application().with_assets(icons::Icons);
     app.run(move |cx| {

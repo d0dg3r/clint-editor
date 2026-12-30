@@ -523,6 +523,18 @@ corner_bottom_right:
 project:
   en: Project
   de: Projekt
+mcp_on:
+  en: Turn MCP on
+  de: MCP einschalten
+mcp_off:
+  en: Turn MCP off
+  de: MCP ausschalten
+mcp_refused:
+  en: Open Clint and turn MCP on.
+  de: Öffne Clint und schalte MCP ein.
+error_mcp:
+  en: MCP could not be turned on.
+  de: MCP konnte nicht eingeschaltet werden.
 about:
   en: About Clint
   de: Über Clint
