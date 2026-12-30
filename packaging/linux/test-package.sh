@@ -4,9 +4,13 @@
 #   podman run --rm -v "$PWD:/clint:ro" debian:13 /clint/packaging/linux/test-package.sh /clint/dist/clint-….deb
 set -euxo pipefail
 file=$1
+# Ubuntu and Arch containers leave /usr/share/doc out. The licences have to be installed.
 case $file in
   *.deb)
     export DEBIAN_FRONTEND=noninteractive
+    if [ -f /etc/dpkg/dpkg.cfg.d/excludes ]; then
+      sed -i '\|^path-exclude=/usr/share/doc/\*$|d' /etc/dpkg/dpkg.cfg.d/excludes
+    fi
     apt-get update -q
     apt-get install -qy --no-install-recommends "$file" mesa-vulkan-drivers xvfb xauth >/dev/null
     remove() { apt-get purge -qy clint; }
@@ -16,6 +20,7 @@ case $file in
     remove() { dnf remove -qy clint; }
     ;;
   *.pkg.tar.zst)
+    sed -i 's| usr/share/doc/\*||' /etc/pacman.conf
     pacman -Syu --noconfirm --noprogressbar vulkan-swrast xorg-server-xvfb xorg-xauth >/dev/null
     pacman -U --noconfirm --noprogressbar "$file"
     remove() { pacman -R --noconfirm clint; }
