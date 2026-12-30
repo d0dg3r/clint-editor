@@ -253,7 +253,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
-    assert_eq!(json["version"], 2);
+    assert_eq!(json["version"], 3);
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();
@@ -354,4 +354,250 @@ fn texts_of_a_comment_stay_on_the_same_clip_as_the_sound() {
     assert_eq!(layout.sounds[0].clip, Some(first));
     assert_eq!(layout.texts.len(), 2);
     assert!(layout.texts.iter().all(|text| text.clip == first));
+}
+
+#[test]
+fn recognition_again_replaces_the_texts_of_that_comment_even_after_an_edit() {
+    let dir = common::folder("recognition_again");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+
+    let id = editor.layout().texts[0].id;
+    let mut words = editor.layout().texts[0].text.clone();
+    words.words = "Hallo".into();
+    editor
+        .apply(Edit::SetText {
+            text: id,
+            to: words,
+        })
+        .unwrap();
+    assert_eq!(editor.layout().texts[0].text.words, "Hallo");
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hello");
+    assert_eq!(layout.texts[1].text.words, "there");
+    assert!(
+        layout
+            .texts
+            .iter()
+            .all(|text| text.from_sound == Some(sound))
+    );
+    assert_eq!(layout.sounds.len(), 1);
+}
+
+#[test]
+fn one_undo_after_recognition_again_brings_the_previous_texts_back() {
+    let dir = common::folder("recognition_again_undo");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+
+    let id = editor.layout().texts[0].id;
+    let mut words = editor.layout().texts[0].text.clone();
+    words.words = "Hallo".into();
+    editor
+        .apply(Edit::SetText {
+            text: id,
+            to: words,
+        })
+        .unwrap();
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+    assert_eq!(editor.layout().texts[0].text.words, "Hello");
+
+    assert!(editor.undo());
+    let layout = editor.layout();
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hallo");
+    assert_eq!(layout.texts[1].text.words, "there");
+    assert_eq!(layout.sounds.len(), 1);
+    assert!(editor.redo());
+    assert_eq!(editor.layout().texts[0].text.words, "Hello");
+}
+
+#[test]
+fn a_failed_second_run_leaves_the_previous_texts_and_the_sound() {
+    let dir = common::folder("recognition_again_failed");
+    let (mut editor, _, second) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+
+    let id = editor.layout().texts[0].id;
+    let mut words = editor.layout().texts[0].text.clone();
+    words.words = "Hallo".into();
+    editor
+        .apply(Edit::SetText {
+            text: id,
+            to: words,
+        })
+        .unwrap();
+
+    editor.use_whisper(stand_in("failing-whisper.sh"));
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.sounds.len(), 1);
+    assert_eq!(layout.sounds[0].clip, Some(second));
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hallo");
+    assert_eq!(layout.texts[1].text.words, "there");
+    assert_eq!(editor.recognition_problem(), Some(RecognitionError::Failed));
+}
+
+#[test]
+fn recognition_again_does_not_run_on_an_ordinary_sound() {
+    let dir = common::folder("recognition_again_ordinary");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("voice-over.wav"), 2);
+    let Some(Item::Sound(sound)) = editor
+        .apply(Edit::AddSound {
+            path: file,
+            at: ms(1000),
+        })
+        .unwrap()
+    else {
+        panic!("no sound was added");
+    };
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    assert_eq!(editor.layout().sounds.len(), 1);
+    assert!(!editor.layout().sounds[0].comment);
+    assert!(editor.layout().texts.is_empty());
+    assert_eq!(editor.recognition_problem(), None);
+}
+
+#[test]
+fn unpinning_a_comment_leaves_its_texts() {
+    let dir = common::folder("recognition_unpin_texts");
+    let (mut editor, _, second) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+    assert_eq!(editor.layout().texts.len(), 2);
+
+    editor
+        .apply(Edit::PinSound {
+            sound,
+            pinned: false,
+        })
+        .unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.sounds[0].clip, None);
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hello");
+    assert_eq!(layout.texts[0].clip, second);
+    assert_eq!(layout.texts[1].clip, second);
+    assert!(
+        layout
+            .texts
+            .iter()
+            .all(|text| text.from_sound == Some(sound))
+    );
+}
+
+#[test]
+fn recognition_again_leaves_other_texts_alone() {
+    let dir = common::folder("recognition_again_others");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let first = tone(dir.join("one.wav"), 2);
+    let second = tone(dir.join("two.wav"), 2);
+    let one = comment(&mut editor, &first, 500);
+    let two = comment(&mut editor, &second, 4000);
+    editor
+        .apply(Edit::AddText {
+            at: ms(1000),
+            text: Text {
+                words: "Title".into(),
+                ..Text::default()
+            },
+        })
+        .unwrap();
+
+    editor.apply(Edit::RecogniseComment { sound: one }).unwrap();
+
+    let layout = editor.layout();
+    let of_one: Vec<_> = layout
+        .texts
+        .iter()
+        .filter(|text| text.from_sound == Some(one))
+        .collect();
+    let of_two: Vec<_> = layout
+        .texts
+        .iter()
+        .filter(|text| text.from_sound == Some(two))
+        .collect();
+    let hand: Vec<_> = layout
+        .texts
+        .iter()
+        .filter(|text| text.from_sound.is_none())
+        .collect();
+    assert_eq!(of_one.len(), 2);
+    assert_eq!(of_two.len(), 2);
+    assert_eq!(of_two[0].text.words, "Hello");
+    assert_eq!(hand.len(), 1);
+    assert_eq!(hand[0].text.words, "Title");
+}
+
+#[test]
+fn a_version_2_project_with_comment_texts_still_opens() {
+    let dir = common::folder("recognition_version_2");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+    let project = dir.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let mut json: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
+    json["version"] = serde_json::json!(2);
+    if let Some(sounds) = json["sounds"].as_array_mut() {
+        for sound in sounds {
+            sound.as_object_mut().unwrap().remove("comment");
+        }
+    }
+    std::fs::write(&project, json.to_string()).unwrap();
+
+    let mut reopened = Editor::new().unwrap();
+    reopened.open(&project).unwrap();
+    reopened.use_whisper(stand_in("whisper-stretches.sh"));
+    reopened.use_whisper_model(dir.join("ggml-base.bin"));
+
+    let layout = reopened.layout();
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].from_sound, Some(sound));
+    assert!(layout.sounds[0].comment);
+
+    reopened.apply(Edit::RecogniseComment { sound }).unwrap();
+    assert_eq!(reopened.layout().texts.len(), 2);
+    assert_eq!(reopened.layout().texts[0].text.words, "Hello");
+}
+
+#[test]
+fn after_a_failed_first_run_recognition_can_run_again() {
+    let dir = common::folder("recognition_again_after_fail");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    editor.use_whisper(stand_in("failing-whisper.sh"));
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+    assert!(editor.layout().texts.is_empty());
+    assert!(editor.layout().sounds[0].comment);
+
+    editor.use_whisper(stand_in("whisper-stretches.sh"));
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    assert_eq!(editor.layout().texts.len(), 2);
+    assert_eq!(editor.layout().texts[0].text.words, "Hello");
+    assert_eq!(editor.recognition_problem(), None);
 }

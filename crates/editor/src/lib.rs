@@ -91,6 +91,9 @@ pub enum Edit {
     /// Lays a spoken comment over the film from a film time on and pins it to the clip
     /// there. Without a clip the film stays as it is.
     AddComment { path: PathBuf, at: Duration },
+    /// Runs recognition again on a comment sound. The texts of that recognition are
+    /// replaced. An ordinary sound is left as it is. Failure leaves the previous texts.
+    RecogniseComment { sound: SoundId },
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
     /// lets it keep its film time again. Neither moves the sound.
     PinSound { sound: SoundId, pinned: bool },
@@ -536,8 +539,17 @@ impl Editor {
                 let path = self.keep_recording(path)?;
                 let id = self.project.add_sound(path, length, at);
                 self.project.pin_sound(id, true)?;
+                self.project.mark_comment(id);
                 self.recognise_comment(id);
                 Ok(Some(Item::Sound(id)))
+            }
+            Edit::RecogniseComment { sound } => {
+                self.recognition_problem = None;
+                self.layout().sound(sound).ok_or(EditError::Gone)?;
+                if self.project.is_comment(sound) {
+                    self.recognise_comment(sound);
+                }
+                Ok(None)
             }
             Edit::Delete(Item::Sound(sound)) => {
                 self.project.delete_sound(sound).ok_or(EditError::Gone)?;

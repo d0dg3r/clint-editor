@@ -16,6 +16,7 @@ mod panel;
 mod pin;
 mod preview;
 mod project;
+mod recognise;
 mod screen;
 mod speed;
 mod start;
@@ -34,7 +35,7 @@ use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
     Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, RecentProject, SaveState,
-    SaveStatus,
+    SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -134,6 +135,10 @@ enum Action {
     AddComment {
         path: PathBuf,
         at: Duration,
+    },
+    /// Runs recognition again on a comment sound.
+    RecogniseComment {
+        sound: SoundId,
     },
     /// Continues where the user left off, or with the project the app was started with.
     Resume {
@@ -1171,6 +1176,14 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             let _ = std::fs::remove_file(&path);
             result
         }
+        Action::RecogniseComment { sound } => editor
+            .apply(Edit::RecogniseComment { sound })
+            .map(|_| ())
+            .map_err(|error| messages::edit(&error))
+            .and_then(|()| match editor.recognition_problem() {
+                Some(problem) => Err(messages::recognition(&problem)),
+                None => Ok(()),
+            }),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)

@@ -1,7 +1,7 @@
 //! Whisper as a separate program (ADR 0005): the multilingual base model, language
 //! detection, and the stretches it writes down.
 
-use crate::{Editor, SoundId, Text};
+use crate::{ClipId, Editor, SoundId, Text};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::env;
@@ -89,12 +89,18 @@ impl Editor {
         self.recognition_problem
     }
 
-    /// Runs Whisper on the comment sound and writes its stretches as texts. Failure leaves
-    /// the sound and adds nothing.
+    /// Runs Whisper on the comment sound and writes its stretches as texts. Texts already
+    /// taken from that sound are replaced. Failure leaves the sound and the previous texts.
     pub(crate) fn recognise_comment(&mut self, sound: SoundId) {
         self.recognition_problem = None;
         match self.stretches_of(sound) {
-            Ok(stretches) => self.add_stretches(sound, stretches),
+            Ok(stretches) => {
+                let clip = self.clip_of_comment(sound);
+                self.project.delete_texts_from(sound);
+                if let Some(clip) = clip {
+                    self.add_stretches(sound, clip, stretches);
+                }
+            }
             Err(problem) => self.recognition_problem = Some(problem),
         }
     }
@@ -110,12 +116,25 @@ impl Editor {
         run_whisper(&program, &model, &source)
     }
 
-    fn add_stretches(&mut self, sound: SoundId, stretches: Vec<Stretch>) {
+    fn clip_of_comment(&self, sound: SoundId) -> Option<ClipId> {
+        let layout = self.layout();
+        let placed = layout.sound(sound)?;
+        // Unpinning keeps the texts (ADR 0006); recognition again still writes onto their clip.
+        placed
+            .clip
+            .or_else(|| {
+                layout
+                    .texts
+                    .iter()
+                    .find(|text| text.from_sound == Some(sound))
+                    .map(|text| text.clip)
+            })
+            .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
+    }
+
+    fn add_stretches(&mut self, sound: SoundId, clip: ClipId, stretches: Vec<Stretch>) {
         let layout = self.layout();
         let Some(placed) = layout.sound(sound) else {
-            return;
-        };
-        let Some(clip) = placed.clip else {
             return;
         };
         let start = placed.start;
