@@ -791,6 +791,12 @@ impl Project {
         }
         layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds, &layout);
+        for sound in &mut layout.sounds {
+            sound.comment |= layout
+                .texts
+                .iter()
+                .any(|text| text.from_sound == Some(sound.id));
+        }
         layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }

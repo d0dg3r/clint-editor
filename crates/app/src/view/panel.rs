@@ -124,6 +124,9 @@ impl MainView {
                     body: div().child(seconds(sound.length)).into_any_element(),
                 };
                 let mut sections = vec![length, self.pin_section(sound, cx)];
+                if sound.comment {
+                    sections.push(self.recognise_section(sound, cx));
+                }
                 sections.extend(self.level_sections(sound.levels));
                 Some((file_name(&sound.source), sections))
             }

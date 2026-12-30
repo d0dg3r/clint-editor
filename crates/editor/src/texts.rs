@@ -89,7 +89,7 @@ pub(crate) struct StoredText {
     text: Text,
     /// The comment sound these words were taken from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    from_sound: Option<SoundId>,
+    pub(crate) from_sound: Option<SoundId>,
 }
 
 /// A text where it lies in the film.
@@ -218,5 +218,10 @@ impl Project {
         let index = self.texts.iter().position(|text| text.id == id)?;
         self.texts.remove(index);
         Some(())
+    }
+
+    /// Takes away every text that came from this comment sound.
+    pub(crate) fn delete_texts_from(&mut self, sound: SoundId) {
+        self.texts.retain(|text| text.from_sound != Some(sound));
     }
 }

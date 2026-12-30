@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The version of the files this app writes, and the newest it reads. Spec #57 and the
 /// released 0.1.0 ask to raise it when what is written changes.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct Contents<P> {

@@ -75,6 +75,9 @@ pub(crate) struct Sound {
     /// A pinned sound starts where this point of its anchor clip is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pin: Option<Anchor>,
+    /// A spoken comment: recognition may run on it again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) comment: bool,
 }
 
 impl Sound {
@@ -103,6 +106,8 @@ pub struct PlacedSound {
     pub levels: Levels,
     /// The lane it is shown in, counted from zero. Sounds that overlap have different ones.
     pub lane: usize,
+    /// A spoken comment, whose words can be written as texts again.
+    pub comment: bool,
 }
 
 impl PlacedSound {
@@ -130,6 +135,7 @@ pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
                 source_length: sound.source_length,
                 levels: sound.levels.within(length),
                 lane: 0,
+                comment: sound.comment,
             }
         })
         .collect();
@@ -153,8 +159,24 @@ impl Project {
             to: length,
             levels: Levels::default(),
             pin: None,
+            comment: false,
         });
         id
+    }
+
+    /// Marks a sound as a spoken comment, so recognition can run on it again.
+    pub(crate) fn mark_comment(&mut self, id: SoundId) {
+        if let Some(sound) = self.sound_mut(id) {
+            sound.comment = true;
+        }
+    }
+
+    /// A spoken comment, including one from an older file whose texts still name it.
+    pub(crate) fn is_comment(&self, id: SoundId) -> bool {
+        self.sounds
+            .iter()
+            .any(|sound| sound.id == id && sound.comment)
+            || self.texts.iter().any(|text| text.from_sound == Some(id))
     }
 
     fn sound_mut(&mut self, id: SoundId) -> Option<&mut Sound> {
