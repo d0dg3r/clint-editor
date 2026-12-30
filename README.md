@@ -17,10 +17,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/d0dg3r/clint-editor/releases/tag/nightly"><b>Download the nightly build</b></a> for Windows and Linux
+  <a href="https://github.com/d0dg3r/clint-editor/releases/latest"><b>Download Clint</b></a> for Windows and Linux
+  ·
+  <a href="https://github.com/d0dg3r/clint-editor/releases/tag/nightly">nightly build</a>
 </p>
 
-> **Status: testing.** Version 1 is built and is being tried out. There is no release yet, only the nightly build: tested automatically, so expect rough edges.
+> **Status: released.** Version 0.1.0 is the first release. Nightly builds of `main` are tested automatically and can be ahead of it.
 
 ## See it
 
