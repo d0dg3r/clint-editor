@@ -541,6 +541,132 @@ mcp_refused:
 error_mcp:
   en: MCP could not be turned on.
   de: MCP konnte nicht eingeschaltet werden.
+mcp_consent_title:
+  en: An agent wants to change the film.
+  de: Ein Agent möchte den Film ändern.
+mcp_accept:
+  en: Accept
+  de: Annehmen
+mcp_refuse:
+  en: Refuse
+  de: Ablehnen
+mcp_change_accepted:
+  en: The change was accepted.
+  de: Die Änderung wurde angenommen.
+mcp_change_refused:
+  en: The change was refused. The film is unchanged.
+  de: Die Änderung wurde abgelehnt. Der Film bleibt, wie er war.
+mcp_change_unknown:
+  en: That change is not offered.
+  de: Diese Änderung wird nicht angeboten.
+mcp_want_add_media:
+  en: "Add %{file}."
+  de: "%{file} hinzufügen."
+mcp_want_insert_media:
+  en: "Insert %{file} at %{time}."
+  de: "%{file} bei %{time} einfügen."
+mcp_want_add_sound:
+  en: "Add the sound %{file} at %{time}."
+  de: "Den Ton %{file} bei %{time} hinzufügen."
+mcp_want_title_card:
+  en: "Add the title card \"%{words}\"."
+  de: "Die Titelkarte «%{words}» hinzufügen."
+mcp_want_set_title_card:
+  en: "Change a title card to \"%{words}\"."
+  de: "Eine Titelkarte in «%{words}» ändern."
+mcp_want_add_text:
+  en: "Add the text \"%{words}\" at %{time}."
+  de: "Den Text «%{words}» bei %{time} hinzufügen."
+mcp_want_set_text:
+  en: "Change a text to \"%{words}\"."
+  de: "Einen Text in «%{words}» ändern."
+mcp_want_move_text:
+  en: "Move a text to %{time}."
+  de: "Einen Text nach %{time} verschieben."
+mcp_want_add_overlay:
+  en: "Lay %{file} over the film at %{time}."
+  de: "%{file} bei %{time} über den Film legen."
+mcp_want_set_overlay:
+  en: Change an overlay.
+  de: Ein Overlay ändern.
+mcp_want_move_overlay:
+  en: "Move an overlay to %{time}."
+  de: "Ein Overlay nach %{time} verschieben."
+mcp_want_raise_overlay:
+  en: Put an overlay in front.
+  de: Ein Overlay nach vorn legen.
+mcp_want_lower_overlay:
+  en: Put an overlay behind.
+  de: Ein Overlay nach hinten legen.
+mcp_want_delete:
+  en: "Delete a %{what}."
+  de: "%{what} löschen."
+mcp_want_trim:
+  en: Trim a clip.
+  de: Einen Clip kürzen.
+mcp_want_split:
+  en: "Split the clip at %{time}."
+  de: "Den Clip bei %{time} teilen."
+mcp_want_move_clip:
+  en: Move a clip.
+  de: Einen Clip verschieben.
+mcp_want_levels:
+  en: Change how loud something is.
+  de: Ändern, wie laut etwas ist.
+mcp_want_effect:
+  en: Change the look of a clip.
+  de: Das Aussehen eines Clips ändern.
+mcp_want_adjustments:
+  en: Change brightness, contrast or saturation of a clip.
+  de: Helligkeit, Kontrast oder Sättigung eines Clips ändern.
+mcp_want_set_length:
+  en: Change how long a clip is shown.
+  de: Ändern, wie lange ein Clip gezeigt wird.
+mcp_want_aspect:
+  en: Change the shape of the film.
+  de: Die Form des Films ändern.
+mcp_want_borders:
+  en: Change the borders of a clip.
+  de: Die Ränder eines Clips ändern.
+mcp_want_rotate:
+  en: Turn a clip.
+  de: Einen Clip drehen.
+mcp_want_speed:
+  en: Change how fast a clip plays.
+  de: Ändern, wie schnell ein Clip läuft.
+mcp_want_transition:
+  en: Change how a clip changes into the next.
+  de: Ändern, wie ein Clip in den nächsten übergeht.
+mcp_want_pin:
+  en: Pin a sound to its clip.
+  de: Einen Ton an seinen Clip heften.
+mcp_want_unpin:
+  en: Let a sound keep its film time.
+  de: Einen Ton bei seiner Filmzeit lassen.
+mcp_want_move_sound:
+  en: "Move a sound to %{time}."
+  de: "Einen Ton nach %{time} verschieben."
+mcp_want_trim_sound:
+  en: Trim a sound.
+  de: Einen Ton kürzen.
+mcp_want_relocate:
+  en: "Find %{file}."
+  de: "%{file} suchen."
+mcp_item_clip:
+  en: clip
+  de: einen Clip
+mcp_item_text:
+  en: text
+  de: einen Text
+mcp_item_sound:
+  en: sound
+  de: einen Ton
+mcp_item_overlay:
+  en: overlay
+  de: ein Overlay
+mcp_item_transition:
+  en: transition
+  de: einen Übergang
 about:
   en: About Clint
   de: Über Clint

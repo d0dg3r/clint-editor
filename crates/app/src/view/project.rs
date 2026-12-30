@@ -189,7 +189,8 @@ impl MainView {
                             .on_click(open),
                     )
                 });
-                let mcp = window.listener_for(&view, |this, _, _, cx| this.toggle_mcp(cx));
+                let mcp =
+                    window.listener_for(&view, |this, _, window, cx| this.toggle_mcp(window, cx));
                 let mcp_label = if mcp_on { t!("mcp_off") } else { t!("mcp_on") };
                 menu.separator()
                     .item(item(mcp_label).on_click(mcp))

@@ -8,6 +8,7 @@ mod export;
 mod export_dialog;
 mod icons;
 mod mcp;
+mod mcp_change;
 mod measure;
 mod messages;
 mod recording;

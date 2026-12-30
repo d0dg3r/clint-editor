@@ -958,6 +958,7 @@ dependencies = [
  "rmcp",
  "rust-i18n",
  "rust-i18n-support",
+ "serde",
  "serde_json",
  "sys-locale",
  "tokio",

@@ -1,10 +1,13 @@
 //! MCP in the open window (ADR 0004). The host starts `clint --mcp`; that bridge talks to
 //! the window over a local socket and does not open the project. MCP stays off until the
-//! person turns it on. Reading does not change the film.
+//! person turns it on. Reading does not change the film. Every change waits until the
+//! person accepts it in the window.
 
-use editor::{ClipKind, Editor, Layout};
+use crate::mcp_change::{self, ChangeRequest};
+use editor::{ClipKind, Edit, Editor, Layout};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
+    handler::server::wrapper::Parameters,
     model::{CallToolResult, ContentBlock, ServerCapabilities, ServerConfig},
     tool, tool_handler, tool_router,
     transport::stdio,
@@ -13,12 +16,29 @@ use rust_i18n::t;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+
+/// A change an agent wants. The film stays as it is until the person answers.
+pub struct Ask {
+    pub edit: Edit,
+    pub reply: oneshot::Sender<Verdict>,
+}
+
+/// What the person answered, or what became of an accepted change.
+#[derive(Debug)]
+pub enum Verdict {
+    Accepted,
+    Refused,
+    Failed(String),
+}
+
+pub use mcp_change::describe;
 
 /// The editor the window holds, if graphics work.
 pub type SharedEditor = Option<Arc<Mutex<Editor>>>;
@@ -28,27 +48,35 @@ pub struct WindowMcp {
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
     thread: Option<JoinHandle<()>>,
+    /// Dropped with the server, so a waiting change is refused.
+    _asks: Sender<Ask>,
 }
 
 impl WindowMcp {
     /// Listens for the stdio bridge. Fails if the socket cannot be made, or if another
-    /// window already has MCP on.
-    pub fn start(editor: SharedEditor) -> Result<WindowMcp, String> {
+    /// window already has MCP on. The receiver brings each change to the window.
+    pub fn start(editor: SharedEditor) -> Result<(WindowMcp, Receiver<Ask>), String> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = CancellationToken::new();
         let (ready_tx, ready_rx) = mpsc::channel();
+        let (asks, asked) = mpsc::channel();
         let thread_stop = Arc::clone(&stop);
         let thread_cancel = cancel.clone();
+        let thread_asks = asks.clone();
         let thread = thread::Builder::new()
             .name("clint-mcp".into())
-            .spawn(move || listen(editor, thread_stop, thread_cancel, ready_tx))
+            .spawn(move || listen(editor, thread_asks, thread_stop, thread_cancel, ready_tx))
             .map_err(|error| error.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(Ok(())) => Ok(WindowMcp {
-                stop,
-                cancel,
-                thread: Some(thread),
-            }),
+            Ok(Ok(())) => Ok((
+                WindowMcp {
+                    stop,
+                    cancel,
+                    thread: Some(thread),
+                    _asks: asks,
+                },
+                asked,
+            )),
             Ok(Err(error)) => {
                 stop.store(true, Ordering::SeqCst);
                 cancel.cancel();
@@ -127,6 +155,7 @@ async fn refuse() -> i32 {
 
 fn listen(
     editor: SharedEditor,
+    asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
@@ -142,7 +171,7 @@ fn listen(
         }
     };
     runtime.block_on(async move {
-        if let Err(error) = serve_window(editor, stop, cancel, ready).await {
+        if let Err(error) = serve_window(editor, asks, stop, cancel, ready).await {
             eprintln!("MCP: {error}");
         }
     });
@@ -151,13 +180,15 @@ fn listen(
 #[derive(Clone)]
 struct ClintServer {
     editor: SharedEditor,
+    asks: Option<Sender<Ask>>,
     refuse: bool,
 }
 
 impl ClintServer {
-    fn reading(editor: SharedEditor) -> Self {
+    fn reading(editor: SharedEditor, asks: Sender<Ask>) -> Self {
         Self {
             editor,
+            asks: Some(asks),
             refuse: false,
         }
     }
@@ -165,6 +196,7 @@ impl ClintServer {
     fn refusing() -> Self {
         Self {
             editor: None,
+            asks: None,
             refuse: true,
         }
     }
@@ -193,13 +225,64 @@ impl ClintServer {
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
     }
+
+    /// Asks the person to accept a change. The film is not changed here.
+    #[tool(
+        name = "change_film",
+        description = "Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent."
+    )]
+    async fn change_film(
+        &self,
+        Parameters(request): Parameters<ChangeRequest>,
+    ) -> Result<CallToolResult, ErrorData> {
+        if self.refuse {
+            return Ok(refused_mcp());
+        }
+        let Some(editor) = &self.editor else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("error_graphics").into_owned(),
+            )]));
+        };
+        let Some(asks) = &self.asks else {
+            return Ok(refused_mcp());
+        };
+        let edit = {
+            let layout = lock(editor).layout();
+            match mcp_change::edit_of(&request, &layout) {
+                Ok(edit) => edit,
+                Err(reason) => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(reason)]));
+                }
+            }
+        };
+        let (reply, answer) = oneshot::channel();
+        if asks.send(Ask { edit, reply }).is_err() {
+            return Ok(refused_mcp());
+        }
+        match answer.await {
+            Ok(Verdict::Accepted) => Ok(CallToolResult::success(vec![ContentBlock::text(
+                t!("mcp_change_accepted").into_owned(),
+            )])),
+            Ok(Verdict::Refused) => Ok(CallToolResult::error(vec![ContentBlock::text(
+                t!("mcp_change_refused").into_owned(),
+            )])),
+            Ok(Verdict::Failed(reason)) => {
+                Ok(CallToolResult::error(vec![ContentBlock::text(reason)]))
+            }
+            Err(_) => Ok(refused_mcp()),
+        }
+    }
+}
+
+fn refused_mcp() -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(t!("mcp_refused").into_owned())])
 }
 
 #[tool_handler]
 impl ServerHandler for ClintServer {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Clint speaks MCP in the open window. Reading does not change the film.",
+            "Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.",
         )
     }
 }
@@ -287,6 +370,7 @@ fn remove_socket() {
 #[cfg(unix)]
 async fn serve_window(
     editor: SharedEditor,
+    asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
@@ -344,10 +428,11 @@ async fn serve_window(
                 if !same_user(&stream) {
                     continue;
                 }
-                let server = ClintServer::reading(editor.clone());
-                let cancel = cancel.clone();
+                let server = ClintServer::reading(editor.clone(), asks.clone());
+                // A finished session must not cancel the window's listener.
+                let session = cancel.child_token();
                 tokio::spawn(async move {
-                    if let Ok(running) = server.serve_with_ct(stream, cancel).await {
+                    if let Ok(running) = server.serve_with_ct(stream, session).await {
                         let _ = running.waiting().await;
                     }
                 });
@@ -391,6 +476,7 @@ async fn forward(stream: tokio::net::UnixStream) -> std::io::Result<()> {
 #[cfg(windows)]
 async fn serve_window(
     editor: SharedEditor,
+    asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
@@ -430,10 +516,11 @@ async fn serve_window(
                 if !windows_user::same_user(&server) {
                     continue;
                 }
-                let handler = ClintServer::reading(editor.clone());
-                let cancel = cancel.clone();
+                let handler = ClintServer::reading(editor.clone(), asks.clone());
+                // A finished session must not cancel the window's listener.
+                let session = cancel.child_token();
                 tokio::spawn(async move {
-                    if let Ok(running) = handler.serve_with_ct(server, cancel).await {
+                    if let Ok(running) = handler.serve_with_ct(server, session).await {
                         let _ = running.waiting().await;
                     }
                 });

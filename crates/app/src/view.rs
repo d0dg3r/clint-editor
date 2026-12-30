@@ -28,7 +28,7 @@ mod transition;
 use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
 use crate::export_dialog::{self, ExportDialog};
-use crate::mcp::WindowMcp;
+use crate::mcp::{Ask, Verdict, WindowMcp};
 use crate::measure::{Measure, Next};
 use crate::recording::{MicError, Recording};
 use crate::sound::Output;
@@ -53,7 +53,9 @@ use project::ProjectInfo;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -70,6 +72,12 @@ pub struct MainView {
     /// The MCP server of this window, while the person has turned MCP on. Dropped before
     /// the editor, so that a reader never outlives the project lock.
     mcp: Option<WindowMcp>,
+    /// The receiver of the MCP server that is on now, so a stopped server cannot drop a later ask.
+    agent_asks: Option<Arc<Mutex<Receiver<Ask>>>>,
+    /// The change the window is asking about now.
+    agent_ask: Option<Ask>,
+    /// Further changes, shown one after the other.
+    agent_waiting: VecDeque<Ask>,
     /// Shared with the background tasks that decode. `None` without usable graphics.
     editor: Option<Arc<Mutex<Editor>>>,
     /// What the editor says about the film, as of the last change.
@@ -234,6 +242,9 @@ impl MainView {
         }
         let mut this = Self {
             mcp: None,
+            agent_asks: None,
+            agent_ask: None,
+            agent_waiting: VecDeque::new(),
             editor,
             layout: Layout::default(),
             can_undo: false,
@@ -271,6 +282,8 @@ impl MainView {
             }),
             // Stop the player's threads before the program ends.
             _quit: cx.on_app_quit(|this, _| {
+                this.drop_agent_asks();
+                this.agent_asks = None;
                 this.mcp = None;
                 this.transport = None;
                 async {}
@@ -329,15 +342,139 @@ impl MainView {
     }
 
     /// Turns MCP on or off. A fresh start leaves it off. Reading does not change the film.
-    fn toggle_mcp(&mut self, cx: &mut Context<Self>) {
+    /// A change waits until the person accepts it.
+    fn toggle_mcp(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.mcp.is_some() {
+            // Answer waiting changes before the server thread is joined.
+            self.drop_agent_asks();
+            self.agent_asks = None;
             self.mcp = None;
         } else {
             match WindowMcp::start(self.editor.clone()) {
-                Ok(server) => self.mcp = Some(server),
+                Ok((server, asked)) => {
+                    self.mcp = Some(server);
+                    let asked = Arc::new(Mutex::new(asked));
+                    self.agent_asks = Some(asked.clone());
+                    self.watch_agent(asked, window, cx);
+                }
                 Err(_) => self.message = Some(t!("error_mcp").into_owned()),
             }
         }
+        cx.notify();
+    }
+
+    /// Brings each change the agent asks for into the window.
+    fn watch_agent(
+        &self,
+        asked: Arc<Mutex<Receiver<Ask>>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let waiting = asked.clone();
+                let received = cx
+                    .background_executor()
+                    .spawn(async move { lock(&waiting).recv() })
+                    .await;
+                match received {
+                    Ok(ask) => {
+                        if this
+                            .update_in(cx, |this, window, cx| this.take_agent_ask(ask, window, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        let asked = asked.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            if this
+                                .agent_asks
+                                .as_ref()
+                                .is_some_and(|current| Arc::ptr_eq(current, &asked))
+                            {
+                                this.drop_agent_asks();
+                                this.agent_asks = None;
+                                cx.notify();
+                            }
+                        });
+                        break;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn take_agent_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mcp.is_none() {
+            let _ = ask.reply.send(Verdict::Refused);
+            return;
+        }
+        if self.agent_ask.is_some() {
+            self.agent_waiting.push_back(ask);
+        } else {
+            self.show_agent_ask(ask, window, cx);
+        }
+    }
+
+    fn show_next_agent_ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.agent_ask.is_none()
+            && let Some(ask) = self.agent_waiting.pop_front()
+        {
+            self.show_agent_ask(ask, window, cx);
+        }
+    }
+
+    /// Shows the change and pauses, so the person can read it and answer.
+    fn show_agent_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
+        self.agent_ask = Some(ask);
+        if self.is_playing() {
+            self.set_playhead(self.playhead, window, cx);
+        }
+        // During playback the interface is kept as it was drawn.
+        cx.notify();
+    }
+
+    /// Drops every unanswered change. The agent is refused and the film stays as it was.
+    fn drop_agent_asks(&mut self) {
+        if let Some(ask) = self.agent_ask.take() {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        for ask in self.agent_waiting.drain(..) {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+    }
+
+    /// Applies the change the person accepted, the same way a hand edit does.
+    fn accept_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(ask) = self.agent_ask.take() else {
+            return;
+        };
+        let verdict = match self.edit(window, cx, |editor| editor.apply(ask.edit)) {
+            Some(Ok(_)) => Verdict::Accepted,
+            Some(Err(error)) => {
+                let said = messages::edit(&error);
+                self.message = Some(said.clone());
+                Verdict::Failed(said)
+            }
+            None => Verdict::Failed(t!("error_graphics").into_owned()),
+        };
+        let _ = ask.reply.send(verdict);
+        self.show_next_agent_ask(window, cx);
+        cx.notify();
+    }
+
+    /// Leaves the film as it was.
+    fn refuse_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ask) = self.agent_ask.take() {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        self.show_next_agent_ask(window, cx);
         cx.notify();
     }
 
@@ -1114,6 +1251,33 @@ impl MainView {
         };
         let said = |text: String| div().flex_1().min_w_0().child(text).into_any_element();
         let mut notices: Vec<Div> = Vec::new();
+        if let Some(ask) = &self.agent_ask {
+            let what = crate::mcp::describe(&ask.edit);
+            let accept = Button::new("mcp-accept")
+                .primary()
+                .label(t!("mcp_accept").into_owned())
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, window, cx| this.accept_agent(window, cx)));
+            let refuse = Button::new("mcp-refuse")
+                .label(t!("mcp_refuse").into_owned())
+                .on_click(cx.listener(|this, _, window, cx| this.refuse_agent(window, cx)));
+            notices.push(
+                card(cx)
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(t!("mcp_consent_title").into_owned())
+                    .child(what)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .child(refuse)
+                            .child(accept),
+                    ),
+            );
+        }
         if let Some(notice) = deleted {
             let close = close("close-deleted", |this| this.deleted_with_clip = None);
             notices.push(row(notice.into_any_element(), Some(close)));
