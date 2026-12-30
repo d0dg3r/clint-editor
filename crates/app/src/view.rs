@@ -55,6 +55,7 @@ pub use screen::{Places, Screen};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -86,6 +87,8 @@ pub struct MainView {
     can_redo: bool,
     selection: Option<Item>,
     playhead: Duration,
+    /// The playhead in milliseconds, for MCP to read while the window holds the film.
+    shared_playhead: Arc<AtomicU64>,
     preview: preview::Preview,
     places: Places,
     /// Plays the film and composes the preview. It reads its own snapshot of the film, so
@@ -251,6 +254,7 @@ impl MainView {
             can_redo: false,
             selection: None,
             playhead: Duration::ZERO,
+            shared_playhead: Arc::new(AtomicU64::new(0)),
             preview: preview::Preview::default(),
             places: Places::default(),
             transport,
@@ -350,14 +354,14 @@ impl MainView {
             self.agent_asks = None;
             self.mcp = None;
         } else {
-            match WindowMcp::start(self.editor.clone()) {
+            match WindowMcp::start(self.editor.clone(), Arc::clone(&self.shared_playhead)) {
                 Ok((server, asked)) => {
                     self.mcp = Some(server);
                     let asked = Arc::new(Mutex::new(asked));
                     self.agent_asks = Some(asked.clone());
                     self.watch_agent(asked, window, cx);
                 }
-                Err(_) => self.message = Some(t!("error_mcp").into_owned()),
+                Err(error) => self.message = Some(error),
             }
         }
         cx.notify();
@@ -461,10 +465,8 @@ impl MainView {
             move |editor| editor.apply(edit)
         }) {
             Some(Ok(_)) => {
-                if matches!(
-                    edit,
-                    Edit::AddComment { .. } | Edit::RecogniseComment { .. }
-                ) && let Some(editor) = self.editor.clone()
+                if matches!(edit, Edit::RecogniseComment { .. })
+                    && let Some(editor) = self.editor.clone()
                     && let Some(problem) = lock(&editor).recognition_problem()
                 {
                     self.message = Some(messages::recognition(&problem));
@@ -567,9 +569,25 @@ impl MainView {
         cx.notify();
     }
 
+    /// Notes where the playhead is, so that MCP reads the same place as the window.
+    fn remember_playhead(&self) {
+        let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+        self.shared_playhead.store(millis, Ordering::SeqCst);
+    }
+
+    /// Whether a spoken comment is being recorded: the film stays quiet and the playhead still.
+    fn recording_holds(&self) -> bool {
+        self.recording.is_some()
+    }
+
     /// Moves the playhead and shows the picture there.
     fn set_playhead(&mut self, time: Duration, window: &mut Window, cx: &mut Context<Self>) {
-        self.playhead = time.min(self.layout.length);
+        let time = time.min(self.layout.length);
+        if self.recording_holds() && time != self.playhead {
+            return;
+        }
+        self.playhead = time;
+        self.remember_playhead();
         if let Some(transport) = &mut self.transport {
             transport.stop_at = None;
         }
@@ -585,6 +603,9 @@ impl MainView {
     /// Moves the playhead while the mouse is held on the ruler: playback waits and only key
     /// pictures are shown, which are quick to reach.
     fn scrub_to(&mut self, time: Duration, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -596,6 +617,7 @@ impl MainView {
         transport.dragging.get_or_insert(playing);
         self.playhead = time.min(self.layout.length);
         transport.player.scrub(self.playhead);
+        self.remember_playhead();
         cx.notify();
     }
 
@@ -604,6 +626,7 @@ impl MainView {
     fn end_scrub(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         // A slider whose panel disappeared under the mouse never reports its release.
         self.end_look_step(cx);
+        let recording = self.recording.is_some();
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -611,13 +634,16 @@ impl MainView {
             return;
         };
         transport.player.seek(self.playhead);
-        if was_playing {
+        if was_playing && !recording {
             transport.player.resume();
         }
         cx.notify();
     }
 
     pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         // Nothing old may lie over the film while it plays.
         if !self.busy {
             self.message = None;
@@ -633,6 +659,7 @@ impl MainView {
             } else {
                 transport.player.play();
             }
+            self.remember_playhead();
             cx.notify();
         }
     }
@@ -675,11 +702,18 @@ impl MainView {
             transport.player.pause();
         }
         // The playhead goes with the film, also over its last step to the end.
+        let recording = self.recording.is_some();
+        let playing = transport.player.is_playing();
+        if recording && playing {
+            transport.player.pause();
+        }
         let playing = transport.player.is_playing();
         let was_at_start = self.playhead.is_zero();
-        if playing || transport.was_playing && transport.dragging.is_none() {
+        if !recording && (playing || transport.was_playing && transport.dragging.is_none()) {
             self.playhead = transport.player.position();
         }
+        let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+        self.shared_playhead.store(millis, Ordering::SeqCst);
         if transport.was_playing != playing || was_at_start != self.playhead.is_zero() {
             cx.notify();
         }
@@ -726,22 +760,28 @@ impl MainView {
         let (Some(measure), Some(transport)) = (&mut self.measure, &mut self.transport) else {
             return;
         };
+        let recording = self.recording.is_some();
         let player = &mut transport.player;
         let (length, position) = (player.length(), player.position());
         match measure.step(length, position, player.is_playing(), redraws) {
             Next::Nothing => {}
-            Next::Seek(time) => {
+            Next::Seek(time) if !recording => {
                 self.playhead = time;
+                let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+                self.shared_playhead.store(millis, Ordering::SeqCst);
                 player.seek(time);
             }
-            Next::Scrub(time) => {
+            Next::Scrub(time) if !recording => {
                 self.playhead = time;
+                let millis = u64::try_from(self.playhead.as_millis()).unwrap_or(u64::MAX);
+                self.shared_playhead.store(millis, Ordering::SeqCst);
                 player.scrub(time);
             }
-            Next::Play => {
+            Next::Play if !recording => {
                 player.reset_statistics();
                 player.play();
             }
+            Next::Seek(_) | Next::Scrub(_) | Next::Play => {}
             Next::Quit => {
                 let report =
                     measure.report(player.length(), player.statistics(), player.playback_size());
@@ -858,6 +898,7 @@ impl MainView {
             transport.player.pause();
             self.playhead = transport.player.position();
         }
+        self.remember_playhead();
         match Recording::start() {
             Ok(recording) => {
                 self.recording = Some(recording);
@@ -1055,6 +1096,7 @@ impl MainView {
         if outcome.switched {
             self.selection = None;
             self.playhead = Duration::ZERO;
+            self.remember_playhead();
             self.zoom_to_fit(cx);
         }
         if outcome.switched || outcome.found {
@@ -1209,7 +1251,13 @@ impl MainView {
             .disabled(self.busy || self.selection.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
         let playback = self.transport.as_ref().map(|transport| {
-            transport.controls(self.playhead, self.layout.length, &self.places, cx)
+            transport.controls(
+                self.playhead,
+                self.layout.length,
+                &self.places,
+                self.recording_holds(),
+                cx,
+            )
         });
         // Both sides grow alike, which keeps playback in the middle.
         let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
@@ -1266,7 +1314,7 @@ impl MainView {
         let said = |text: String| div().flex_1().min_w_0().child(text).into_any_element();
         let mut notices: Vec<Div> = Vec::new();
         if let Some(ask) = &self.agent_ask {
-            let what = crate::mcp::describe(&ask.edit);
+            let what = ask.consent.clone();
             let accept = Button::new("mcp-accept")
                 .primary()
                 .label(t!("mcp_accept").into_owned())
@@ -1359,17 +1407,25 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::AddComment { path, at } => {
+            // Recording, the sound and its texts are one undo step.
+            editor.begin_step();
             let result = editor
                 .apply(Edit::AddComment {
                     path: path.clone(),
                     at,
                 })
-                .map(|item| outcome.added = item)
+                .map(|item| {
+                    outcome.added = item;
+                    if let Some(Item::Sound(sound)) = item {
+                        let _ = editor.apply(Edit::RecogniseComment { sound });
+                    }
+                })
                 .map_err(|error| messages::edit(&error))
                 .and_then(|()| match editor.recognition_problem() {
                     Some(problem) => Err(messages::recognition(&problem)),
                     None => Ok(()),
                 });
+            editor.end_step();
             let _ = std::fs::remove_file(&path);
             result
         }

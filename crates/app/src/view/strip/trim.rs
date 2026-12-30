@@ -230,7 +230,10 @@ impl MainView {
                 && let (Item::Clip(id), Some(edge)) = (held.item, held.edge)
                 && let Some(clip) = editor.layout().clip(id)
             {
-                self.playhead = edge_time(clip, edge);
+                if !self.recording_holds() {
+                    self.playhead = edge_time(clip, edge);
+                    self.remember_playhead();
+                }
                 let cuts = editor.film_without_transitions();
                 let exact_time = cuts.layout().clip(id).map(|clip| edge_time(clip, edge));
                 exact = exact_time.map(|time| (cuts, time));

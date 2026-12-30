@@ -569,8 +569,11 @@ mcp_want_add_sound:
   en: "Add the sound %{file} at %{time}."
   de: "Den Ton %{file} bei %{time} hinzufügen."
 mcp_want_add_comment:
-  en: "Set %{file} as a comment at %{time}."
-  de: "%{file} bei %{time} als Kommentar setzen."
+  en: "Set %{file} as a comment, pinned at the playhead %{time}."
+  de: "%{file} als Kommentar setzen, angeheftet an der Abspielposition %{time}."
+mcp_want_add_comment_at_playhead:
+  en: "Set %{file} as a comment, pinned at the playhead %{time}. The named time is not used."
+  de: "%{file} als Kommentar setzen, angeheftet an der Abspielposition %{time}. Die genannte Zeit wird nicht verwendet."
 mcp_want_recognise_comment:
   en: Recognise a comment.
   de: Einen Kommentar erkennen.
@@ -673,6 +676,57 @@ mcp_item_overlay:
 mcp_item_transition:
   en: transition
   de: einen Übergang
+mcp_tool_read_project:
+  en: Read the clips, sounds, texts and the playhead of the open project. Does not change the film.
+  de: Die Clips, Töne, Texte und die Abspielposition des offenen Projekts lesen. Ändert den Film nicht.
+mcp_tool_change_film:
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+mcp_instructions:
+  en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
+  de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
+mcp_did_not_start:
+  en: MCP did not start.
+  de: MCP ist nicht gestartet.
+mcp_no_socket:
+  en: There is no place for the MCP socket.
+  de: Es gibt keinen Ort für den MCP-Socket.
+mcp_no_pipe:
+  en: There is no place for the MCP pipe.
+  de: Es gibt keinen Ort für die MCP-Pipe.
+mcp_already_on:
+  en: MCP is already on in another window.
+  de: MCP ist schon in einem anderen Fenster an.
+mcp_cannot_read_user:
+  en: Cannot read the user of a process.
+  de: Der Benutzer eines Prozesses kann nicht gelesen werden.
+mcp_cannot_name_user:
+  en: Cannot name the user.
+  de: Der Benutzer kann nicht benannt werden.
+mcp_change_missing:
+  en: "Missing %{name}."
+  de: "%{name} fehlt."
+mcp_unknown_style:
+  en: That text style is not offered.
+  de: Dieser Textstil wird nicht angeboten.
+mcp_unknown_effect:
+  en: That effect is not offered.
+  de: Dieser Effekt wird nicht angeboten.
+mcp_unknown_speed:
+  en: That speed is not offered.
+  de: Diese Geschwindigkeit wird nicht angeboten.
+mcp_unknown_ratio:
+  en: That shape of the film is not offered.
+  de: Diese Form des Films wird nicht angeboten.
+mcp_unknown_borders:
+  en: Those borders are not offered.
+  de: Diese Ränder werden nicht angeboten.
+mcp_unknown_transition:
+  en: That transition is not offered.
+  de: Dieser Übergang wird nicht angeboten.
+mcp_unknown_corner:
+  en: That corner is not offered.
+  de: Diese Ecke wird nicht angeboten.
 about:
   en: About Clint
   de: Über Clint

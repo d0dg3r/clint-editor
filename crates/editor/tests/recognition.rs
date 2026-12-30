@@ -44,6 +44,15 @@ fn comment(editor: &mut Editor, path: &Path, at: u64) -> SoundId {
     id
 }
 
+/// A recording places the sound and writes its texts as one undo step.
+fn recorded(editor: &mut Editor, path: &Path, at: u64) -> SoundId {
+    editor.begin_step();
+    let id = comment(editor, path, at);
+    editor.apply(Edit::RecogniseComment { sound: id }).unwrap();
+    editor.end_step();
+    id
+}
+
 #[test]
 fn recognised_stretches_become_texts_as_long_as_the_stretch() {
     let dir = common::folder("recognition_stretches");
@@ -51,7 +60,7 @@ fn recognised_stretches_become_texts_as_long_as_the_stretch() {
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
 
     let layout = editor.layout();
     assert_eq!(layout.texts.len(), 2);
@@ -80,7 +89,7 @@ fn a_recognised_text_can_be_edited_like_any_other_text() {
     let (mut editor, _, _) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
 
     let id = editor.layout().texts[0].id;
     let mut words = editor.layout().texts[0].text.clone();
@@ -103,7 +112,7 @@ fn recognition_failure_leaves_the_sound_and_adds_no_texts() {
     editor.use_whisper(stand_in("failing-whisper.sh"));
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
 
     assert_eq!(editor.layout().sounds.len(), 1);
     assert_eq!(editor.layout().sounds[0].clip, Some(second));
@@ -119,7 +128,7 @@ fn a_missing_program_leaves_the_sound_and_adds_no_texts() {
     editor.use_whisper(dir.join("no-such-whisper"));
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
 
     assert_eq!(editor.layout().sounds.len(), 1);
     assert!(editor.layout().texts.is_empty());
@@ -144,7 +153,7 @@ fn a_failed_first_download_leaves_the_sound_and_adds_no_texts() {
     editor.use_whisper_model_url("http://127.0.0.1:1/ggml-base.bin");
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 0);
+    recorded(&mut editor, &file, 0);
 
     assert_eq!(editor.layout().sounds.len(), 1);
     assert!(editor.layout().texts.is_empty());
@@ -172,7 +181,7 @@ fn a_failed_model_check_leaves_the_sound_and_adds_no_texts() {
     std::fs::write(&model, b"not the model").unwrap();
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 0);
+    recorded(&mut editor, &file, 0);
 
     assert_eq!(editor.layout().sounds.len(), 1);
     assert!(editor.layout().texts.is_empty());
@@ -190,7 +199,7 @@ fn with_the_model_present_recognition_needs_no_network() {
     editor.use_whisper_model_url("http://127.0.0.1:1/ggml-base.bin");
     let file = tone(dir.join("spoken.wav"), 2);
 
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
 
     assert_eq!(editor.layout().texts.len(), 2);
     assert_eq!(editor.recognition_problem(), None);
@@ -202,7 +211,7 @@ fn recording_the_sound_and_its_texts_are_one_undo_step() {
     let (mut editor, _, _) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    comment(&mut editor, &file, 4000);
+    recorded(&mut editor, &file, 4000);
     assert_eq!(editor.layout().sounds.len(), 1);
     assert_eq!(editor.layout().texts.len(), 2);
 
@@ -221,8 +230,8 @@ fn the_project_remembers_which_texts_came_from_which_comment() {
     with_whisper(&mut editor, &dir);
     let first = tone(dir.join("one.wav"), 2);
     let second = tone(dir.join("two.wav"), 2);
-    let one = comment(&mut editor, &first, 500);
-    let two = comment(&mut editor, &second, 4000);
+    let one = recorded(&mut editor, &first, 500);
+    let two = recorded(&mut editor, &second, 4000);
 
     let layout = editor.layout();
     assert_eq!(layout.texts.len(), 4);
@@ -248,7 +257,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     let (mut editor, _, second) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
     let project = dir.join("film.clint");
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
@@ -306,6 +315,36 @@ fn an_ordinary_added_sound_is_not_recognised() {
     assert_eq!(editor.layout().sounds.len(), 1);
     assert!(editor.layout().sounds[0].clip.is_none());
     assert!(editor.layout().texts.is_empty());
+}
+
+/// An agent sets a comment: it is pinned and marked, and texts wait for recognition.
+#[test]
+fn an_agent_set_comment_is_pinned_and_not_recognised_until_asked() {
+    let dir = common::folder("recognition_agent_set");
+    let (mut editor, _, second) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+
+    let sound = comment(&mut editor, &file, 4000);
+
+    let layout = editor.layout();
+    assert_eq!(layout.sounds.len(), 1);
+    assert_eq!(layout.sounds[0].clip, Some(second));
+    assert!(layout.sounds[0].comment);
+    assert!(layout.texts.is_empty());
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hello");
+    assert_eq!(layout.texts[0].clip, second);
+    assert!(
+        layout
+            .texts
+            .iter()
+            .all(|text| text.from_sound == Some(sound))
+    );
 }
 
 /// Recognition on a comment set from a sound file writes texts, without a microphone.
@@ -399,7 +438,7 @@ fn texts_of_a_comment_stay_on_the_same_clip_as_the_sound() {
     // The comment starts near the end of the first card; the second stretch would
     // otherwise fall on the next card.
     let file = tone(dir.join("spoken.wav"), 2);
-    comment(&mut editor, &file, 2500);
+    recorded(&mut editor, &file, 2500);
 
     let layout = editor.layout();
     assert_eq!(layout.sounds[0].clip, Some(first));
@@ -413,7 +452,7 @@ fn recognition_again_replaces_the_texts_of_that_comment_even_after_an_edit() {
     let (mut editor, _, _) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
 
     let id = editor.layout().texts[0].id;
     let mut words = editor.layout().texts[0].text.clone();
@@ -447,7 +486,7 @@ fn one_undo_after_recognition_again_brings_the_previous_texts_back() {
     let (mut editor, _, _) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
 
     let id = editor.layout().texts[0].id;
     let mut words = editor.layout().texts[0].text.clone();
@@ -478,7 +517,7 @@ fn a_failed_second_run_leaves_the_previous_texts_and_the_sound() {
     let (mut editor, _, second) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
 
     let id = editor.layout().texts[0].id;
     let mut words = editor.layout().texts[0].text.clone();
@@ -532,7 +571,7 @@ fn unpinning_a_comment_leaves_its_texts() {
     let (mut editor, _, second) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
     assert_eq!(editor.layout().texts.len(), 2);
 
     editor
@@ -563,8 +602,8 @@ fn recognition_again_leaves_other_texts_alone() {
     with_whisper(&mut editor, &dir);
     let first = tone(dir.join("one.wav"), 2);
     let second = tone(dir.join("two.wav"), 2);
-    let one = comment(&mut editor, &first, 500);
-    let two = comment(&mut editor, &second, 4000);
+    let one = recorded(&mut editor, &first, 500);
+    let two = recorded(&mut editor, &second, 4000);
     editor
         .apply(Edit::AddText {
             at: ms(1000),
@@ -606,7 +645,7 @@ fn a_version_2_project_with_comment_texts_still_opens() {
     let (mut editor, _, _) = two_cards();
     with_whisper(&mut editor, &dir);
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
     let project = dir.join("film.clint");
     editor.save_as(&project).unwrap();
     let mut json: serde_json::Value =
@@ -641,7 +680,7 @@ fn after_a_failed_first_run_recognition_can_run_again() {
     with_whisper(&mut editor, &dir);
     editor.use_whisper(stand_in("failing-whisper.sh"));
     let file = tone(dir.join("spoken.wav"), 2);
-    let sound = comment(&mut editor, &file, 4000);
+    let sound = recorded(&mut editor, &file, 4000);
     assert!(editor.layout().texts.is_empty());
     assert!(editor.layout().sounds[0].comment);
 

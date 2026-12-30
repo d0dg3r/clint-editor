@@ -15,9 +15,9 @@ use rmcp::{
 use rust_i18n::t;
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -27,6 +27,8 @@ use tokio_util::sync::CancellationToken;
 /// A change an agent wants. The film stays as it is until the person answers.
 pub struct Ask {
     pub edit: Edit,
+    /// What the window shows before the person accepts or refuses.
+    pub consent: String,
     pub reply: oneshot::Sender<Verdict>,
 }
 
@@ -38,10 +40,11 @@ pub enum Verdict {
     Failed(String),
 }
 
-pub use mcp_change::describe;
-
 /// The editor the window holds, if graphics work.
 pub type SharedEditor = Option<Arc<Mutex<Editor>>>;
+
+/// The playhead in milliseconds, shared with the MCP server.
+pub type SharedPlayhead = Arc<AtomicU64>;
 
 /// The MCP server of the open window, while the person has turned MCP on.
 pub struct WindowMcp {
@@ -55,7 +58,10 @@ pub struct WindowMcp {
 impl WindowMcp {
     /// Listens for the stdio bridge. Fails if the socket cannot be made, or if another
     /// window already has MCP on. The receiver brings each change to the window.
-    pub fn start(editor: SharedEditor) -> Result<(WindowMcp, Receiver<Ask>), String> {
+    pub fn start(
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+    ) -> Result<(WindowMcp, Receiver<Ask>), String> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = CancellationToken::new();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -65,7 +71,16 @@ impl WindowMcp {
         let thread_asks = asks.clone();
         let thread = thread::Builder::new()
             .name("clint-mcp".into())
-            .spawn(move || listen(editor, thread_asks, thread_stop, thread_cancel, ready_tx))
+            .spawn(move || {
+                listen(
+                    editor,
+                    playhead,
+                    thread_asks,
+                    thread_stop,
+                    thread_cancel,
+                    ready_tx,
+                )
+            })
             .map_err(|error| error.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok((
@@ -87,7 +102,7 @@ impl WindowMcp {
                 stop.store(true, Ordering::SeqCst);
                 cancel.cancel();
                 let _ = thread.join();
-                Err("MCP did not start".into())
+                Err(t!("mcp_did_not_start").into_owned())
             }
         }
     }
@@ -155,6 +170,7 @@ async fn refuse() -> i32 {
 
 fn listen(
     editor: SharedEditor,
+    playhead: SharedPlayhead,
     asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
@@ -171,7 +187,7 @@ fn listen(
         }
     };
     runtime.block_on(async move {
-        if let Err(error) = serve_window(editor, asks, stop, cancel, ready).await {
+        if let Err(error) = serve_window(editor, playhead, asks, stop, cancel, ready).await {
             eprintln!("MCP: {error}");
         }
     });
@@ -180,14 +196,16 @@ fn listen(
 #[derive(Clone)]
 struct ClintServer {
     editor: SharedEditor,
+    playhead: SharedPlayhead,
     asks: Option<Sender<Ask>>,
     refuse: bool,
 }
 
 impl ClintServer {
-    fn reading(editor: SharedEditor, asks: Sender<Ask>) -> Self {
+    fn reading(editor: SharedEditor, playhead: SharedPlayhead, asks: Sender<Ask>) -> Self {
         Self {
             editor,
+            playhead,
             asks: Some(asks),
             refuse: false,
         }
@@ -196,19 +214,32 @@ impl ClintServer {
     fn refusing() -> Self {
         Self {
             editor: None,
+            playhead: Arc::new(AtomicU64::new(0)),
             asks: None,
             refuse: true,
         }
     }
 }
 
+/// A translated tool description that the MCP macros can keep.
+fn leaked(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn read_project_description() -> &'static str {
+    static TEXT: OnceLock<&'static str> = OnceLock::new();
+    TEXT.get_or_init(|| leaked(t!("mcp_tool_read_project").into_owned()))
+}
+
+fn change_film_description() -> &'static str {
+    static TEXT: OnceLock<&'static str> = OnceLock::new();
+    TEXT.get_or_init(|| leaked(t!("mcp_tool_change_film").into_owned()))
+}
+
 #[tool_router]
 impl ClintServer {
     /// Reads the clips, sounds and texts of the open project. Does not change the film.
-    #[tool(
-        name = "read_project",
-        description = "Read the clips, sounds and texts of the open project. Does not change the film."
-    )]
+    #[tool(name = "read_project", description = read_project_description())]
     fn read_project(&self) -> Result<CallToolResult, ErrorData> {
         if self.refuse {
             return Ok(CallToolResult::error(vec![ContentBlock::text(
@@ -221,16 +252,14 @@ impl ClintServer {
             )]));
         };
         let layout = lock(editor).layout();
-        let body = serde_json::to_string_pretty(&snapshot(&layout))
+        let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
+        let body = serde_json::to_string_pretty(&snapshot(&layout, playhead))
             .map_err(|error| ErrorData::internal_error(error.to_string(), None))?;
         Ok(CallToolResult::success(vec![ContentBlock::text(body)]))
     }
 
     /// Asks the person to accept a change. The film is not changed here.
-    #[tool(
-        name = "change_film",
-        description = "Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment can be set and recognised; the microphone cannot be started."
-    )]
+    #[tool(name = "change_film", description = change_film_description())]
     async fn change_film(
         &self,
         Parameters(request): Parameters<ChangeRequest>,
@@ -246,17 +275,25 @@ impl ClintServer {
         let Some(asks) = &self.asks else {
             return Ok(refused_mcp());
         };
-        let edit = {
+        let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
+        let (edit, consent) = {
             let layout = lock(editor).layout();
-            match mcp_change::edit_of(&request, &layout) {
-                Ok(edit) => edit,
+            match mcp_change::asked(&request, &layout, playhead) {
+                Ok(asked) => asked,
                 Err(reason) => {
                     return Ok(CallToolResult::error(vec![ContentBlock::text(reason)]));
                 }
             }
         };
         let (reply, answer) = oneshot::channel();
-        if asks.send(Ask { edit, reply }).is_err() {
+        if asks
+            .send(Ask {
+                edit,
+                consent,
+                reply,
+            })
+            .is_err()
+        {
             return Ok(refused_mcp());
         }
         match answer.await {
@@ -281,14 +318,14 @@ fn refused_mcp() -> CallToolResult {
 #[tool_handler]
 impl ServerHandler for ClintServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.",
-        )
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(t!("mcp_instructions").into_owned())
     }
 }
 
-fn snapshot(layout: &Layout) -> serde_json::Value {
+fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
     json!({
+        "playhead_ms": millis(playhead),
         "length_ms": millis(layout.length),
         "clips": layout.clips.iter().map(|clip| {
             let (kind, source, title) = match &clip.kind {
@@ -370,6 +407,7 @@ fn remove_socket() {
 #[cfg(unix)]
 async fn serve_window(
     editor: SharedEditor,
+    playhead: SharedPlayhead,
     asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
@@ -381,7 +419,7 @@ async fn serve_window(
     let path = match socket_path() {
         Some(path) => path,
         None => {
-            let error = "no place for the MCP socket".to_string();
+            let error = t!("mcp_no_socket").into_owned();
             let _ = ready.send(Err(error.clone()));
             return Err(error);
         }
@@ -396,7 +434,7 @@ async fn serve_window(
     }
     if path.exists() {
         if tokio::net::UnixStream::connect(&path).await.is_ok() {
-            let error = "MCP is already on in another window".to_string();
+            let error = t!("mcp_already_on").into_owned();
             let _ = ready.send(Err(error.clone()));
             return Err(error);
         }
@@ -428,7 +466,7 @@ async fn serve_window(
                 if !same_user(&stream) {
                     continue;
                 }
-                let server = ClintServer::reading(editor.clone(), asks.clone());
+                let server = ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
                 tokio::spawn(async move {
@@ -476,6 +514,7 @@ async fn forward(stream: tokio::net::UnixStream) -> std::io::Result<()> {
 #[cfg(windows)]
 async fn serve_window(
     editor: SharedEditor,
+    playhead: SharedPlayhead,
     asks: Sender<Ask>,
     stop: Arc<AtomicBool>,
     cancel: CancellationToken,
@@ -484,7 +523,7 @@ async fn serve_window(
     let name = match socket_path() {
         Some(path) => path.to_string_lossy().into_owned(),
         None => {
-            let error = "no place for the MCP pipe".to_string();
+            let error = t!("mcp_no_pipe").into_owned();
             let _ = ready.send(Err(error.clone()));
             return Err(error);
         }
@@ -516,7 +555,8 @@ async fn serve_window(
                 if !windows_user::same_user(&server) {
                     continue;
                 }
-                let handler = ClintServer::reading(editor.clone(), asks.clone());
+                let handler =
+                    ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
                 tokio::spawn(async move {
@@ -552,6 +592,7 @@ where
 
 #[cfg(windows)]
 mod windows_user {
+    use rust_i18n::t;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
@@ -638,7 +679,7 @@ mod windows_user {
     fn token_sid(process: HANDLE) -> Result<Vec<u8>, String> {
         let mut token = std::ptr::null_mut();
         if unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) } == 0 {
-            return Err("cannot read the user of a process".into());
+            return Err(t!("mcp_cannot_read_user").into_owned());
         }
         let mut needed = 0u32;
         unsafe {
@@ -658,7 +699,7 @@ mod windows_user {
             CloseHandle(token);
         }
         if ok == 0 {
-            return Err("cannot read the user of a process".into());
+            return Err(t!("mcp_cannot_read_user").into_owned());
         }
         let user = unsafe { &*(buffer.as_ptr() as *const TOKEN_USER) };
         let sid = user.User.Sid;
@@ -674,7 +715,7 @@ mod windows_user {
         let mut wide = std::ptr::null_mut();
         let ok = unsafe { ConvertSidToStringSidW(sid.as_ptr() as *mut _, &mut wide) };
         if ok == 0 {
-            return Err("cannot name the user".into());
+            return Err(t!("mcp_cannot_name_user").into_owned());
         }
         let mut length = 0;
         unsafe {

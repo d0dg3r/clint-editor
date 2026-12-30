@@ -127,6 +127,9 @@ impl MainView {
 
     /// Plays the transition behind a clip, from shortly before it to shortly after it.
     fn play_transition(&mut self, clip: ClipId, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         let Some((shown, transition)) = self
             .layout
             .clip(clip)
@@ -141,6 +144,7 @@ impl MainView {
         transport.player.seek(self.playhead);
         transport.player.play();
         transport.stop_at = Some(shown.end() + AROUND);
+        self.remember_playhead();
         cx.notify();
     }
 

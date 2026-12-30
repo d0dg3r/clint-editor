@@ -5,8 +5,8 @@
 use crate::messages;
 use crate::transport::clock;
 use editor::{
-    AspectRatio, Borders, ClipId, Edge, Edit, Effect, Item, Layout, Levels, OverlayId, SoundId,
-    Speed, Text, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Effect, Item, Layout, Levels, OverlayId,
+    Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -47,14 +47,37 @@ pub struct ChangeRequest {
     pub background: Option<[u8; 3]>,
     pub from: Option<String>,
     pub to: Option<String>,
+    pub opacity: Option<u32>,
+    pub fade_in_ms: Option<u64>,
+    pub fade_out_ms: Option<u64>,
+    pub scale: Option<f32>,
+    pub size: Option<f32>,
+    pub position_x: Option<f32>,
+    pub position_y: Option<f32>,
+    pub corner: Option<String>,
+}
+
+/// The edit this request names, and the sentence the person sees before answering.
+pub fn asked(
+    request: &ChangeRequest,
+    layout: &Layout,
+    playhead: Duration,
+) -> Result<(Edit, String), String> {
+    let edit = edit_of(request, layout, playhead)?;
+    let consent = consent_of(request, &edit, playhead);
+    Ok((edit, consent))
 }
 
 /// The edit this request names, if the film can name everything it needs.
-pub fn edit_of(request: &ChangeRequest, layout: &Layout) -> Result<Edit, String> {
+pub fn edit_of(
+    request: &ChangeRequest,
+    layout: &Layout,
+    playhead: Duration,
+) -> Result<Edit, String> {
     match request.kind.as_str() {
         "add_comment" => Ok(Edit::AddComment {
             path: path(request)?,
-            at: at(request)?,
+            at: playhead,
         }),
         "recognise_comment" | "recognize_comment" => Ok(Edit::RecogniseComment {
             sound: sound_id(layout, need(request.sound, "sound")?)?,
@@ -106,6 +129,25 @@ pub fn edit_of(request: &ChangeRequest, layout: &Layout) -> Result<Edit, String>
             if let Some(length) = request.length_ms {
                 to.length = millis(length);
             }
+            if let Some(opacity) = request.opacity {
+                to.opacity = opacity;
+            }
+            if let Some(fade) = request.fade_in_ms {
+                to.fade_in = millis(fade);
+            }
+            if let Some(fade) = request.fade_out_ms {
+                to.fade_out = millis(fade);
+            }
+            if let Some(scale) = request.scale {
+                to.scale = scale;
+            }
+            if request.position_x.is_some() || request.position_y.is_some() {
+                let current = to.position.unwrap_or([0.5, 0.5]);
+                to.position = Some([
+                    request.position_x.unwrap_or(current[0]),
+                    request.position_y.unwrap_or(current[1]),
+                ]);
+            }
             Ok(Edit::SetText { text: id, to })
         }
         "move_text" => Ok(Edit::MoveText {
@@ -124,6 +166,30 @@ pub fn edit_of(request: &ChangeRequest, layout: &Layout) -> Result<Edit, String>
             }
             if let Some(volume) = request.volume {
                 to.volume = volume;
+            }
+            if let Some(opacity) = request.opacity {
+                to.opacity = opacity;
+            }
+            if let Some(fade) = request.fade_in_ms {
+                to.fade_in = millis(fade);
+            }
+            if let Some(fade) = request.fade_out_ms {
+                to.fade_out = millis(fade);
+            }
+            if let Some(size) = request.size {
+                to.size = size;
+            }
+            if let Some(corner) = request.corner.as_deref() {
+                to.place = Place::Corner(corner_of(corner)?);
+            } else if request.position_x.is_some() || request.position_y.is_some() {
+                let current = match to.place {
+                    Place::Middle(at) => at,
+                    Place::Corner(_) => [0.5, 0.5],
+                };
+                to.place = Place::Middle([
+                    request.position_x.unwrap_or(current[0]),
+                    request.position_y.unwrap_or(current[1]),
+                ]);
             }
             Ok(Edit::SetOverlay { overlay: id, to })
         }
@@ -297,6 +363,23 @@ pub fn describe(edit: &Edit) -> String {
     .into_owned()
 }
 
+fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> String {
+    if let Edit::AddComment { path, at } = edit {
+        let named_elsewhere = request
+            .at_ms
+            .is_some_and(|ms| Duration::from_millis(ms) != playhead);
+        if named_elsewhere {
+            return t!(
+                "mcp_want_add_comment_at_playhead",
+                file = messages::file_name(path),
+                time = clock(*at)
+            )
+            .into_owned();
+        }
+    }
+    describe(edit)
+}
+
 fn item_name(item: Item) -> String {
     match item {
         Item::Clip(_) => t!("mcp_item_clip"),
@@ -325,7 +408,7 @@ fn millis(ms: u64) -> Duration {
 }
 
 fn need<T>(value: Option<T>, name: &str) -> Result<T, String> {
-    value.ok_or_else(|| format!("missing {name}"))
+    value.ok_or_else(|| t!("mcp_change_missing", name = name).into_owned())
 }
 
 fn gone() -> String {
@@ -376,7 +459,7 @@ fn item(layout: &Layout, request: &ChangeRequest) -> Result<Item, String> {
         Some("sound") => Ok(Item::Sound(sound_id(layout, id)?)),
         Some("overlay") => Ok(Item::Overlay(overlay_id(layout, id)?)),
         Some("transition") => Ok(Item::Transition(clip_id(layout, id)?)),
-        _ => Err("missing item".into()),
+        _ => Err(t!("mcp_change_missing", name = "item").into_owned()),
     }
 }
 
@@ -384,7 +467,17 @@ fn edge(request: &ChangeRequest) -> Result<Edge, String> {
     match request.edge.as_deref() {
         Some("start") => Ok(Edge::Start),
         Some("end") => Ok(Edge::End),
-        _ => Err("missing edge".into()),
+        _ => Err(t!("mcp_change_missing", name = "edge").into_owned()),
+    }
+}
+
+fn corner_of(name: &str) -> Result<Corner, String> {
+    match name {
+        "top_left" => Ok(Corner::TopLeft),
+        "top_right" => Ok(Corner::TopRight),
+        "bottom_left" => Ok(Corner::BottomLeft),
+        "bottom_right" => Ok(Corner::BottomRight),
+        _ => Err(t!("mcp_unknown_corner").into_owned()),
     }
 }
 
@@ -410,7 +503,7 @@ fn text_style(name: Option<&str>) -> Result<TextStyle, String> {
         Some("box") => Ok(TextStyle::Box),
         Some("lower_third") => Ok(TextStyle::LowerThird),
         Some("big") => Ok(TextStyle::Big),
-        Some(_) => Err("unknown style".into()),
+        Some(_) => Err(t!("mcp_unknown_style").into_owned()),
     }
 }
 
@@ -426,7 +519,7 @@ fn effect(name: &str) -> Result<Effect, String> {
         "old_film" => Ok(Effect::OldFilm),
         "soft" => Ok(Effect::Soft),
         "dream" => Ok(Effect::Dream),
-        _ => Err("unknown effect".into()),
+        _ => Err(t!("mcp_unknown_effect").into_owned()),
     }
 }
 
@@ -437,7 +530,7 @@ fn speed(name: &str) -> Result<Speed, String> {
         "one_and_half" => Ok(Speed::OneAndHalf),
         "double" => Ok(Speed::Double),
         "quadruple" => Ok(Speed::Quadruple),
-        _ => Err("unknown speed".into()),
+        _ => Err(t!("mcp_unknown_speed").into_owned()),
     }
 }
 
@@ -447,7 +540,7 @@ fn ratio(name: &str) -> Result<AspectRatio, String> {
         "standard" => Ok(AspectRatio::Standard),
         "square" => Ok(AspectRatio::Square),
         "tall" => Ok(AspectRatio::Tall),
-        _ => Err("unknown ratio".into()),
+        _ => Err(t!("mcp_unknown_ratio").into_owned()),
     }
 }
 
@@ -456,7 +549,7 @@ fn borders(name: &str) -> Result<Borders, String> {
         "blur" => Ok(Borders::Blur),
         "crop" => Ok(Borders::Crop),
         "black" => Ok(Borders::Black),
-        _ => Err("unknown borders".into()),
+        _ => Err(t!("mcp_unknown_borders").into_owned()),
     }
 }
 
@@ -470,6 +563,6 @@ fn transition_kind(name: &str) -> Result<TransitionKind, String> {
         "circle" => Ok(TransitionKind::Circle),
         "zoom" => Ok(TransitionKind::Zoom),
         "blur" => Ok(TransitionKind::Blur),
-        _ => Err("unknown transition".into()),
+        _ => Err(t!("mcp_unknown_transition").into_owned()),
     }
 }

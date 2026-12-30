@@ -64,6 +64,7 @@ impl Transport {
         position: Duration,
         length: Duration,
         places: &Places,
+        recording: bool,
         cx: &mut Context<MainView>,
     ) -> impl IntoElement {
         let playing = self.player.is_playing() || self.dragging == Some(true);
@@ -78,13 +79,13 @@ impl Transport {
             .size(px(40.))
             .icon(icon)
             .tooltip(hint.into_owned())
-            .disabled(length.is_zero())
+            .disabled(length.is_zero() || recording)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
         let to_start = Button::new("to-start")
             .ghost()
             .icon(IconName::SkipBack)
             .tooltip(t!("to_start_keys").into_owned())
-            .disabled(position.is_zero())
+            .disabled(position.is_zero() || recording)
             .on_click(|_, window, cx| window.dispatch_action(Box::new(ToStart), cx));
         // As wide as any time of the film, so that nothing moves while it plays. The time
         // itself is drawn by `screen.rs`.
