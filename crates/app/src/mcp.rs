@@ -229,7 +229,7 @@ impl ClintServer {
     /// Asks the person to accept a change. The film is not changed here.
     #[tool(
         name = "change_film",
-        description = "Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent."
+        description = "Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment can be set and recognised; the microphone cannot be started."
     )]
     async fn change_film(
         &self,

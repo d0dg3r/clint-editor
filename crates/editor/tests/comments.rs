@@ -135,6 +135,37 @@ fn an_added_sound_file_stays_unpinned() {
     assert_eq!(placed(&editor), [(None, 1000)]);
 }
 
+/// An agent sets a comment from a sound file. The editor never opens a microphone.
+#[test]
+fn a_comment_set_from_a_sound_file_is_pinned_like_a_recorded_comment() {
+    let dir = common::folder("comment_from_file");
+    let (mut editor, _, second) = two_cards();
+    let file = tone(dir.join("spoken.wav"), 1);
+
+    comment(&mut editor, &file, 4000);
+
+    assert_eq!(placed(&editor), [(Some(second), 4000)]);
+    assert!(editor.layout().sounds[0].comment);
+}
+
+/// An ordinary sound from a file stays at its film time, as when a person adds it.
+#[test]
+fn an_ordinary_sound_set_from_a_file_stays_unpinned() {
+    let dir = common::folder("comment_ordinary_file");
+    let (mut editor, _, _) = two_cards();
+    let file = tone(dir.join("music.wav"), 1);
+
+    editor
+        .apply(Edit::AddSound {
+            path: file,
+            at: ms(1000),
+        })
+        .unwrap();
+
+    assert_eq!(placed(&editor), [(None, 1000)]);
+    assert!(!editor.layout().sounds[0].comment);
+}
+
 #[test]
 fn unpinning_a_comment_keeps_its_film_time() {
     let dir = common::folder("comment_unpin");

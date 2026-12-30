@@ -568,6 +568,12 @@ mcp_want_insert_media:
 mcp_want_add_sound:
   en: "Add the sound %{file} at %{time}."
   de: "Den Ton %{file} bei %{time} hinzufügen."
+mcp_want_add_comment:
+  en: "Set %{file} as a comment at %{time}."
+  de: "%{file} bei %{time} als Kommentar setzen."
+mcp_want_recognise_comment:
+  en: Recognise a comment.
+  de: Einen Kommentar erkennen.
 mcp_want_title_card:
   en: "Add the title card \"%{words}\"."
   de: "Die Titelkarte «%{words}» hinzufügen."

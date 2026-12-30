@@ -1,5 +1,6 @@
 //! Turns an agent's change into an `Edit`, and into a sentence the window can show.
-//! Setting a comment or asking for recognition is ticket 64 and is not offered here.
+//! Setting a comment or asking for recognition waits for consent, like every other change.
+//! The agent cannot start the microphone.
 
 use crate::messages;
 use crate::transport::clock;
@@ -51,7 +52,14 @@ pub struct ChangeRequest {
 /// The edit this request names, if the film can name everything it needs.
 pub fn edit_of(request: &ChangeRequest, layout: &Layout) -> Result<Edit, String> {
     match request.kind.as_str() {
-        "add_comment" | "recognise_comment" | "recognize_comment" => {
+        "add_comment" => Ok(Edit::AddComment {
+            path: path(request)?,
+            at: at(request)?,
+        }),
+        "recognise_comment" | "recognize_comment" => Ok(Edit::RecogniseComment {
+            sound: sound_id(layout, need(request.sound, "sound")?)?,
+        }),
+        "record" | "record_comment" | "start_recording" | "start_microphone" | "microphone" => {
             Err(t!("mcp_change_unknown").into_owned())
         }
         "add_media" => Ok(Edit::AddMedia(path(request)?)),
@@ -239,6 +247,12 @@ pub fn describe(edit: &Edit) -> String {
             file = messages::file_name(path),
             time = clock(*at)
         ),
+        Edit::AddComment { path, at } => t!(
+            "mcp_want_add_comment",
+            file = messages::file_name(path),
+            time = clock(*at)
+        ),
+        Edit::RecogniseComment { .. } => t!("mcp_want_recognise_comment"),
         Edit::InsertTitleCard { card, .. } => {
             t!("mcp_want_title_card", words = card.text.clone())
         }
@@ -279,7 +293,6 @@ pub fn describe(edit: &Edit) -> String {
         Edit::MoveSound { to, .. } => t!("mcp_want_move_sound", time = clock(*to)),
         Edit::TrimSound { .. } => t!("mcp_want_trim_sound"),
         Edit::Relocate { from, .. } => t!("mcp_want_relocate", file = messages::file_name(from)),
-        Edit::AddComment { .. } | Edit::RecogniseComment { .. } => t!("mcp_change_unknown"),
     }
     .into_owned()
 }

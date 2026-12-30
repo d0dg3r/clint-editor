@@ -308,6 +308,57 @@ fn an_ordinary_added_sound_is_not_recognised() {
     assert!(editor.layout().texts.is_empty());
 }
 
+/// Recognition on a comment set from a sound file writes texts, without a microphone.
+#[test]
+fn recognition_writes_texts_for_a_comment_set_from_a_sound_file() {
+    let dir = common::folder("recognition_from_file");
+    let (mut editor, _, second) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("spoken.wav"), 2);
+    let sound = comment(&mut editor, &file, 4000);
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.sounds[0].clip, Some(second));
+    assert!(layout.sounds[0].comment);
+    assert_eq!(layout.texts.len(), 2);
+    assert_eq!(layout.texts[0].text.words, "Hello");
+    assert_eq!(layout.texts[0].clip, second);
+    assert_eq!(layout.texts[1].text.words, "there");
+    assert!(
+        layout
+            .texts
+            .iter()
+            .all(|text| text.from_sound == Some(sound))
+    );
+}
+
+/// An ordinary sound from a file is not recognised, even if recognition is asked for.
+#[test]
+fn an_ordinary_sound_set_from_a_file_is_not_recognised() {
+    let dir = common::folder("recognition_ordinary_file");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let file = tone(dir.join("music.wav"), 2);
+    let Some(Item::Sound(sound)) = editor
+        .apply(Edit::AddSound {
+            path: file,
+            at: ms(1000),
+        })
+        .unwrap()
+    else {
+        panic!("no sound was added");
+    };
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    assert_eq!(editor.layout().sounds.len(), 1);
+    assert!(editor.layout().sounds[0].clip.is_none());
+    assert!(!editor.layout().sounds[0].comment);
+    assert!(editor.layout().texts.is_empty());
+}
+
 #[test]
 fn a_silent_recording_still_adds_nothing() {
     let dir = common::folder("recognition_silent");

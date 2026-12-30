@@ -455,8 +455,22 @@ impl MainView {
         let Some(ask) = self.agent_ask.take() else {
             return;
         };
-        let verdict = match self.edit(window, cx, |editor| editor.apply(ask.edit)) {
-            Some(Ok(_)) => Verdict::Accepted,
+        let edit = ask.edit.clone();
+        let verdict = match self.edit(window, cx, {
+            let edit = edit.clone();
+            move |editor| editor.apply(edit)
+        }) {
+            Some(Ok(_)) => {
+                if matches!(
+                    edit,
+                    Edit::AddComment { .. } | Edit::RecogniseComment { .. }
+                ) && let Some(editor) = self.editor.clone()
+                    && let Some(problem) = lock(&editor).recognition_problem()
+                {
+                    self.message = Some(messages::recognition(&problem));
+                }
+                Verdict::Accepted
+            }
             Some(Err(error)) => {
                 let said = messages::edit(&error);
                 self.message = Some(said.clone());
