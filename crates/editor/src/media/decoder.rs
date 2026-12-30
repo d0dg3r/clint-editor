@@ -19,7 +19,12 @@ pub enum Decoding {
 const KINDS: &[(ff::AVHWDeviceType, &str)] = {
     use ff::AVHWDeviceType::*;
     if cfg!(windows) {
-        &[(AV_HWDEVICE_TYPE_D3D11VA, "d3d11va")]
+        // D3D12 first: on some cards scale_d3d11 cannot open its output textures,
+        // while scale_d3d12 can shrink the picture.
+        &[
+            (AV_HWDEVICE_TYPE_D3D12VA, "d3d12va"),
+            (AV_HWDEVICE_TYPE_D3D11VA, "d3d11va"),
+        ]
     } else {
         &[
             (AV_HWDEVICE_TYPE_CUDA, "cuda"),
