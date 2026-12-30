@@ -30,6 +30,7 @@ This file is the single source for all agents. `CLAUDE.md`, `GEMINI.md` and `.gi
 
 ```sh
 cargo xtask fetch-ffmpeg   # once: the pinned LGPL FFmpeg into third_party/, checksum verified
+cargo xtask fetch-whisper  # once: the pinned whisper.cpp source, built into third_party/whisper
 cargo run                  # the app
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

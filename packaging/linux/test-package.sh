@@ -28,6 +28,13 @@ ldd /usr/lib/clint/clint
 if ldd /usr/lib/clint/clint | grep 'not found'; then exit 1; fi
 if ldd /usr/lib/clint/clint | grep -E 'lib(av|sw)' | grep -v /usr/lib/clint/; then exit 1; fi
 
+# Every package ships the Whisper program beside the app; the model is not in the package.
+test -x /usr/lib/clint/whisper-cli
+/usr/lib/clint/whisper-cli -h >/dev/null 2>&1
+if find /usr/lib/clint /usr/share/doc/clint -name 'ggml*.bin' | grep -q .; then exit 1; fi
+test -s /usr/share/doc/clint/WHISPER-LICENSE.txt
+grep -q 'Copyright (c) 2023-2026 The ggml authors' /usr/share/doc/clint/WHISPER-LICENSE.txt
+
 program=/usr/lib/clint/ffmpeg
 [ -x $program ] || program=ffmpeg
 work=$(mktemp -d)

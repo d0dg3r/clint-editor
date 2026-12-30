@@ -20,9 +20,13 @@ Run (Resolve-Path $Installer) '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENT
 if (-not (Test-Path $shortcut)) { throw 'no entry in the start menu' }
 $command = 'HKCU:\Software\Classes\Clint.Project\shell\open\command'
 if ((Get-ItemProperty $command).'(default)' -ne "`"$folder\clint.exe`" `"%1`"") { throw 'projects do not open by double-click' }
-foreach ($file in 'LICENSE', 'FFMPEG', 'FFMPEG-LICENSE', 'THIRD_PARTY_LICENSES') {
+foreach ($file in 'LICENSE', 'FFMPEG', 'FFMPEG-LICENSE', 'WHISPER', 'WHISPER-LICENSE', 'THIRD_PARTY_LICENSES') {
     if (-not (Test-Path "$folder\licenses\$file.txt")) { throw "$file.txt is missing" }
 }
+if (-not (Test-Path "$folder\whisper-cli.exe")) { throw 'the Whisper program is missing' }
+if (Get-ChildItem $folder -Recurse -Filter 'ggml*.bin') { throw 'the speech model must not be in the package' }
+& "$folder\whisper-cli.exe" -h | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'the Whisper program does not run' }
 
 # Only the installed files may be used, not a Rust or FFmpeg of the build computer.
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"

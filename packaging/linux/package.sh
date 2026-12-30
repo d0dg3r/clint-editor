@@ -4,14 +4,16 @@
 #   packaging/linux/package.sh [--skip-build] [deb] [rpm] [arch] [flatpak]
 #
 # Without a format it builds all four. CLINT_VERSION overrides the version of Cargo.toml.
-# Needs patchelf, nfpm for deb, rpm and arch, flatpak-builder for flatpak.
+# Needs cmake and a C++ compiler for the Whisper program, patchelf, nfpm for deb, rpm and
+# arch, flatpak-builder for flatpak.
 # A package runs on systems whose glibc is at least as new as the one it was built with, so
 # releases are built on an old Ubuntu (see .github/workflows/build.yml).
 #
-# Layout: /usr/lib/clint holds the app and its FFmpeg (LGPL, ADR 0003), /usr/bin/clint points
-# there. The ffmpeg program for the export comes from the system on Debian and Arch, where it
-# has x264. Fedora's lacks H.264 and a Flatpak cannot reach the system's, so those two bring
-# the LGPL one, which the app finds beside itself.
+# Layout: /usr/lib/clint holds the app, its FFmpeg (LGPL, ADR 0003) and the Whisper program
+# (MIT, ADR 0005), /usr/bin/clint points there. The ffmpeg program for the export comes from
+# the system on Debian and Arch, where it has x264. Fedora's lacks H.264 and a Flatpak cannot
+# reach the system's, so those two bring the LGPL one, which the app finds beside itself.
+# Every package ships Whisper beside the app; the model is downloaded on first need.
 # The structure follows the packaging scripts of Rusty Teams (MIT, (c) 2026 Daniel Däschle).
 # shellcheck disable=SC2034 # fill() reads the variables by name
 set -euo pipefail
@@ -43,16 +45,19 @@ case $arch in
 esac
 target=${CARGO_TARGET_DIR:-$repo/target}
 ffmpeg=$repo/third_party/ffmpeg
+whisper=$repo/third_party/whisper/whisper-cli
 work=$target/package
 dist=$repo/dist
 name=$PACKAGE-$VERSION-linux-$arch
 
 if [ $build = 1 ]; then
   cargo xtask fetch-ffmpeg
+  cargo xtask fetch-whisper
   cargo build --locked --release --package clint
 fi
 binary=$target/release/clint
 [ -x "$binary" ] || { echo "$binary is missing" >&2; exit 1; }
+[ -x "$whisper" ] || { echo "$whisper is missing: cargo xtask fetch-whisper" >&2; exit 1; }
 
 # Fills in the @NAMES@ of a template.
 fill() {
@@ -85,6 +90,8 @@ strip "$lib/$PACKAGE"
 # RPATH, not RUNPATH: it also applies to what the FFmpeg libraries load themselves.
 patchelf --force-rpath --set-rpath "\$ORIGIN" "$lib/$PACKAGE"
 libraries "$lib" avcodec avfilter avformat avutil swresample swscale
+install -m755 "$whisper" "$lib/whisper-cli"
+strip "$lib/whisper-cli"
 mkdir -p "$root/usr/bin"
 ln -s "../lib/$PACKAGE/$PACKAGE" "$root/usr/bin/$PACKAGE"
 

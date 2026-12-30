@@ -1,0 +1,10 @@
+whisper.cpp
+
+This package contains the Whisper program of whisper.cpp, https://github.com/ggml-org/whisper.cpp,
+under the MIT licence. The licence text is in WHISPER-LICENSE.txt. Clint runs it as a separate
+program so that a spoken comment can be written as texts. The speech model is not in the package;
+Clint downloads the multilingual base model on first need.
+
+Build:   whisper.cpp @VERSION@, from the pinned source @ARCHIVE@
+         built as a CPU program without OpenMP, BLAS or a system Whisper
+Source:  https://github.com/ggml-org/whisper.cpp/tree/v@VERSION@
