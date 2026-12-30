@@ -29,7 +29,25 @@ The app with its LGPL-only FFmpeg build (nightly of 2026-12-25) was measured on 
 
 A film of 33 seconds exported there played in mpv with picture and sound in step.
 
-Windows has not been measured.
+The same films were measured on 2026-12-30 on Windows 11 ARM (Snapdragon X Plus, Adreno X1-45) with `clint-0.1.0-rc.2-windows-arm64`, one track and GPU decoding (D3D11VA). All limits were met; for rare key frames the seek limits apply to the first picture shown:
+
+| Source | First picture, median / 95% | Exact picture, median / 95% | Dropped | Pictures per second while dragging |
+|---|---|---|---|---|
+| 1080p, 30 fps | 33 / 50 ms | 50 / 50 ms | 0% | 59.2 |
+| 1080p, 60 fps | 33 / 34 ms | 50 / 50 ms | 0% | 59.8 |
+| 4K, 30 fps | 50 / 50 ms | 65 / 67 ms | 0% | 40.2 |
+| 1080p, a key frame every 10 s | 33 / 33 ms | 533 / 949 ms | 0% | 59.8 |
+| eight clips of 3 s, 30 and 60 fps | 100 / 116 ms | 150 / 250 ms | 0% | 50.2 |
+
+A film of 33 seconds exported there decoded completely with the FFmpeg that comes with Clint. The owner checked sound by ear and playback in a common player on Windows and reported nothing wrong. That build did not shrink pictures on the graphics card: `scale_d3d11` rejected the options `w` and `h` ([#53](https://github.com/d0dg3r/clint-editor/issues/53)). With `width` and `height` the same filter still failed on that graphics card, because it could not open the textures it scales into. A later build, not yet released, decodes with D3D12VA and shrinks with `scale_d3d12`. Measured again on 2026-12-30 on the same machine, one track, it met the limits and dropped no picture:
+
+| Source | First picture, median / 95% | Exact picture, median / 95% | Dropped | Pictures per second while dragging |
+|---|---|---|---|---|
+| 1080p, 30 fps | 33 / 33 ms | 50 / 50 ms | 0% | 59.8 |
+| 1080p, 60 fps | 33 / 33 ms | 50 / 50 ms | 0% | 59.8 |
+| 4K, 30 fps | 50 / 50 ms | 50 / 65 ms | 0% | 38.8 |
+| 1080p, a key frame every 10 s | 33 / 33 ms | 450 / 950 ms | 0% | 59.8 |
+| eight clips of 3 s, 30 and 60 fps | 50 / 116 ms | 133 / 234 ms | 0% | 52.5 |
 
 ## Considered Options
 
