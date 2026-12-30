@@ -13,3 +13,4 @@ The anchor is a point in the clip's content, not a distance from its start, so t
 
 - The main track alone determines the film's length. Whatever extends past its end is cut off.
 - Transitions overlap clips and shorten the film, so sounds at a fixed film time shift relative to later clips.
+- A spoken comment is pinned to its anchor clip; see [ADR 0006](0006-comment-sounds-are-pinned.md). Other sounds stay at their film time unless they are pinned.

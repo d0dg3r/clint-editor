@@ -45,11 +45,11 @@ A video or image that lies above the main track, for example picture-in-picture 
 _Avoid_: PiP, second video track
 
 **Text**:
-Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip.
+Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well.
 _Avoid_: Caption, subtitle
 
 **Sound**:
-An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap.
+An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap. A spoken comment for the film is a sound and is pinned to its anchor clip.
 _Avoid_: Music (as the general term), soundtrack, audio clip
 
 **Anchor clip**:
