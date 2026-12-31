@@ -35,5 +35,5 @@ Name, app ID and descriptions of all packages are in `packaging/app.env`.
 ## Not there yet
 
 - The packages are not signed, so Windows warns about an unknown publisher at the first start.
-- There is no update function and no package repository. A new version is downloaded and installed over the old one.
+- There is no package repository. Clint says when there is a new version, except as a Flatpak, but it is downloaded and installed over the old one by hand.
 - The Arch package for ARM is built but not tested, because there is no official Arch image for ARM.

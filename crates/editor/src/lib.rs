@@ -32,6 +32,7 @@ mod text;
 mod texts;
 mod thumbnails;
 mod transition;
+mod update;
 mod waveforms;
 mod whisper;
 
@@ -65,6 +66,7 @@ pub use text::TextStyle;
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
+pub use update::{Release, Updates};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
 pub use whisper::RecognitionError;
 

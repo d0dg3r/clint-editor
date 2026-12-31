@@ -281,7 +281,8 @@ fn download(url: &str, target: &Path) -> Result<(), RecognitionError> {
     })
 }
 
-fn curl() -> PathBuf {
+/// The program that downloads. Windows brings it along.
+pub(crate) fn curl() -> PathBuf {
     match env::var_os("SystemRoot") {
         Some(root) if cfg!(windows) => Path::new(&root).join("System32").join("curl.exe"),
         _ => "curl".into(),
@@ -306,7 +307,8 @@ fn checksum(path: &Path) -> io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn command(program: impl AsRef<OsStr>) -> Command {
+/// Runs without input and, on Windows, without a console window.
+pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     let mut command = Command::new(program);
     command.stdin(Stdio::null());
     #[cfg(windows)]

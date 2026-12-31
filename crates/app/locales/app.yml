@@ -805,6 +805,18 @@ mcp_unknown_transition:
 mcp_unknown_corner:
   en: That corner is not offered.
   de: Diese Ecke wird nicht angeboten.
+new_version:
+  en: "Clint %{version} is out."
+  de: "Clint %{version} ist da."
+new_version_page:
+  en: Go to download
+  de: Zum Download
+new_version_dismiss:
+  en: Do not show this version again
+  de: Diese Version nicht mehr anzeigen
+look_for_versions:
+  en: Say when there is a new version
+  de: Neue Versionen melden
 about:
   en: About Clint
   de: Über Clint

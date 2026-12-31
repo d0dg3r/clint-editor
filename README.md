@@ -82,9 +82,10 @@ The Windows packages are not signed yet. Clint is going to apply to the SignPath
 
 ### Privacy
 
-Clint has no account, no advertising and no usage statistics. Your films, recordings and projects stay on your computer. There are two things to know:
+Clint has no account, no advertising and no usage statistics. Your films, recordings and projects stay on your computer. There are three things to know:
 
 - **Speech recognition:** the first time Clint writes down a spoken comment, it downloads the speech model from [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). Hugging Face sees your IP address, as with any download; see its [privacy policy](https://huggingface.co/privacy). The recognition itself runs on your computer, and nothing you recorded is sent.
+- **New versions:** at most once a day, Clint asks GitHub for the public list of its releases. The request says nothing about you, your films or your version; GitHub sees your IP address. Clint only tells you about a new version and installs nothing. Switch it off in the project menu. The Flatpak never asks.
 - **AI agents (MCP):** off until you turn it on. An agent you then connect on your computer can read the open project. What it passes on is up to that agent and its provider.
 
 ## Maintainers
