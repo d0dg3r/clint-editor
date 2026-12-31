@@ -769,6 +769,21 @@ about_ffmpeg:
 about_others:
   en: "The other Rust libraries are under these licences: %{licences}. Their source code is on crates.io."
   de: "Die übrigen Rust-Bibliotheken stehen unter diesen Lizenzen: %{licences}. Ihr Quelltext liegt auf crates.io."
+crash_title:
+  en: Clint was closed unexpectedly
+  de: Clint wurde unerwartet beendet
+crash_work_is_there:
+  en: "Your work is still there. The project is open again as it was last saved."
+  de: "Deine Arbeit ist noch da. Das Projekt ist wieder offen, so wie es zuletzt gespeichert wurde."
+crash_not_opened:
+  en: "This happened several times in a row, so Clint did not open your last project by itself. It is still there, under “Recent projects”."
+  de: "Das ist mehrmals hintereinander passiert. Deshalb hat Clint dein letztes Projekt nicht von selbst geöffnet. Es ist noch da, unter „Zuletzt bearbeitet“."
+crash_report:
+  en: "If this happens again, the report helps to find the reason."
+  de: "Falls das wieder passiert, hilft der Fehlerbericht, die Ursache zu finden."
+crash_continue:
+  en: Continue
+  de: Weiter
 report_open:
   en: Report a fault…
   de: Fehlerbericht …

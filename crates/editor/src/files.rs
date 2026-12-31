@@ -97,6 +97,21 @@ impl Editor {
         opened
     }
 
+    /// Like `resume`, but begins with a new draft and does so the next time as well. The last
+    /// project stays among the recent ones.
+    pub fn start_anew(&mut self, data_folder: &Path) {
+        let folder = absolute(data_folder).unwrap_or(data_folder.to_owned());
+        self.data_folder = Some(folder.clone());
+        if let Ok(last) = std::fs::read_to_string(folder.join(LAST)) {
+            let last = folder.join(last);
+            if !is_draft(&folder, &last) {
+                recent::note(&folder, &last);
+            }
+        }
+        self.new_draft();
+        self.remember();
+    }
+
     /// Waits for the open project to be on disk, so that it can be left, and tries once
     /// more if saving failed. `Unsaved` if there is work that would be lost.
     pub fn finish_saving(&self) -> Result<(), ProjectError> {

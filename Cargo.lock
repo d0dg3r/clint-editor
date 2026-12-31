@@ -1642,12 +1642,14 @@ dependencies = [
  "cosmic-text",
  "ffmpeg-sys-next",
  "image",
+ "libc",
  "libloading",
  "pollster 0.4.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "wgpu",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
