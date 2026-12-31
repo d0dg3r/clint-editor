@@ -3,7 +3,7 @@
 
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
-use crate::media::frame::{Frame, Orientation, Plane};
+use crate::media::frame::{Curve, Frame, Orientation, Plane};
 use crate::text::{Setting, TextLayer, Typesetter};
 use serde::{Deserialize, Serialize};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -77,7 +77,10 @@ struct Layer {
     opacity: f32,
     /// Whether what is transparent in the picture lets through what lies behind it.
     alpha: u32,
-    pad: [u32; 2],
+    /// 0 for an ordinary picture, 1 for HLG, 2 for PQ.
+    hdr: u32,
+    /// For HDR: turns the two bytes of a sample into its value in 10 bits.
+    ten_bit: f32,
 }
 
 /// The picture of a clip and how it is to be drawn.
@@ -452,7 +455,19 @@ impl Gpu {
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
         let kg = 1.0 - kr - kb;
-        let range = if colours.full_range {
+        let hdr = match frame.curve() {
+            None => 0,
+            Some(Curve::Hlg) => 1,
+            Some(Curve::Pq) => 2,
+        };
+        // HDR samples reach the shader as 10-bit values, others as fractions of 255.
+        let range = if hdr != 0 {
+            if colours.full_range {
+                [0.0, 1.0 / 1023.0, 512.0, 1.0 / 1023.0]
+            } else {
+                [64.0, 1.0 / 876.0, 512.0, 1.0 / 896.0]
+            }
+        } else if colours.full_range {
             [0.0, 1.0, 128.0 / 255.0, 1.0]
         } else {
             [16.0 / 255.0, 255.0 / 219.0, 128.0 / 255.0, 255.0 / 224.0]
@@ -485,7 +500,8 @@ impl Gpu {
             seen,
             opacity: overlay.unwrap_or(1.0),
             alpha: (overlay.is_some() && frame.has_alpha()).into(),
-            pad: [0; 2],
+            hdr,
+            ten_bit: frame.ten_bit_factor(),
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         // Not every picture has a third and fourth plane; the shader ignores those then.
@@ -568,10 +584,12 @@ impl Gpu {
             width: plane.width,
             height: plane.height,
         };
-        let format = if plane.bytes_per_texel == 2 {
-            wgpu::TextureFormat::Rg8Unorm
-        } else {
-            wgpu::TextureFormat::R8Unorm
+        // The bytes go up as they are. The shader puts 16-bit samples together itself:
+        // textures of 16 bits are not to be had on every device.
+        let format = match plane.bytes_per_texel {
+            4 => wgpu::TextureFormat::Rgba8Unorm,
+            2 => wgpu::TextureFormat::Rg8Unorm,
+            _ => wgpu::TextureFormat::R8Unorm,
         };
         self.upload_texture(size, format, plane.data, plane.stride)
     }

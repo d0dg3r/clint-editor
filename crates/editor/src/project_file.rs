@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 
 /// The version of the files this app writes, and the newest it reads. Spec #57 and the
 /// released 0.1.0 ask to raise it when what is written changes.
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
+
+/// The first version whose projects have a frame rate.
+const WITH_FRAME_RATE: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct Contents<P> {
@@ -48,9 +51,12 @@ pub(crate) fn read(path: &Path) -> Result<Project, ReadError> {
     if header.version > VERSION {
         return Err(ReadError::NewerVersion);
     }
-    serde_json::from_slice::<Contents<Project>>(&bytes)
-        .map(|contents| contents.project)
-        .map_err(|_| ReadError::Damaged)
+    let contents = serde_json::from_slice::<Contents<Project>>(&bytes);
+    let mut project = contents.map_err(|_| ReadError::Damaged)?.project;
+    if header.version < WITH_FRAME_RATE {
+        project.keep_30_unless_empty();
+    }
+    Ok(project)
 }
 
 /// Replaces the file as a whole: the new contents are written next to it and then take its

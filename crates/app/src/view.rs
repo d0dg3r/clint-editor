@@ -36,7 +36,7 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, RecentProject, SaveState,
+    Edit, Editor, ExportJob, Item, Layout, PREVIEW_RATE, ProjectError, RecentProject, SaveState,
     SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
@@ -68,8 +68,6 @@ const MARGIN: Pixels = px(12.);
 const NARROW: Pixels = px(700.);
 /// A narrower window has no room for words on every button that adds something.
 const ADD_ROOM: Pixels = px(1000.);
-/// How many pictures a second of the film has.
-const FRAMES_PER_SECOND: u32 = 30;
 
 pub struct MainView {
     /// The MCP server of this window, while the person has turned MCP on. Dropped before
@@ -170,8 +168,7 @@ enum Action {
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
-        preset: Preset,
-        codec: Codec,
+        chosen: export_dialog::Chosen,
     },
     Relocate {
         from: PathBuf,
@@ -563,9 +560,14 @@ impl MainView {
         let Some(transport) = &mut self.transport else {
             return;
         };
+        let was_playing = transport.player.is_playing();
         // Saving, for one, changes nothing to see, and playback goes on.
         if transport.set_film(film) {
             transport.dragging = None;
+            // The change paused: the playhead is where the player stopped.
+            if was_playing {
+                self.playhead = transport.player.position();
+            }
             self.set_playhead(self.playhead, window, cx);
         }
         cx.notify();
@@ -823,7 +825,11 @@ impl MainView {
         if self.layout.clips.is_empty() {
             return;
         }
-        let at = self.playhead;
+        // While the film plays, the playhead runs on past the picture: cut at what is shown.
+        let at = match &self.transport {
+            Some(transport) if transport.player.is_playing() => transport.player.shown_time(),
+            _ => self.playhead,
+        };
         match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
             Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
             Some(Err(error)) => self.message = Some(messages::edit(&error)),
@@ -1052,8 +1058,9 @@ impl MainView {
             cx.notify();
             return;
         }
-        let (shape, length) = (self.layout.aspect_ratio, self.layout.length);
-        let dialog = cx.new(|cx| ExportDialog::new(shape, length, cx));
+        let (shape, rate) = (self.layout.aspect_ratio, self.layout.frame_rate);
+        let length = self.layout.length;
+        let dialog = cx.new(|cx| ExportDialog::new(shape, rate, length, cx));
         cx.subscribe_in(&dialog, window, |this, _, chosen, window, cx| {
             window.close_dialog(cx);
             this.export_as(chosen, window, cx)
@@ -1069,7 +1076,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let &export_dialog::Chosen { preset, codec } = chosen;
+        let chosen = *chosen;
         let name = self.project.name.clone();
         let target = export::choose_target(
             &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
@@ -1078,11 +1085,7 @@ impl MainView {
         self.perform(
             async move {
                 let target = target.await.transpose()?;
-                Ok(target.map(|target| Action::Export {
-                    target,
-                    preset,
-                    codec,
-                }))
+                Ok(target.map(|target| Action::Export { target, chosen }))
             },
             window,
             cx,
@@ -1391,9 +1394,9 @@ impl MainView {
         )
     }
 
-    /// Moves the playhead by `frames` pictures of the film.
+    /// Moves the playhead by `frames` pictures of the preview.
     fn step_frames(&mut self, frames: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let way = Duration::from_secs(1) * frames.unsigned_abs() / FRAMES_PER_SECOND;
+        let way = Duration::from_secs(1) * frames.unsigned_abs() / PREVIEW_RATE.per_second();
         let to = if frames < 0 {
             self.playhead.saturating_sub(way)
         } else {
@@ -1491,12 +1494,12 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map(|()| outcome.found = true)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
-        Action::Export {
-            target,
-            preset,
-            codec,
-        } => {
-            let job = editor.export(&target).with_preset(preset).with_codec(codec);
+        Action::Export { target, chosen } => {
+            let job = editor
+                .export(&target)
+                .with_preset(chosen.preset)
+                .with_codec(chosen.codec)
+                .with_frame_rate(chosen.frame_rate);
             outcome.export = Some((job, target));
             Ok(())
         }
@@ -1592,10 +1595,10 @@ impl Render for MainView {
                 cx.listener(|this, _: &NextFrame, window, cx| this.step_frames(1, window, cx)),
             )
             .on_action(cx.listener(|this, _: &PreviousSecond, window, cx| {
-                this.step_frames(-(FRAMES_PER_SECOND as i32), window, cx)
+                this.step_frames(-(PREVIEW_RATE.per_second() as i32), window, cx)
             }))
             .on_action(cx.listener(|this, _: &NextSecond, window, cx| {
-                this.step_frames(FRAMES_PER_SECOND as i32, window, cx)
+                this.step_frames(PREVIEW_RATE.per_second() as i32, window, cx)
             }))
             .on_action(cx.listener(|this, _: &ToStart, window, cx| {
                 this.set_playhead(Duration::ZERO, window, cx)

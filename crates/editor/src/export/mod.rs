@@ -4,7 +4,7 @@ mod preset;
 mod program;
 
 use crate::log::{self, Fact};
-use crate::{CHANNELS, FRAME_RATE, Film, PictureError, SAMPLE_RATE, Size, SoundError};
+use crate::{CHANNELS, Film, FrameRate, PictureError, SAMPLE_RATE, Size, SoundError};
 pub use preset::{Codec, Preset};
 use program::Program;
 use std::fs;
@@ -21,11 +21,12 @@ use std::time::Duration;
 pub fn writable_codecs(ffmpeg: Option<&Path>) -> Vec<Codec> {
     let preset = Preset::default();
     let size = preset.size(crate::AspectRatio::Wide);
+    let rate = FrameRate::default();
     Codec::ALL
         .into_iter()
         .filter(|&codec| {
-            let bit_rate = preset.video_bit_rate(codec, size);
-            Program::find(ffmpeg, codec, size, bit_rate, true).is_ok()
+            let bit_rate = preset.video_bit_rate(codec, size, rate);
+            Program::find(ffmpeg, codec, size, rate, bit_rate, true).is_ok()
         })
         .collect()
 }
@@ -90,6 +91,8 @@ pub struct ExportJob {
     ffmpeg: Option<PathBuf>,
     preset: Preset,
     codec: Codec,
+    /// The pictures per second to write.
+    frame_rate: FrameRate,
 }
 
 impl ExportJob {
@@ -101,6 +104,7 @@ impl ExportJob {
         target: &Path,
     ) -> ExportJob {
         ExportJob {
+            frame_rate: film.layout().frame_rate,
             film,
             sources,
             missing,
@@ -129,9 +133,17 @@ impl ExportJob {
         self
     }
 
-    /// Writes the film as the preset and codec say, at 30 pictures a second with AAC sound,
-    /// in full quality. The graphics card encodes where it can, else the processor. It goes into a file next to the target first, which replaces the target
-    /// only when it is complete.
+    /// Writes this many pictures a second instead of the film's own frame rate. Only
+    /// this export; the film keeps its rate.
+    pub fn with_frame_rate(mut self, rate: FrameRate) -> ExportJob {
+        self.frame_rate = rate;
+        self
+    }
+
+    /// Writes the film as the preset and codec say, at the film's frame rate unless
+    /// another was chosen, with AAC sound, in full quality. The graphics card encodes where
+    /// it can, else the processor. It goes into a file next to the target first, which
+    /// replaces the target only when it is complete.
     ///
     /// `progress` is told the finished share, from 0 to 1. Setting `cancel` stops the export.
     pub fn run(
@@ -163,13 +175,14 @@ impl ExportJob {
             return Err(ExportError::TargetIsSource);
         }
         let size = self.preset.size(layout.aspect_ratio);
-        let bit_rate = self.preset.video_bit_rate(self.codec, size);
+        let rate = self.frame_rate;
+        let bit_rate = self.preset.video_bit_rate(self.codec, size, rate);
         let find = |graphics_card| {
             let ffmpeg = self.ffmpeg.as_deref();
-            Program::find(ffmpeg, self.codec, size, bit_rate, graphics_card)
+            Program::find(ffmpeg, self.codec, size, rate, bit_rate, graphics_card)
         };
         let program = find(true)?;
-        let frames = self.film.frames().max(1);
+        let frames = rate.frames_in(self.film.length()).max(1);
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
         let sound = work.path.join("sound.raw");
@@ -181,12 +194,14 @@ impl ExportJob {
         let mut reported = 0.0;
         let mut encode = |program: &Program| {
             log::uses(Fact::Encoder, program.encoder);
-            let mut encoder = Encoder::start(program, size, &sound, sound_rate, &film)?;
+            let mut encoder = Encoder::start(program, size, rate, &sound, sound_rate, &film)?;
             for frame in 0..frames {
                 if cancel.load(Ordering::Relaxed) {
                     return Err(ExportError::Cancelled);
                 }
-                let picture = pictures.frame(frame).map_err(ExportError::Picture)?;
+                let picture = pictures
+                    .at(rate.frame_time(frame))
+                    .map_err(ExportError::Picture)?;
                 encoder.picture(&picture.bgra)?;
                 // The last hundredth is the program finishing the file.
                 let share = 0.99 * (frame + 1) as f32 / frames as f32;
@@ -320,6 +335,7 @@ impl Encoder {
     fn start(
         program: &Program,
         size: Size,
+        rate: FrameRate,
         sound: &Path,
         sound_rate: u64,
         film: &Path,
@@ -329,7 +345,7 @@ impl Encoder {
             .args(&program.device)
             .args(["-f", "rawvideo", "-pix_fmt", "bgra"])
             .args(["-s", &format!("{}x{}", size.width, size.height)])
-            .args(["-r", &FRAME_RATE.to_string(), "-i", "pipe:0"])
+            .args(["-r", &rate.per_second().to_string(), "-i", "pipe:0"])
             .args(["-f", "f32le", "-ar", &SAMPLE_RATE.to_string()])
             .args(["-ac", &CHANNELS.to_string(), "-i"])
             .arg(sound)

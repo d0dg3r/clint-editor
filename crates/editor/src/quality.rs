@@ -2,7 +2,7 @@
 //! pictures are dropped, larger again when there is room. Only drops tell how busy the
 //! machine is, as most of the work on a picture, showing it, happens outside the editor.
 //!
-//! Everything is counted in pictures of the film, 30 to the second.
+//! Everything is counted in pictures of the preview, 30 to the second.
 
 use crate::Size;
 

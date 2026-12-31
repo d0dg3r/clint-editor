@@ -9,7 +9,7 @@ use crate::speed::Speed;
 use crate::text::TextStyle;
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
-use crate::{AspectRatio, Borders, EditError, Size};
+use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::path::{Path, PathBuf};
@@ -45,6 +45,12 @@ pub(crate) struct Project {
     /// The one the first video or photo selected, which counts until the user chooses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     first_ratio: Option<AspectRatio>,
+    /// The one the first video selected.
+    #[serde(default, skip_serializing_if = "is_default")]
+    frame_rate: FrameRate,
+    /// From before films had a frame rate: it stays at 30 whatever is added.
+    #[serde(default, skip_serializing_if = "is_default")]
+    made_before_frame_rates: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -249,6 +255,8 @@ pub struct Layout {
     pub length: Duration,
     /// The width of the film's picture in relation to its height.
     pub aspect_ratio: AspectRatio,
+    /// The pictures per second of the film, as it is exported.
+    pub frame_rate: FrameRate,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -447,6 +455,22 @@ impl Project {
                 self.first_ratio = Some(AspectRatio::nearest(shape));
             }
         }
+    }
+
+    /// Notes how many pictures a second a new clip's video has. In a film without another
+    /// video it selects the frame rate.
+    pub(crate) fn select_frame_rate_if_first_video(&mut self, id: ClipId, pictures: f64) {
+        let video = |clip: &Clip| matches!(clip.kind, ClipKind::Video { .. });
+        let first = !(self.main_track.iter()).any(|clip| clip.id != id && video(clip));
+        if first && !self.made_before_frame_rates {
+            self.frame_rate = FrameRate::for_video(pictures);
+        }
+    }
+
+    /// For a project read from a file from before films had a frame rate. An empty one
+    /// is no film yet and may still choose.
+    pub(crate) fn keep_30_unless_empty(&mut self) {
+        self.made_before_frame_rates = !self.is_empty();
     }
 
     fn aspect_ratio(&self) -> AspectRatio {
@@ -779,6 +803,7 @@ impl Project {
     pub(crate) fn layout(&self) -> Layout {
         let mut layout = Layout {
             aspect_ratio: self.aspect_ratio(),
+            frame_rate: self.frame_rate,
             ..Layout::default()
         };
         let length_of = |clip: &Clip| {
