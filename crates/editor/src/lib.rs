@@ -649,7 +649,7 @@ impl Editor {
     fn note_source(&mut self, id: ClipId, shape: Size, video_rate: Option<f64>) {
         self.project.set_shape(id, shape);
         if let Some(pictures) = video_rate {
-            self.project.set_video_rate(id, pictures);
+            self.project.select_frame_rate_if_first_video(id, pictures);
         }
     }
 

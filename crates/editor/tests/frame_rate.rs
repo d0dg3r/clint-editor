@@ -98,6 +98,21 @@ fn a_saved_project_keeps_its_frame_rate() {
     assert_eq!(reopened.layout().frame_rate, FrameRate::Sixty);
 }
 
+/// Saves the film as the app wrote it before films had a frame rate, and opens that.
+fn reopened_as_from_before(mut editor: Editor, project: &Path) -> Editor {
+    editor.save_as(project).unwrap();
+    drop(editor);
+    let text = std::fs::read_to_string(project).unwrap();
+    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["version"], 4);
+    json["version"] = serde_json::json!(3);
+    std::fs::write(project, json.to_string()).unwrap();
+
+    let mut reopened = Editor::new().unwrap();
+    reopened.open(project).unwrap();
+    reopened
+}
+
 #[test]
 fn a_project_from_before_stays_at_30() {
     let dir = common::folder("rate_made_before");
@@ -106,16 +121,8 @@ fn a_project_from_before_stays_at_30() {
     common::photo(&photo, (64, 36), |_, _| common::BLUE);
     let mut editor = Editor::new().unwrap();
     editor.apply(Edit::AddMedia(photo)).unwrap();
-    editor.save_as(&project).unwrap();
-    // As the app wrote it before films had a frame rate.
-    let text = std::fs::read_to_string(&project).unwrap();
-    let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(json["version"], 4);
-    json["version"] = serde_json::json!(3);
-    std::fs::write(&project, json.to_string()).unwrap();
 
-    let mut reopened = Editor::new().unwrap();
-    reopened.open(&project).unwrap();
+    let mut reopened = reopened_as_from_before(editor, &project);
     reopened.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
     assert_eq!(reopened.layout().frame_rate, FrameRate::Thirty);
 
@@ -128,6 +135,39 @@ fn a_project_from_before_stays_at_30() {
     again.apply(Edit::Delete(Item::Clip(video))).unwrap();
     again.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
     assert_eq!(again.layout().frame_rate, FrameRate::Thirty);
+}
+
+/// A project can hold sounds alone, once its clips are deleted.
+#[test]
+fn a_project_from_before_with_only_a_sound_stays_at_30() {
+    let dir = common::folder("rate_made_before_sound");
+    let project = dir.join("film.clint");
+    let tone = dir.join("tone.mp4");
+    common::sound::tone_video(&tone, 1, 440, 48_000, &["-c:a", "aac"]);
+    let mut editor = film_of(&dir, 30);
+    let at = Duration::ZERO;
+    editor.apply(Edit::AddSound { path: tone, at }).unwrap();
+    let video = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(video))).unwrap();
+
+    let mut reopened = reopened_as_from_before(editor, &project);
+    reopened.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
+
+    assert_eq!(reopened.layout().frame_rate, FrameRate::Thirty);
+}
+
+#[test]
+fn an_empty_project_from_before_may_still_choose() {
+    let dir = common::folder("rate_made_before_empty");
+    let project = dir.join("film.clint");
+    let mut editor = film_of(&dir, 30);
+    let video = editor.layout().clips[0].id;
+    editor.apply(Edit::Delete(Item::Clip(video))).unwrap();
+
+    let mut reopened = reopened_as_from_before(editor, &project);
+    reopened.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
+
+    assert_eq!(reopened.layout().frame_rate, FrameRate::Sixty);
 }
 
 /// Eight upright bars that write the number of a picture in binary, white for one.

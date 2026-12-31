@@ -459,7 +459,7 @@ impl Project {
 
     /// Notes how many pictures a second a new clip's video has. In a film without another
     /// video it selects the frame rate.
-    pub(crate) fn set_video_rate(&mut self, id: ClipId, pictures: f64) {
+    pub(crate) fn select_frame_rate_if_first_video(&mut self, id: ClipId, pictures: f64) {
         let video = |clip: &Clip| matches!(clip.kind, ClipKind::Video { .. });
         let first = !(self.main_track.iter()).any(|clip| clip.id != id && video(clip));
         if first && !self.made_before_frame_rates {
@@ -467,10 +467,10 @@ impl Project {
         }
     }
 
-    /// For a project read from a file from before films had a frame rate. One without
-    /// any clip is no film yet.
-    pub(crate) fn keep_30(&mut self) {
-        self.made_before_frame_rates = !self.main_track.is_empty();
+    /// For a project read from a file from before films had a frame rate. An empty one
+    /// is no film yet and may still choose.
+    pub(crate) fn keep_30_unless_empty(&mut self) {
+        self.made_before_frame_rates = !self.is_empty();
     }
 
     fn aspect_ratio(&self) -> AspectRatio {

@@ -54,7 +54,7 @@ pub(crate) fn read(path: &Path) -> Result<Project, ReadError> {
     let contents = serde_json::from_slice::<Contents<Project>>(&bytes);
     let mut project = contents.map_err(|_| ReadError::Damaged)?.project;
     if header.version < WITH_FRAME_RATE {
-        project.keep_30();
+        project.keep_30_unless_empty();
     }
     Ok(project)
 }
