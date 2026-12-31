@@ -238,7 +238,7 @@ fn change_film_description() -> &'static str {
 
 #[tool_router]
 impl ClintServer {
-    /// Reads the clips, sounds and texts of the open project. Does not change the film.
+    /// Reads what is in the film of the open project. Does not change it.
     #[tool(name = "read_project", description = read_project_description())]
     fn read_project(&self) -> Result<CallToolResult, ErrorData> {
         if self.refuse {
@@ -360,6 +360,25 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
             })
+        }).collect::<Vec<_>>(),
+        "overlays": layout.overlays.iter().map(|overlay| {
+            json!({
+                "id": overlay.id.number(),
+                "clip": overlay.clip.number(),
+                "source": path_text(&overlay.source),
+                "start_ms": millis(overlay.start),
+                "length_ms": millis(overlay.settings.length),
+            })
+        }).collect::<Vec<_>>(),
+        // Each goes by the number of the clip it is behind.
+        "transitions": layout.clips.iter().zip(layout.clips.iter().skip(1)).filter_map(|(clip, next)| {
+            let transition = clip.transition?;
+            Some(json!({
+                "id": clip.id.number(),
+                "kind": transition.kind,
+                "start_ms": millis(next.start),
+                "length_ms": millis(transition.length),
+            }))
         }).collect::<Vec<_>>(),
     })
 }
@@ -728,5 +747,62 @@ mod windows_user {
             LocalFree(wide as _);
         }
         Ok(text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor::{Edit, Item, TitleCard, Transition, TransitionKind};
+
+    const REFERENCE: &str = "borders_black.png";
+
+    #[test]
+    fn overlays_and_transitions_are_listed() {
+        let mut editor = Editor::new().unwrap();
+        for at in [0, 3000] {
+            let edit = Edit::InsertTitleCard {
+                playhead: Duration::from_millis(at),
+                card: TitleCard::default(),
+            };
+            editor.apply(edit).unwrap();
+        }
+        let first = editor.layout().clips[0].id;
+        let transition = Some(Transition {
+            kind: TransitionKind::ThroughBlack,
+            length: Duration::from_millis(1000),
+        });
+        let edit = Edit::SetTransition {
+            clip: first,
+            transition,
+        };
+        editor.apply(edit).unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        let added = editor.apply(Edit::AddOverlay {
+            path: picture,
+            at: Duration::from_millis(500),
+        });
+        let Ok(Some(Item::Overlay(overlay))) = added else {
+            panic!("no overlay was added: {added:?}");
+        };
+
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+
+        let shown = &listed["overlays"][0];
+        assert_eq!(shown["id"], overlay.number());
+        assert_eq!(shown["clip"], first.number());
+        assert_eq!(shown["start_ms"], 500);
+        assert!(shown["source"].as_str().unwrap().ends_with(REFERENCE));
+        assert!(shown["length_ms"].as_u64().unwrap() > 0);
+        // A transition goes by the number of the clip it is behind.
+        let change = json!([{
+            "id": first.number(),
+            "kind": "through_black",
+            "start_ms": 2000,
+            "length_ms": 1000,
+        }]);
+        assert_eq!(listed["transitions"], change);
     }
 }
