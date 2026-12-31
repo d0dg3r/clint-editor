@@ -63,5 +63,10 @@ fn main() {
             cx.quit();
         }
         cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.on_app_quit(|_| {
+            editor::end_run();
+            async {}
+        })
+        .detach();
     });
 }

@@ -4,6 +4,7 @@
 
 mod about;
 mod close;
+mod crash;
 mod edit_menu;
 mod framing;
 mod handles;
@@ -36,8 +37,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, Item, Layout, Preset, ProjectError, RecentProject, SaveState,
-    SaveStatus, SoundId,
+    Codec, Edit, Editor, ExportJob, Item, LastRun, Layout, Preset, ProjectError, RecentProject,
+    SaveState, SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -125,6 +126,8 @@ pub struct MainView {
     /// The draft of which the start screen asks whether to delete it.
     draft_to_delete: Option<PathBuf>,
     save: Option<SaveStatus>,
+    /// How the app ended the last time, until the user is told.
+    last_run: LastRun,
     ask_for_missing: bool,
     focus: FocusHandle,
     _appearance: Subscription,
@@ -160,6 +163,8 @@ enum Action {
     /// Continues where the user left off, or with the project the app was started with.
     Resume {
         data_folder: PathBuf,
+        /// Begins with a new draft instead.
+        anew: bool,
         project: Option<PathBuf>,
     },
     Open(PathBuf),
@@ -213,6 +218,12 @@ pub(crate) fn chooser(id: impl Into<ElementId>, chosen: bool) -> Button {
 
 impl MainView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let measure = Measure::from_arguments();
+        // Before the graphics card is used, which can crash the app.
+        let last_run = match project::data_folder().filter(|_| measure.is_none()) {
+            Some(data_folder) => editor::begin_run(&data_folder),
+            None => LastRun::Ended,
+        };
         let (editor, message) = match Editor::new() {
             Ok(editor) => (Some(editor), None),
             Err(error) => (None, Some(messages::render(&error))),
@@ -260,7 +271,7 @@ impl MainView {
             preview: preview::Preview::default(),
             places: Places::default(),
             transport,
-            measure: Measure::from_arguments(),
+            measure,
             sound_problem,
             recording: None,
             strip,
@@ -281,6 +292,7 @@ impl MainView {
             recent: Vec::new(),
             draft_to_delete: None,
             save,
+            last_run,
             ask_for_missing: true,
             focus,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
@@ -310,9 +322,11 @@ impl MainView {
             Some(data_folder) => {
                 let resume = Action::Resume {
                     data_folder,
+                    anew: last_run == LastRun::KeptCrashing,
                     project: command_line::project(),
                 };
-                this.perform(async move { Ok(Some(resume)) }, window, cx)
+                this.perform(async move { Ok(Some(resume)) }, window, cx);
+                crash::settle_later(cx);
             }
             None => this.message = Some(t!("error_data_folder").into_owned()),
         }
@@ -1118,6 +1132,7 @@ impl MainView {
             self.look.retry();
         }
         self.film_changed(window, cx);
+        self.tell_about_crash(window, cx);
         if let Some(item) = outcome.added {
             self.show_added(item, window, cx);
             if let Some(measure) = &mut self.measure {
@@ -1457,11 +1472,17 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map_err(|error| messages::edit(&error)),
         Action::Resume {
             data_folder,
+            anew,
             project,
         } => {
             // Even if the last project cannot be opened, a new one is.
             outcome.switched = true;
-            let resumed = editor.resume(&data_folder);
+            let resumed = if anew {
+                editor.start_anew(&data_folder);
+                Ok(())
+            } else {
+                editor.resume(&data_folder)
+            };
             match project {
                 // What became of the last one does not matter then.
                 Some(project) => editor

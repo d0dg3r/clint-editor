@@ -22,6 +22,7 @@ mod quality;
 mod recent;
 mod recordings;
 mod render;
+mod run;
 mod saver;
 mod sounds;
 mod speed;
@@ -53,6 +54,7 @@ pub use project::{
 pub use quality::PreviewQuality;
 pub use recent::RecentProject;
 pub use render::{GraphicsFault, Picture, RenderError, Size};
+pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
