@@ -4,7 +4,7 @@
 //! Their order is the order they are kept in: a later one is in front. The lanes follow
 //! from it and from which of them share time.
 
-use crate::anchor::Anchor;
+use crate::anchor::{Anchor, with_copies};
 use crate::project::{ClipId, Layout, OverlayId, Project, SHOWN_LENGTH, microsecond, microseconds};
 use crate::sounds::LOUDEST;
 use crate::texts::faded;
@@ -270,6 +270,19 @@ pub(crate) struct Material {
 }
 
 impl Project {
+    /// Copies the overlays of a clip for `to`, a copy of it.
+    pub(crate) fn copy_overlays(&mut self, from: ClipId, to: ClipId) {
+        let mut overlays = std::mem::take(&mut self.overlays);
+        with_copies(&mut overlays, |overlay| {
+            (overlay.anchor.clip() == from).then(|| StoredOverlay {
+                id: OverlayId(self.new_number()),
+                anchor: overlay.anchor.in_copy(to),
+                ..overlay.clone()
+            })
+        });
+        self.overlays = overlays;
+    }
+
     /// `None` if there is no clip it could belong to.
     pub(crate) fn add_overlay(&mut self, at: Duration, material: Material) -> Option<OverlayId> {
         let anchor = Anchor::seen_at(&self.layout(), at)?;

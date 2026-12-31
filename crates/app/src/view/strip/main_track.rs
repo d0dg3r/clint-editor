@@ -3,11 +3,14 @@
 use super::trim::Place;
 use super::{Scale, clip_name, is_low};
 use crate::view::MainView;
+use crate::view::keys::Duplicate;
 use crate::view::transition::incoming;
 use editor::{ClipId, Edge, Item, Layout, PlacedClip};
 use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::native_menu::NativeMenu;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use rust_i18n::t;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -197,6 +200,18 @@ impl MainView {
                 cx.stop_propagation();
                 this.select(Some(Item::Clip(id)), cx);
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.select(Some(Item::Clip(id)), cx);
+                    // The menu's action goes to what has the focus.
+                    window.focus(&this.focus, cx);
+                    NativeMenu::new()
+                        .menu(t!("duplicate").into_owned(), Box::new(Duplicate))
+                        .show(event.position, window, cx);
+                }),
+            )
             .on_drag(DragClip { id, name }, |dragged, _, _, cx| {
                 cx.new(|_| Ghost(dragged.name.clone()))
             })

@@ -2,7 +2,7 @@
 //! the clips are. Pure data and rules, like the rest of the project model.
 
 use crate::EditError;
-use crate::anchor::{Anchor, lanes};
+use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
     ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microseconds,
 };
@@ -177,6 +177,24 @@ impl Project {
             .iter()
             .any(|sound| sound.id == id && sound.comment)
             || self.texts.iter().any(|text| text.from_sound == Some(id))
+    }
+
+    /// Copies the sounds pinned to a clip for `to`, a copy of it. Each original with its copy.
+    pub(crate) fn copy_sounds(&mut self, from: ClipId, to: ClipId) -> Vec<(SoundId, SoundId)> {
+        let mut copies = Vec::new();
+        let mut sounds = std::mem::take(&mut self.sounds);
+        with_copies(&mut sounds, |sound| {
+            let pin = sound.pin.filter(|pin| pin.clip() == from)?;
+            let id = SoundId(self.new_number());
+            copies.push((sound.id, id));
+            Some(Sound {
+                id,
+                pin: Some(pin.in_copy(to)),
+                ..sound.clone()
+            })
+        });
+        self.sounds = sounds;
+        copies
     }
 
     fn sound_mut(&mut self, id: SoundId) -> Option<&mut Sound> {
