@@ -8,6 +8,10 @@ A simple video editor for people without editing experience: videos, photos, tex
 The result that a project produces and that gets exported.
 _Avoid_: Movie, sequence
 
+**Frame rate**:
+How many pictures a second of the film has: 30 or 60, selected by its first video. The preview always shows 30.
+_Avoid_: FPS, refresh rate
+
 **Project**:
 The editable description of a film. It refers to original files and does not contain them.
 _Avoid_: Film (for the file)

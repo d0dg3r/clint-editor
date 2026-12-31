@@ -2,7 +2,7 @@
 //! gets, and under "Advanced" the codec.
 
 use crate::view::chooser;
-use editor::{AspectRatio, Codec, Preset, Size, writable_codecs};
+use editor::{AspectRatio, Codec, FrameRate, Preset, Size, writable_codecs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
@@ -23,14 +23,20 @@ pub struct ExportDialog {
     codecs: Vec<Codec>,
     advanced: bool,
     aspect_ratio: AspectRatio,
+    frame_rate: FrameRate,
     length: Duration,
 }
 
 impl EventEmitter<Chosen> for ExportDialog {}
 
 impl ExportDialog {
-    /// Offers to export a film of this shape and length.
-    pub fn new(aspect_ratio: AspectRatio, length: Duration, cx: &mut Context<Self>) -> Self {
+    /// Offers to export a film of this shape, frame rate and length.
+    pub fn new(
+        aspect_ratio: AspectRatio,
+        frame_rate: FrameRate,
+        length: Duration,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Trying the encoders takes a moment; the dialog does not wait for it.
         let probe = cx
             .background_executor()
@@ -53,6 +59,7 @@ impl ExportDialog {
             codecs: vec![Codec::H264],
             advanced: false,
             aspect_ratio,
+            frame_rate,
             length,
         }
     }
@@ -88,7 +95,8 @@ impl ExportDialog {
             Preset::Small => ("preset-small", t!("preset_small"), t!("preset_small_hint")),
         };
         let Size { width, height } = preset.size(self.aspect_ratio);
-        let bytes = preset.estimated_bytes(self.codec, self.aspect_ratio, self.length);
+        let bytes =
+            preset.estimated_bytes(self.codec, self.aspect_ratio, self.frame_rate, self.length);
         let content = div()
             .flex()
             .flex_col()

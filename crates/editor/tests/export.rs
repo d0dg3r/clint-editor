@@ -802,11 +802,19 @@ fn hevc_and_av1_are_written_as_chosen() {
 /// A detailed, moving, grainy picture, which takes all the bits an encoder is given.
 #[test]
 fn the_size_of_the_file_is_estimated_beforehand() {
-    let dir = common::folder("export_estimate");
+    for rate in [30, 60] {
+        assert_size_is_estimated(rate);
+    }
+}
+
+fn assert_size_is_estimated(rate: u32) {
+    let dir = common::folder(&format!("export_estimate_{rate}"));
     let source = dir.join("busy.mp4");
     let made = common::tool("ffmpeg")
         .args(["-f", "lavfi", "-i"])
-        .arg("testsrc2=size=1280x720:rate=30:duration=4,noise=alls=8:allf=t")
+        .arg(format!(
+            "testsrc2=size=1280x720:rate={rate}:duration=4,noise=alls=8:allf=t"
+        ))
         .args(["-c:v", "libopenh264", "-b:v", "40M", "-pix_fmt", "yuv420p"])
         .arg(&source)
         .status()
@@ -821,12 +829,14 @@ fn the_size_of_the_file_is_estimated_beforehand() {
 
         export_as(&editor, &target, preset);
 
-        let estimate = preset.estimated_bytes(Codec::H264, layout.aspect_ratio, layout.length);
+        let (ratio, frame_rate) = (layout.aspect_ratio, layout.frame_rate);
+        assert_eq!(frame_rate.per_second(), rate);
+        let estimate = preset.estimated_bytes(Codec::H264, ratio, frame_rate, layout.length);
         let size = std::fs::metadata(&target).unwrap().len();
         let share = size as f64 / estimate as f64;
         assert!(
             (0.6..1.5).contains(&share),
-            "{preset:?}: {size} bytes, estimated {estimate}"
+            "{preset:?} at {rate}: {size} bytes, estimated {estimate}"
         );
     }
 }

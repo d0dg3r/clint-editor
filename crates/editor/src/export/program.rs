@@ -2,7 +2,7 @@
 //! The only place that decides either (ADR 0003).
 
 use super::{Codec, ExportError};
-use crate::Size;
+use crate::{FrameRate, Size};
 use std::env;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -114,6 +114,7 @@ impl Program {
         chosen: Option<&Path>,
         codec: Codec,
         size: Size,
+        rate: FrameRate,
         bit_rate: u64,
         graphics_card: bool,
     ) -> Result<Program, ExportError> {
@@ -139,7 +140,7 @@ impl Program {
             .filter(|encoder| listed.split_whitespace().any(|word| word == encoder.name))
             .map(|encoder| Program::with(&path, encoder, codec, bit_rate))
             .filter(|program| graphics_card || !program.graphics_card)
-            .find(|program| program.works(size))
+            .find(|program| program.works(size, rate))
             .ok_or(ExportError::NoEncoder)
     }
 
@@ -173,9 +174,14 @@ impl Program {
     }
 
     /// A listed encoder may still not run, for lack of a graphics card that has it, or not
-    /// at this size. So encode one picture with it.
-    fn works(&self, size: Size) -> bool {
-        let source = format!("color=black:size={}x{}:rate=30", size.width, size.height);
+    /// at this size and rate. So encode one picture with it.
+    fn works(&self, size: Size, rate: FrameRate) -> bool {
+        let source = format!(
+            "color=black:size={}x{}:rate={}",
+            size.width,
+            size.height,
+            rate.per_second()
+        );
         command(&self.path)
             .args(["-hide_banner", "-loglevel", "error"])
             .args(&self.device)
