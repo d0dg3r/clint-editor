@@ -680,11 +680,23 @@ mcp_want_copy_clips_end:
   en: "Put copies of %{count} clips, with everything attached to them, at the end of the film."
   de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, ans Ende des Films setzen."
 mcp_want_move_clips:
-  en: "Move %{count} clips together, with everything attached to them."
-  de: "%{count} Clips zusammen verschieben, mit allem, was an ihnen hängt."
+  en: "Move %{count} clips together, with everything attached to them, behind the clip at %{time}."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, hinter den Clip bei %{time} verschieben."
+mcp_want_move_clips_start:
+  en: "Move %{count} clips together, with everything attached to them, to the start of the film."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, an den Anfang des Films verschieben."
+mcp_want_move_clips_end:
+  en: "Move %{count} clips together, with everything attached to them, to the end of the film."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, ans Ende des Films verschieben."
 mcp_want_move_clip:
-  en: Move a clip.
-  de: Einen Clip verschieben.
+  en: "Move a clip behind the clip at %{time}."
+  de: "Einen Clip hinter den Clip bei %{time} verschieben."
+mcp_want_move_clip_start:
+  en: Move a clip to the start of the film.
+  de: Einen Clip an den Anfang des Films verschieben.
+mcp_want_move_clip_end:
+  en: Move a clip to the end of the film.
+  de: Einen Clip ans Ende des Films verschieben.
 mcp_want_levels:
   en: Change how loud something is.
   de: Ändern, wie laut etwas ist.

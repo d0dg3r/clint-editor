@@ -747,3 +747,35 @@ mod comments {
         found
     }
 }
+
+#[test]
+fn a_change_that_cannot_be_carried_out_is_found_out_without_changing_anything() {
+    let dir = common::folder("tried-out");
+    let (mut editor, first, _) = two_cards();
+    let sound = add_sound(&mut editor, &dir, 1000);
+    pin(&mut editor, sound);
+    copy(&mut editor, Item::Clip(first));
+    let length = editor.layout().length;
+    let steps = |editor: &mut Editor| {
+        let mut steps = 0;
+        while editor.undo() {
+            steps += 1;
+        }
+        (0..steps).for_each(|_| assert!(editor.redo()));
+        steps
+    };
+    let before = steps(&mut editor);
+    // A pinned sound has no clip it could start over behind the end.
+    let behind = Edit::CopyTo {
+        items: vec![Item::Sound(sound)],
+        at: length + ms(1000),
+    };
+
+    assert_eq!(editor.check(&behind), Err(EditError::NoClip));
+
+    assert_eq!(editor.check(&Edit::Delete(vec![Item::Clip(first)])), Ok(()));
+    assert_eq!(order(&editor).len(), 2, "trying changed the film");
+    assert_eq!(steps(&mut editor), before, "trying left a step");
+    paste(&mut editor, 0);
+    assert_eq!(order(&editor).len(), 3, "trying took what was copied");
+}

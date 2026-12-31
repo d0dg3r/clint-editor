@@ -276,14 +276,10 @@ impl ClintServer {
             return Ok(refused_mcp());
         };
         let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
-        let (edit, consent) = {
-            let layout = lock(editor).layout();
-            match mcp_change::asked(&request, &layout, playhead) {
-                Ok(asked) => asked,
-                Err(reason) => {
-                    return Ok(CallToolResult::error(vec![ContentBlock::text(reason)]));
-                }
-            }
+        let asked = mcp_change::asked(&request, &mut lock(editor), playhead);
+        let (edit, consent) = match asked {
+            Ok(asked) => asked,
+            Err(reason) => return Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         };
         let (reply, answer) = oneshot::channel();
         if asks

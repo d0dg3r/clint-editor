@@ -5,8 +5,9 @@
 use crate::messages;
 use crate::transport::clock;
 use editor::{
-    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Effect, Item, Layout, Levels, OverlayId,
-    Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Editor, Effect, Item, Layout, Levels,
+    OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition,
+    TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -78,11 +79,16 @@ pub struct Named {
 /// The edit this request names, and the sentence the person sees before answering.
 pub fn asked(
     request: &ChangeRequest,
-    layout: &Layout,
+    editor: &mut Editor,
     playhead: Duration,
 ) -> Result<(Edit, String), String> {
+    let layout = &editor.layout();
     let edit = edit_of(request, layout, playhead)?;
     let consent = consent_of(request, &edit, layout, playhead);
+    // What would fail is refused now, with the reason, and the person is not asked.
+    editor
+        .check(&edit)
+        .map_err(|error| messages::edit(&error))?;
     Ok((edit, consent))
 }
 
@@ -350,8 +356,9 @@ pub fn edit_of(
     }
 }
 
-/// What the window shows before the person accepts or refuses.
-pub fn describe(edit: &Edit) -> String {
+/// What the window shows before the person accepts or refuses, about a film laid out as
+/// `layout`.
+fn describe(edit: &Edit, layout: &Layout) -> String {
     match edit {
         Edit::AddMedia(path) => t!("mcp_want_add_media", file = messages::file_name(path)),
         Edit::InsertMedia { path, playhead } => t!(
@@ -418,10 +425,7 @@ pub fn describe(edit: &Edit) -> String {
                 time = clock(*at)
             ),
         },
-        Edit::MoveClips { clips, .. } => match named_once(clips) {
-            1 => t!("mcp_want_move_clip"),
-            count => t!("mcp_want_move_clips", count = count),
-        },
+        Edit::MoveClips { clips, to } => return move_consent(layout, clips, *to),
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),
         Edit::SetAdjustments { .. } => t!("mcp_want_adjustments"),
@@ -459,7 +463,33 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: D
             .into_owned();
         }
     }
-    describe(edit)
+    describe(edit, layout)
+}
+
+/// The consent for moving clips: it names where they go, `to` other clips being in front of
+/// them then.
+fn move_consent(layout: &Layout, clips: &[ClipId], to: usize) -> String {
+    let count = named_once(clips);
+    let others: Vec<_> = (layout.clips.iter())
+        .filter(|clip| !clips.contains(&clip.id))
+        .collect();
+    let said = match to.checked_sub(1) {
+        None if count == 1 => t!("mcp_want_move_clip_start"),
+        None => t!("mcp_want_move_clips_start", count = count),
+        Some(_) if to >= others.len() => match count {
+            1 => t!("mcp_want_move_clip_end"),
+            count => t!("mcp_want_move_clips_end", count = count),
+        },
+        // Named by a time at which the clip in front is shown.
+        Some(before) => {
+            let time = clock(others[before].start + others[before].length / 2);
+            match count {
+                1 => t!("mcp_want_move_clip", time = time),
+                count => t!("mcp_want_move_clips", count = count, time = time),
+            }
+        }
+    };
+    said.into_owned()
 }
 
 /// The consent for a copy asked for behind the end of a film: it names where the copy
@@ -474,10 +504,9 @@ fn copy_past_the_end(layout: &Layout, items: &[Item], at: Duration) -> String {
         &[item, ..] => {
             let free = matches!(item, Item::Sound(id)
                 if layout.sound(id).is_some_and(|sound| sound.clip.is_none()));
-            describe(&Edit::CopyTo {
-                items: items.to_vec(),
-                at: if free { at } else { layout.length },
-            })
+            let at = if free { at } else { layout.length };
+            let items = items.to_vec();
+            describe(&Edit::CopyTo { items, at }, layout)
         }
         [] => t!("mcp_change_unknown").into_owned(),
     }
@@ -702,7 +731,6 @@ fn transition_kind(name: &str) -> Result<TransitionKind, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use editor::Editor;
 
     fn request(json: serde_json::Value) -> ChangeRequest {
         serde_json::from_value(json).unwrap()
@@ -732,7 +760,8 @@ mod tests {
 
     #[test]
     fn a_copy_asked_for_behind_the_end_is_not_said_to_go_there() {
-        let layout = film().layout();
+        let mut editor = film();
+        let layout = editor.layout();
         let clip = layout.clips[0].id.number();
         let text = layout.texts[0].id.number();
         for (item, id) in [("clip", clip), ("text", text)] {
@@ -740,7 +769,7 @@ mod tests {
                 "kind": "copy", "item": item, "id": id, "at_ms": 90_000,
             }));
 
-            let (_, consent) = asked(&request, &layout, Duration::ZERO).unwrap();
+            let (_, consent) = asked(&request, &mut editor, Duration::ZERO).unwrap();
 
             assert!(!consent.contains(&clock(millis(90_000))), "{consent}");
         }
@@ -748,7 +777,8 @@ mod tests {
 
     #[test]
     fn a_transition_that_is_not_there_cannot_be_named() {
-        let layout = film().layout();
+        let mut editor = film();
+        let layout = editor.layout();
         let clip = layout.clips[0].id.number();
         let request = request(serde_json::json!({
             "kind": "delete",
@@ -758,8 +788,96 @@ mod tests {
             ],
         }));
 
-        let refused = asked(&request, &layout, Duration::ZERO);
+        let refused = asked(&request, &mut editor, Duration::ZERO);
 
         assert_eq!(refused.map(|(_, consent)| consent), Err(gone()));
+    }
+
+    /// A second of silence as a WAV file of its own.
+    fn sound_file(name: &str) -> PathBuf {
+        let (rate, bytes) = (8000u32, 16000u32);
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + bytes).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].map(u16::to_le_bytes).concat());
+        wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+        wav.extend([2u16, 16].map(u16::to_le_bytes).concat());
+        wav.extend(b"data");
+        wav.extend(bytes.to_le_bytes());
+        wav.resize(wav.len() + bytes as usize, 0);
+        let path = std::env::temp_dir().join(format!("clint-{name}-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_carried_out_is_refused_before_asking() {
+        let mut editor = film();
+        let path = sound_file("refused");
+        let added = editor.apply(Edit::AddSound {
+            path: path.clone(),
+            at: millis(1000),
+        });
+        let Ok(Some(Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
+        let pinned = true;
+        editor.apply(Edit::PinSound { sound, pinned }).unwrap();
+        let layout = editor.layout();
+        let clip = layout.clips[0].id.number();
+        for json in [
+            // A pinned sound has no clip to start over behind the end.
+            serde_json::json!({
+                "kind": "copy", "item": "sound", "id": sound.number(), "at_ms": 90_000,
+            }),
+            // A title card has no speed.
+            serde_json::json!({"kind": "set_speed", "clip": clip, "speed": "double"}),
+            serde_json::json!({"kind": "split", "at_ms": 90_000}),
+        ] {
+            let said = asked(&request(json.clone()), &mut editor, Duration::ZERO);
+
+            assert!(said.is_err(), "{json} would ask: {said:?}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_consent_for_moving_clips_names_where_they_go() {
+        let mut editor = film();
+        let edit = Edit::InsertTitleCard {
+            playhead: millis(3000),
+            card: TitleCard::default(),
+        };
+        editor.apply(edit).unwrap();
+        let clips: Vec<u64> = (editor.layout().clips.iter())
+            .map(|clip| clip.id.number())
+            .collect();
+        let item = |id: u64| serde_json::json!({"item": "clip", "id": id});
+        let mut consent = |json: serde_json::Value| {
+            asked(&request(json), &mut editor, Duration::ZERO)
+                .unwrap()
+                .1
+        };
+
+        for (moved, items) in [
+            ("a clip", vec![item(clips[2])]),
+            ("2 clips", vec![item(clips[1]), item(clips[2])]),
+        ] {
+            let at = |index: usize| serde_json::json!({"kind": "move_clip", "items": items, "index": index});
+            let first = consent(at(0));
+            assert!(
+                first.contains("to the start of the film"),
+                "{moved}: {first}"
+            );
+            // Behind the only clip in front, shown at 0:01.5 as things are now.
+            if items.len() == 1 {
+                let between = consent(at(1));
+                let place = format!("behind the clip at {}", clock(millis(1500)));
+                assert!(between.contains(&place), "{moved}: {between}");
+            }
+            let last = consent(at(9));
+            assert!(last.contains("to the end of the film"), "{moved}: {last}");
+        }
     }
 }

@@ -439,6 +439,44 @@ impl Editor {
         self.history.end(&self.project);
     }
 
+    /// Whether `edit` could be carried out now, tried on a copy of the project: the film,
+    /// undo and what was copied stay as they are. Of an edit that reads files only what is
+    /// known without reading them is looked at, so that one may still fail.
+    pub fn check(&mut self, edit: &Edit) -> Result<(), EditError> {
+        let mut trial = self.project.clone();
+        let has_clip = |at| trial.layout().clip_at(at).is_some();
+        match edit {
+            Edit::AddOverlay { .. } if trial.layout().clips.is_empty() => Err(EditError::NoClip),
+            Edit::AddComment { at, .. } if !has_clip(*at) => Err(EditError::NoClip),
+            Edit::AddMedia(_)
+            | Edit::InsertMedia { .. }
+            | Edit::AddSound { .. }
+            | Edit::AddComment { .. }
+            | Edit::AddOverlay { .. }
+            | Edit::RecogniseComment { .. }
+            | Edit::Relocate { .. } => Ok(()),
+            // Both would keep a recording of what they paste.
+            Edit::Paste { at } => match &self.copied {
+                Some(copied) => {
+                    let at_home = self.copied_from == self.project_number;
+                    trial.paste(copied, *at, None, at_home).map(drop)
+                }
+                None => Ok(()),
+            },
+            Edit::CopyTo { items, at } => {
+                let copied = trial.copy_of(items).ok_or(EditError::Gone)?;
+                trial.paste(&copied, *at, None, true).map(drop)
+            }
+            // The others change the project alone: carried out on the copy.
+            _ => {
+                std::mem::swap(&mut self.project, &mut trial);
+                let result = self.carry_out(edit.clone());
+                self.project = trial;
+                result.map(drop)
+            }
+        }
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo(&self.project)
     }
