@@ -16,6 +16,8 @@ use std::path::PathBuf;
 
 /// The narrowest window that shows the project's name beside the playback controls.
 const NAME_ROOM: Pixels = px(820.);
+/// The narrowest window that shows beside the name whether the project is saved.
+const STATE_ROOM: Pixels = px(1280.);
 
 /// How many projects to go back to are offered.
 pub(super) const RECENT: usize = 5;
@@ -131,23 +133,28 @@ impl MainView {
             .clone()
             .unwrap_or_else(|| t!("unnamed_project").into_owned());
         let state = self.save.as_ref().map(|save| save.state());
-        // A narrow window has no room for the name.
-        let roomy = window.viewport_size().width >= NAME_ROOM;
-        let shown = if roomy {
+        let width = window.viewport_size().width;
+        let state_room = width >= STATE_ROOM;
+        let failed = state == Some(editor::SaveState::Failed);
+        let danger = cx.theme().danger;
+        let tooltip = match state {
+            Some(state) => format!("{name} · {}", messages::save_state(state)),
+            None => name.clone(),
+        };
+        // Without room for both, that saving failed matters more than the name.
+        let shown = if failed && !state_room {
+            messages::save_state(editor::SaveState::Failed)
+        } else if width >= NAME_ROOM {
             name
         } else {
             t!("project").into_owned()
         };
-        // Where there is no room, only that saving failed is said.
-        let state = state.filter(|state| roomy || *state == editor::SaveState::Failed);
-        let state = state.map(|state| {
+        let state = state.filter(|_| state_room).map(|state| {
             div()
                 .flex_none()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .when(state == editor::SaveState::Failed, |label| {
-                    label.text_color(cx.theme().danger)
-                })
+                .when(failed, |label| label.text_color(danger))
                 .child(messages::save_state(state))
         });
         let idle = !self.busy && self.editor.is_some();
@@ -158,7 +165,14 @@ impl MainView {
         let view = cx.entity();
         let menu = Button::new("project")
             .ghost()
-            .child(div().max_w(px(180.)).truncate().child(shown))
+            .tooltip(tooltip)
+            .child(
+                div()
+                    .max_w(px(if state_room { 180. } else { 150. }))
+                    .truncate()
+                    .when(failed && !state_room, |label| label.text_color(danger))
+                    .child(shown),
+            )
             .dropdown_caret(true)
             .dropdown_menu(move |menu, window, _| {
                 let open = window
