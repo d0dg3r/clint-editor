@@ -13,6 +13,12 @@ add_sound:
 record_comment:
   en: Record comment
   de: Kommentar aufnehmen
+comment:
+  en: Comment
+  de: Kommentar
+stop:
+  en: Stop
+  de: Beenden
 stop_recording:
   en: Stop recording
   de: Aufnahme beenden
@@ -337,6 +343,15 @@ codec_hevc_hint:
 codec_av1_hint:
   en: AV1 makes the smallest files. Only newer devices play them, and exporting can take longer.
   de: AV1 macht die kleinsten Dateien. Nur neuere Geräte spielen sie ab, und der Export kann länger dauern.
+rate_30:
+  en: 30 pictures per second
+  de: 30 Bilder pro Sekunde
+rate_60:
+  en: 60 pictures per second
+  de: 60 Bilder pro Sekunde
+rate_hint:
+  en: 60 shows fast movement more smoothly if your videos have that many. The file gets larger.
+  de: 60 zeigt schnelle Bewegungen flüssiger, wenn deine Videos so viele Bilder haben. Die Datei wird größer.
 size_below_one_mb:
   en: less than 1 MB
   de: unter 1 MB

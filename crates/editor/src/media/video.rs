@@ -204,6 +204,22 @@ impl Video {
         self.length
     }
 
+    /// Pictures per second on average, as phones record at a varying rate.
+    pub fn pictures_per_second(&self) -> f64 {
+        let rate = unsafe {
+            let stream = *(*self.input.0).streams.add(self.stream as usize);
+            match (*stream).avg_frame_rate {
+                average if average.num > 0 && average.den > 0 => average,
+                _ => (*stream).r_frame_rate,
+            }
+        };
+        if rate.num > 0 && rate.den > 0 {
+            f64::from(rate.num) / f64::from(rate.den)
+        } else {
+            0.0
+        }
+    }
+
     pub fn orientation(&self) -> Orientation {
         self.orientation
     }
@@ -406,6 +422,8 @@ impl Video {
             unsafe {
                 match self.decoder.receive(&mut frame) {
                     0 => {
+                        let stream = *(*self.input.0).streams.add(self.stream as usize);
+                        frame.note_hdr_of((*stream).codecpar);
                         let at = frame.timestamp();
                         return Some((frame, at));
                     }

@@ -7,6 +7,7 @@ mod drivers;
 mod export;
 mod files;
 mod film;
+mod frame_rate;
 mod framing;
 mod history;
 mod import;
@@ -35,7 +36,8 @@ mod whisper;
 
 pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
-pub use film::{FRAME_RATE, Film, Pictures};
+pub use film::{Film, PREVIEW_RATE, Pictures};
+pub use frame_rate::FrameRate;
 pub use framing::{AspectRatio, Borders};
 pub use import::Added;
 pub use log::{fault, report, start_log};
@@ -324,6 +326,18 @@ pub struct Editor {
     recognition_problem: Option<whisper::RecognitionError>,
 }
 
+/// A file opened to be added.
+struct Imported {
+    /// What clip it becomes.
+    kind: ClipKind,
+    /// How long that is at first.
+    length: Duration,
+    /// The shape of its picture.
+    shape: Size,
+    /// The pictures per second of a video; a photo has none.
+    video_rate: Option<f64>,
+}
+
 impl Editor {
     pub fn new() -> Result<Editor, RenderError> {
         Editor::with_decoding(Decoding::default())
@@ -420,18 +434,11 @@ impl Editor {
 
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
-            Edit::AddMedia(path) => {
-                let (kind, length, shape) = self.import(&path)?;
-                let id = self.project.append_clip(kind, length);
-                self.project.set_shape(id, shape);
-                Ok(Some(Item::Clip(id)))
-            }
-            Edit::InsertMedia { path, playhead } => {
-                let (kind, length, shape) = self.import(&path)?;
-                let id = self.project.insert_after(playhead, kind, length);
-                self.project.set_shape(id, shape);
-                Ok(Some(Item::Clip(id)))
-            }
+            Edit::AddMedia(path) => self.add_clip(&path, Project::append_clip),
+            Edit::InsertMedia { path, playhead } => self
+                .add_clip(&path, |project, kind, length| {
+                    project.insert_after(playhead, kind, length)
+                }),
             Edit::InsertTitleCard { playhead, card } => {
                 let kind = ClipKind::TitleCard(card);
                 let id = self.project.insert_after(playhead, kind, TITLE_CARD);
@@ -490,7 +497,12 @@ impl Editor {
                 if self.project.layout().clips.is_empty() {
                     return Err(EditError::NoClip);
                 }
-                let (kind, length, shape) = self.import(&path)?;
+                let Imported {
+                    kind,
+                    length,
+                    shape,
+                    ..
+                } = self.import(&path)?;
                 let material = Material {
                     photo: matches!(kind, ClipKind::Photo { .. }),
                     source: kind.source().expect("imported from a file").to_owned(),
@@ -628,9 +640,28 @@ impl Editor {
         }
     }
 
-    /// Opens a file to be added: what clip it becomes, how long that is at first, and the
-    /// shape of its picture.
-    fn import(&mut self, path: &Path) -> Result<(ClipKind, Duration, Size), EditError> {
+    /// Makes a clip of a file, which `place` puts on the main track.
+    fn add_clip(
+        &mut self,
+        path: &Path,
+        place: impl FnOnce(&mut Project, ClipKind, Duration) -> ClipId,
+    ) -> Result<Option<Item>, EditError> {
+        let Imported {
+            kind,
+            length,
+            shape,
+            video_rate,
+        } = self.import(path)?;
+        let id = place(&mut self.project, kind, length);
+        self.project.set_shape(id, shape);
+        if let Some(pictures) = video_rate {
+            self.project.select_frame_rate_if_first_video(id, pictures);
+        }
+        Ok(Some(Item::Clip(id)))
+    }
+
+    /// Opens a file to be added.
+    fn import(&mut self, path: &Path) -> Result<Imported, EditError> {
         let source = absolute(path).unwrap_or_else(|_| path.to_owned());
         let mut video = self.open_video(&source)?;
         let added = if video.is_photo() {
@@ -656,7 +687,12 @@ impl Editor {
         self.found.insert(source);
         // Asked last: a photo notes with its picture how it was held.
         let (kind, length) = added;
-        Ok((kind, length, video.shape()))
+        Ok(Imported {
+            video_rate: (!video.is_photo()).then(|| video.pictures_per_second()),
+            shape: video.shape(),
+            kind,
+            length,
+        })
     }
 
     /// Opens a file for its sound: its path as it is kept, and how long it sounds.

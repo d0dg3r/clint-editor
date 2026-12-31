@@ -1,7 +1,7 @@
 //! The choices an export offers: the preset, which sets the size of the picture, and the
 //! video codec. Both together set how many bits a second of film gets.
 
-use crate::{AspectRatio, Size};
+use crate::{AspectRatio, FrameRate, Size};
 use std::time::Duration;
 
 /// A ready-made size of the exported film.
@@ -64,14 +64,23 @@ impl Preset {
 
     /// About how large the file of a film of this length gets, in bytes. Still pictures
     /// often make it smaller.
-    pub fn estimated_bytes(self, codec: Codec, film: AspectRatio, length: Duration) -> u64 {
-        let bits = self.video_bit_rate(codec, self.size(film)) + self.sound_bit_rate();
+    pub fn estimated_bytes(
+        self,
+        codec: Codec,
+        film: AspectRatio,
+        rate: FrameRate,
+        length: Duration,
+    ) -> u64 {
+        let video = self.video_bit_rate(codec, self.size(film), rate);
+        let bits = video + self.sound_bit_rate();
         (bits as f64 * length.as_secs_f64() / 8.0) as u64
     }
 
     /// The bits a second of pictures of `size` get.
-    pub(super) fn video_bit_rate(self, codec: Codec, size: Size) -> u64 {
-        // For H.264 in 16:9. Other shapes get bits in proportion to their pixels.
+    pub(super) fn video_bit_rate(self, codec: Codec, size: Size, rate: FrameRate) -> u64 {
+        // For H.264 in 16:9 at 30 pictures a second. Other shapes get bits in proportion to
+        // their pixels. Twice the pictures need only half as much again, as each differs
+        // less from the one before.
         let (wide, shorter_side) = match self {
             Preset::FullHd | Preset::Vertical => (12_000_000, 1080),
             Preset::UltraHd => (40_000_000, 2160),
@@ -79,7 +88,11 @@ impl Preset {
         };
         let reference = AspectRatio::Wide.size(shorter_side);
         let pixels = |size: Size| u64::from(size.width) * u64::from(size.height);
-        wide * pixels(size) / pixels(reference) * codec.percent() / 100
+        let pictures = match rate {
+            FrameRate::Thirty => 100,
+            FrameRate::Sixty => 150,
+        };
+        wide * pixels(size) / pixels(reference) * codec.percent() / 100 * pictures / 100
     }
 
     pub(super) fn sound_bit_rate(self) -> u64 {

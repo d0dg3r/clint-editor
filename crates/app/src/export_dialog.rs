@@ -1,8 +1,8 @@
 //! The dialog before an export: the preset, with what it is for and about how large the file
-//! gets, and under "Advanced" the codec.
+//! gets, and under "Advanced" the codec and the frame rate.
 
 use crate::view::chooser;
-use editor::{AspectRatio, Codec, Preset, Size, writable_codecs};
+use editor::{AspectRatio, Codec, FrameRate, Preset, Size, writable_codecs};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
@@ -11,9 +11,11 @@ use std::time::Duration;
 
 /// The user wants the film exported like this. The one who listens closes the dialog; closing
 /// it here would drop the dialog before it is heard.
+#[derive(Clone, Copy)]
 pub struct Chosen {
     pub preset: Preset,
     pub codec: Codec,
+    pub frame_rate: FrameRate,
 }
 
 pub struct ExportDialog {
@@ -23,14 +25,21 @@ pub struct ExportDialog {
     codecs: Vec<Codec>,
     advanced: bool,
     aspect_ratio: AspectRatio,
+    /// The film's own at first; choosing another does not change the film.
+    frame_rate: FrameRate,
     length: Duration,
 }
 
 impl EventEmitter<Chosen> for ExportDialog {}
 
 impl ExportDialog {
-    /// Offers to export a film of this shape and length.
-    pub fn new(aspect_ratio: AspectRatio, length: Duration, cx: &mut Context<Self>) -> Self {
+    /// Offers to export a film of this shape, frame rate and length.
+    pub fn new(
+        aspect_ratio: AspectRatio,
+        frame_rate: FrameRate,
+        length: Duration,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Trying the encoders takes a moment; the dialog does not wait for it.
         let probe = cx
             .background_executor()
@@ -53,6 +62,7 @@ impl ExportDialog {
             codecs: vec![Codec::H264],
             advanced: false,
             aspect_ratio,
+            frame_rate,
             length,
         }
     }
@@ -88,7 +98,8 @@ impl ExportDialog {
             Preset::Small => ("preset-small", t!("preset_small"), t!("preset_small_hint")),
         };
         let Size { width, height } = preset.size(self.aspect_ratio);
-        let bytes = preset.estimated_bytes(self.codec, self.aspect_ratio, self.length);
+        let bytes =
+            preset.estimated_bytes(self.codec, self.aspect_ratio, self.frame_rate, self.length);
         let content = div()
             .flex()
             .flex_col()
@@ -133,6 +144,24 @@ impl ExportDialog {
                 }))
         });
         let choices: Vec<_> = choices.collect();
+        let rates = [FrameRate::Thirty, FrameRate::Sixty].map(|rate| {
+            let (id, name) = match rate {
+                FrameRate::Thirty => ("rate-30", t!("rate_30")),
+                FrameRate::Sixty => ("rate-60", t!("rate_60")),
+            };
+            chooser(id, self.frame_rate == rate)
+                .label(name.into_owned())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.frame_rate = rate;
+                    cx.notify();
+                }))
+        });
+        let muted = |text: std::borrow::Cow<'_, str>| {
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(text.into_owned())
+        };
         let hint = match self.codec {
             Codec::H264 => t!("codec_h264_hint"),
             Codec::Hevc => t!("codec_hevc_hint"),
@@ -143,12 +172,9 @@ impl ExportDialog {
             .flex_col()
             .gap_2()
             .child(div().flex().gap_2().children(choices))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(hint.into_owned()),
-            )
+            .child(muted(hint))
+            .child(div().flex().gap_2().mt_2().children(rates))
+            .child(muted(t!("rate_hint")))
     }
 }
 
@@ -190,6 +216,7 @@ impl Render for ExportDialog {
                 cx.emit(Chosen {
                     preset: this.preset,
                     codec: this.codec,
+                    frame_rate: this.frame_rate,
                 });
             }));
         div()

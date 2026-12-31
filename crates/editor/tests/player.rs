@@ -176,7 +176,8 @@ fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
 
     assert!(silence.samples.is_empty());
     assert_eq!(player.position(), paused);
-    assert!(paused >= Duration::from_millis(700) && paused < Duration::from_millis(900));
+    assert_eq!(paused, first.pictures.last().unwrap().1.time);
+    assert!(paused >= Duration::from_millis(600) && paused < Duration::from_millis(900));
     player.play();
     let rest = listen(&mut player, |player| !player.is_playing());
     // Nothing is left out: the second part begins where the clock stopped, which may be
@@ -188,6 +189,64 @@ fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
         rest.samples.len(),
         (film.samples() - from) as usize * CHANNELS
     );
+}
+
+/// Plays for a while and then lets the sound run two pictures and more ahead of the last
+/// one taken, as a window does between two redraws. Returns the time of that picture.
+fn play_and_fall_behind(player: &mut Player) -> Duration {
+    player.play();
+    let before = player.position();
+    let heard = listen(player, |player| {
+        player.position() >= before + Duration::from_millis(350)
+    });
+    let feed = player.sound_feed();
+    let mut chunk = vec![0.0; SAMPLE_RATE as usize / 5 * CHANNELS];
+    feed.fill(&mut chunk, Duration::ZERO);
+    std::thread::sleep(Duration::from_millis(100));
+    heard.pictures.last().expect("no picture").1.time
+}
+
+/// So that a cut made there is a cut at the picture that is shown.
+#[test]
+fn a_pause_leaves_the_playhead_on_the_picture_that_is_shown() {
+    let (_editor, film) = two_clips("pause_on_the_picture");
+    let mut player = Player::new(film, SMALL);
+
+    let shown = play_and_fall_behind(&mut player);
+    assert_eq!(player.shown_time(), shown);
+    player.pause();
+
+    assert_eq!(player.position(), shown);
+}
+
+/// An edit pauses too.
+#[test]
+fn an_edit_during_playback_leaves_the_playhead_on_the_picture_that_is_shown() {
+    let (mut editor, film) = two_clips("edit_on_the_picture");
+    let mut player = Player::new(film, SMALL);
+
+    let shown = play_and_fall_behind(&mut player);
+    editor.apply(Edit::Split { at: shown }).unwrap();
+    player.set_film(editor.film());
+
+    assert_eq!(player.position(), shown);
+}
+
+/// Without a picture since the last jump the screen still shows one from elsewhere.
+#[test]
+fn a_pause_before_the_first_picture_asks_for_the_one_at_the_playhead() {
+    let (_editor, film) = two_clips("pause_at_once");
+    let mut player = Player::new(film, SMALL);
+    player.play();
+    listen(&mut player, |player| {
+        player.position() >= Duration::from_millis(100)
+    });
+
+    player.seek(Film::frame_time(40));
+    player.pause();
+
+    assert_eq!(player.position(), Film::frame_time(40));
+    assert_eq!(next_picture(&mut player).time, Film::frame_time(40));
 }
 
 #[test]

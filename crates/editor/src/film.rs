@@ -1,6 +1,7 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
+use crate::frame_rate::{FrameRate, SLACK};
 use crate::framing::Borders;
 use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
@@ -17,11 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-/// Pictures per second of every film.
-pub const FRAME_RATE: u32 = 30;
-
-/// Times this close to a cut count as after it, so that rounding does not move cuts.
-const SLACK: Duration = Duration::from_micros(500);
+/// Pictures per second of the preview, whatever the film is exported with (ADR 0002).
+/// Playback, stepping and picture numbers without a rate count in these.
+pub const PREVIEW_RATE: FrameRate = FrameRate::Thirty;
 
 /// A clip that begins within this time is opened before it is needed.
 const OPEN_AHEAD: Duration = Duration::from_secs(1);
@@ -158,19 +157,19 @@ impl Film {
         self.layout.length
     }
 
-    /// How many pictures the film has.
+    /// How many pictures the preview of the film has.
     pub fn frames(&self) -> u64 {
-        frames_in(self.length())
+        PREVIEW_RATE.frames_in(self.length())
     }
 
-    /// The film time of picture number `frame`, counted from zero.
+    /// The film time of picture number `frame` of the preview, counted from zero.
     pub fn frame_time(frame: u64) -> Duration {
-        Duration::from_nanos(frame * 1_000_000_000 / u64::from(FRAME_RATE))
+        PREVIEW_RATE.frame_time(frame)
     }
 
-    /// The number of the picture that is shown at `time`.
+    /// The number of the preview's picture that is shown at `time`.
     pub fn frame_of(time: Duration) -> u64 {
-        ((time + SLACK).as_nanos() * u128::from(FRAME_RATE) / 1_000_000_000) as u64
+        PREVIEW_RATE.frame_of(time)
     }
 
     /// How many samples per channel the film's sound has.
@@ -207,15 +206,10 @@ impl Film {
     }
 }
 
-/// How many pictures a film of this length has.
-fn frames_in(length: Duration) -> u64 {
-    let nanos = length.saturating_sub(SLACK).as_nanos();
-    (nanos * u128::from(FRAME_RATE)).div_ceil(1_000_000_000) as u64
-}
-
-/// The film time of the last picture of a film of this length.
+/// The film time of the last picture of a film of this length, as the preview shows it.
+/// The export shows that moment too, at either rate.
 pub(crate) fn last_picture(length: Duration) -> Duration {
-    Film::frame_time(frames_in(length).saturating_sub(1))
+    Film::frame_time(PREVIEW_RATE.frames_in(length).saturating_sub(1))
 }
 
 /// The number of the sample at a film time.
@@ -337,7 +331,7 @@ impl Pictures {
         }
     }
 
-    /// Picture number `frame` of the film. Black where there is no clip.
+    /// Picture number `frame` of the preview. Black where there is no clip.
     pub fn frame(&mut self, frame: u64) -> Result<Picture, PictureError> {
         self.at(Film::frame_time(frame))
     }
