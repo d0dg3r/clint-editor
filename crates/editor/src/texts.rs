@@ -1,7 +1,7 @@
 //! Texts: words over the picture that belong to a point in a clip. Pure data and rules,
 //! like the rest of the project model.
 
-use crate::anchor::{Anchor, lanes};
+use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
@@ -193,6 +193,25 @@ impl Project {
             from_sound,
         });
         Some(id)
+    }
+
+    /// Copies the texts of a clip for `to`, a copy of it. Words taken from one of `sounds`,
+    /// originals with their copies, belong to its copy; those of any other sound to none, so
+    /// that recognising it again leaves them alone.
+    pub(crate) fn copy_texts(&mut self, from: ClipId, to: ClipId, sounds: &[(SoundId, SoundId)]) {
+        let mut texts = std::mem::take(&mut self.texts);
+        with_copies(&mut texts, |text| {
+            (text.anchor.clip() == from).then(|| StoredText {
+                id: TextId(self.new_number()),
+                anchor: text.anchor.in_copy(to),
+                text: text.text.clone(),
+                from_sound: text.from_sound.and_then(|sound| {
+                    let copied = sounds.iter().find(|(original, _)| *original == sound);
+                    copied.map(|(_, copy)| *copy)
+                }),
+            })
+        });
+        self.texts = texts;
     }
 
     fn text_mut(&mut self, id: TextId) -> Option<&mut StoredText> {

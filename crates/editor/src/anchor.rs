@@ -1,6 +1,6 @@
 //! Anchors (ADR 0001): what lies above the main track belongs to a point in one clip's
 //! content, so it moves with that picture. Texts, overlays and pinned sounds use this.
-//! `Project::anchors_mut` and `Project::delete_anchored` are where
+//! `Project::anchors_mut`, `Project::copy_anchored` and `Project::delete_anchored` are where
 //! a new kind is added, and `Layout::anchored_to`.
 
 use crate::film::last_picture;
@@ -53,6 +53,11 @@ impl Anchor {
         self.clip
     }
 
+    /// The same point in a copy of the clip.
+    pub(crate) fn in_copy(self, copy: ClipId) -> Anchor {
+        Anchor { clip: copy, ..self }
+    }
+
     /// The anchor clip and the film time of the anchored point. `None` if a damaged project
     /// file names a clip that is not there.
     pub(crate) fn place<'a>(&self, layout: &'a Layout) -> Option<(&'a PlacedClip, Duration)> {
@@ -78,6 +83,18 @@ impl Anchor {
             }
         }
     }
+}
+
+/// Puts behind each item what `copy` makes of it, so that a copy is in front of whatever its
+/// original is in front of.
+pub(crate) fn with_copies<T>(items: &mut Vec<T>, mut copy: impl FnMut(&T) -> Option<T>) {
+    *items = std::mem::take(items)
+        .into_iter()
+        .flat_map(|item| {
+            let copied = copy(&item);
+            std::iter::once(item).chain(copied)
+        })
+        .collect();
 }
 
 /// One clip cut into two.

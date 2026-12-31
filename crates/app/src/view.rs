@@ -47,8 +47,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use keys::{
-    DeleteSelected, Deselect, NextFrame, NextSecond, PreviousFrame, PreviousSecond, Redo, Split,
-    ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
+    DeleteSelected, Deselect, Duplicate, NextFrame, NextSecond, PreviousFrame, PreviousSecond,
+    Redo, Split, ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
 };
 use project::ProjectInfo;
 pub use project::data_folder;
@@ -831,6 +831,18 @@ impl MainView {
         }
     }
 
+    /// Puts a copy of the selected clip behind it and selects the copy.
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Item::Clip(clip)) = self.selection else {
+            return;
+        };
+        match self.edit(window, cx, |editor| editor.apply(Edit::Duplicate { clip })) {
+            Some(Ok(copy)) => self.select(copy, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            None => {}
+        }
+    }
+
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.edit(window, cx, Editor::undo);
     }
@@ -1559,6 +1571,7 @@ impl Render for MainView {
                 }),
             )
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
+            .on_action(cx.listener(|this, _: &Duplicate, window, cx| this.duplicate(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {

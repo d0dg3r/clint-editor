@@ -4,6 +4,7 @@
 #
 # Usage: scripts/headless/shot.sh <output-folder> [command ...]
 #   Commands run in order:  click X Y  (inside the window) | key NAME | shot NAME
+#                           menu X Y  (click with the right mouse button)
 #                           down X Y, move X Y, up  (drag with the mouse held)
 #                           add  (the button that adds files, top left)
 #                           sleep N | scheme (flip light and dark)
@@ -74,6 +75,7 @@ left=$X top=$Y
 
 shot() { import -window "$window" "$out/$1.png"; }
 click() { xdotool mousemove $((left + $1)) $((top + $2)) sleep 0.2 click 1; }
+menu() { xdotool mousemove $((left + $1)) $((top + $2)) sleep 0.2 click 3; }
 down() { xdotool mousemove $((left + $1)) $((top + $2)) sleep 0.2 mousedown 1; }
 # Arrives in two steps, so that a drag sees the mouse move.
 move() { xdotool mousemove $((left + $1 - 8)) $((top + $2)) sleep 0.1 mousemove $((left + $1)) $((top + $2)); }

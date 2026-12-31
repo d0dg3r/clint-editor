@@ -197,5 +197,5 @@ jobs:
           (cd dist && sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS")
           prerelease=()
           if [[ $TAG == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$TAG" --verify-tag --generate-notes --title "Clint ${TAG#v}" "${prerelease[@]}" \
+          gh release create "$TAG" --verify-tag --generate-notes --notes "[Code signing policy](https://github.com/d0dg3r/clint-editor#code-signing-policy)" --title "Clint ${TAG#v}" "${prerelease[@]}" \
             dist/* "$RUNNER_TEMP/SHA256SUMS"
