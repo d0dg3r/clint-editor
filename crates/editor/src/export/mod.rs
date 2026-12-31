@@ -132,9 +132,17 @@ impl ExportJob {
         self
     }
 
-    /// Writes the film as the preset and codec say, at the film's frame rate with AAC
-    /// sound, in full quality. The graphics card encodes where it can, else the processor. It goes into a file next to the target first, which replaces the target
-    /// only when it is complete.
+    /// Writes this many pictures a second instead of the film's own frame rate. Only
+    /// this export; the film keeps its rate.
+    pub fn with_frame_rate(mut self, rate: FrameRate) -> ExportJob {
+        self.frame_rate = rate;
+        self
+    }
+
+    /// Writes the film as the preset and codec say, at the film's frame rate unless
+    /// another was chosen, with AAC sound, in full quality. The graphics card encodes where
+    /// it can, else the processor. It goes into a file next to the target first, which
+    /// replaces the target only when it is complete.
     ///
     /// `progress` is told the finished share, from 0 to 1. Setting `cancel` stops the export.
     pub fn run(

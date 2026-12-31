@@ -1,5 +1,6 @@
 //! The dialog before an export: the preset, with what it is for and about how large the file
-//! gets, and under "Advanced" the codec.
+//! gets, and under "Advanced" the codec
+//! and the frame rate.
 
 use crate::view::chooser;
 use editor::{AspectRatio, Codec, FrameRate, Preset, Size, writable_codecs};
@@ -14,6 +15,7 @@ use std::time::Duration;
 pub struct Chosen {
     pub preset: Preset,
     pub codec: Codec,
+    pub frame_rate: FrameRate,
 }
 
 pub struct ExportDialog {
@@ -23,6 +25,7 @@ pub struct ExportDialog {
     codecs: Vec<Codec>,
     advanced: bool,
     aspect_ratio: AspectRatio,
+    /// The film's own at first; choosing another does not change the film.
     frame_rate: FrameRate,
     length: Duration,
 }
@@ -141,6 +144,24 @@ impl ExportDialog {
                 }))
         });
         let choices: Vec<_> = choices.collect();
+        let rates = [FrameRate::Thirty, FrameRate::Sixty].map(|rate| {
+            let (id, name) = match rate {
+                FrameRate::Thirty => ("rate-30", t!("rate_30")),
+                FrameRate::Sixty => ("rate-60", t!("rate_60")),
+            };
+            chooser(id, self.frame_rate == rate)
+                .label(name.into_owned())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.frame_rate = rate;
+                    cx.notify();
+                }))
+        });
+        let muted = |text: std::borrow::Cow<'_, str>| {
+            div()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(text.into_owned())
+        };
         let hint = match self.codec {
             Codec::H264 => t!("codec_h264_hint"),
             Codec::Hevc => t!("codec_hevc_hint"),
@@ -151,12 +172,9 @@ impl ExportDialog {
             .flex_col()
             .gap_2()
             .child(div().flex().gap_2().children(choices))
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(hint.into_owned()),
-            )
+            .child(muted(hint))
+            .child(div().flex().gap_2().mt_2().children(rates))
+            .child(muted(t!("rate_hint")))
     }
 }
 
@@ -198,6 +216,7 @@ impl Render for ExportDialog {
                 cx.emit(Chosen {
                     preset: this.preset,
                     codec: this.codec,
+                    frame_rate: this.frame_rate,
                 });
             }));
         div()

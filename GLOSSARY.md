@@ -9,7 +9,7 @@ The result that a project produces and that gets exported.
 _Avoid_: Movie, sequence
 
 **Frame rate**:
-How many pictures a second of the film has: 30 or 60, selected by its first video. The preview always shows 30.
+How many pictures a second of the film has: 30 or 60, selected by its first video. An export can be given the other one, which leaves the film as it is. The preview always shows 30.
 _Avoid_: FPS, refresh rate
 
 **Project**:

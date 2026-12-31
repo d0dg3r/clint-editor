@@ -35,8 +35,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, Film, Item, Layout, PREVIEW_RATE, Preset, ProjectError,
-    RecentProject, SaveState, SaveStatus, SoundId,
+    Codec, Edit, Editor, ExportJob, Film, FrameRate, Item, Layout, PREVIEW_RATE, Preset,
+    ProjectError, RecentProject, SaveState, SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -168,6 +168,7 @@ enum Action {
         target: PathBuf,
         preset: Preset,
         codec: Codec,
+        frame_rate: FrameRate,
     },
     Relocate {
         from: PathBuf,
@@ -1059,7 +1060,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let &export_dialog::Chosen { preset, codec } = chosen;
+        let &export_dialog::Chosen {
+            preset,
+            codec,
+            frame_rate,
+        } = chosen;
         let name = self.project.name.clone();
         let target = export::choose_target(
             &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
@@ -1072,6 +1077,7 @@ impl MainView {
                     target,
                     preset,
                     codec,
+                    frame_rate,
                 }))
             },
             window,
@@ -1485,8 +1491,13 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             target,
             preset,
             codec,
+            frame_rate,
         } => {
-            let job = editor.export(&target).with_preset(preset).with_codec(codec);
+            let job = editor
+                .export(&target)
+                .with_preset(preset)
+                .with_codec(codec)
+                .with_frame_rate(frame_rate);
             outcome.export = Some((job, target));
             Ok(())
         }
