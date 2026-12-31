@@ -22,6 +22,10 @@ struct Layer {
     opacity: f32,
     // Whether the fourth plane says how opaque the picture is.
     alpha: u32,
+    // 0 for an ordinary picture, 1 for HLG, 2 for PQ.
+    hdr: u32,
+    // For HDR: turns the two bytes of a sample into its value in 10 bits.
+    ten_bit: f32,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -51,19 +55,123 @@ fn corner(@builtin(vertex_index) index: u32) -> Corner {
     return Corner(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv, shown);
 }
 
-// The colour of the source at a place.
-fn source(uv: vec2f) -> vec3f {
-    let y = (textureSampleLevel(plane_y, samp, uv, 0.0).r - layer.range.x) * layer.range.y;
-    let first = textureSampleLevel(plane_u, samp, uv, 0.0);
-    let second = textureSampleLevel(plane_v, samp, uv, 0.0).r;
-    let u = (first.r - layer.range.z) * layer.range.w;
-    let v = (select(second, first.g, layer.interleaved == 1u) - layer.range.z) * layer.range.w;
+// Red, green and blue of luma and chroma in the range 0 to 1 and -0.5 to 0.5.
+fn from_yuv(y: f32, u: f32, v: f32) -> vec3f {
     let rgb = vec3f(
         y + layer.matrix.x * v,
         y - layer.matrix.y * u - layer.matrix.z * v,
         y + layer.matrix.w * u,
     );
     return clamp(rgb, vec3f(0.0), vec3f(1.0));
+}
+
+// The colour of the source at a place.
+fn source(uv: vec2f) -> vec3f {
+    if layer.hdr != 0u {
+        return hdr_source(uv);
+    }
+    let y = (textureSampleLevel(plane_y, samp, uv, 0.0).r - layer.range.x) * layer.range.y;
+    let first = textureSampleLevel(plane_u, samp, uv, 0.0);
+    let second = textureSampleLevel(plane_v, samp, uv, 0.0).r;
+    let u = (first.r - layer.range.z) * layer.range.w;
+    let v = (select(second, first.g, layer.interleaved == 1u) - layer.range.z) * layer.range.w;
+    return from_yuv(y, u, v);
+}
+
+// The bytes of an HDR plane at a place, filtered linearly as the sampler does it. Each
+// byte is weighted alike, so putting them together afterwards gives the filtered sample.
+fn bytes(plane: texture_2d<f32>, uv: vec2f) -> vec4f {
+    let size = vec2i(textureDimensions(plane));
+    let at = uv * vec2f(size) - 0.5;
+    let low = vec2i(floor(at));
+    let part = at - floor(at);
+    let last = size - 1;
+    let top_left = textureLoad(plane, clamp(low, vec2i(0), last), 0);
+    let top_right = textureLoad(plane, clamp(low + vec2i(1, 0), vec2i(0), last), 0);
+    let bottom_left = textureLoad(plane, clamp(low + vec2i(0, 1), vec2i(0), last), 0);
+    let bottom_right = textureLoad(plane, clamp(low + vec2i(1, 1), vec2i(0), last), 0);
+    let top = mix(top_left, top_right, part.x);
+    let bottom = mix(bottom_left, bottom_right, part.x);
+    return mix(top, bottom, part.y) * 255.0;
+}
+
+// The sample of two bytes, the lower one first, as a 10-bit value.
+fn ten_bit(low: f32, high: f32) -> f32 {
+    return (low + high * 256.0) * layer.ten_bit;
+}
+
+fn hdr_source(uv: vec2f) -> vec3f {
+    let luma_bytes = bytes(plane_y, uv);
+    let first = bytes(plane_u, uv);
+    var second: vec2f;
+    if layer.interleaved == 1u {
+        second = first.ba;
+    } else {
+        second = bytes(plane_v, uv).rg;
+    }
+    let y = (ten_bit(luma_bytes.r, luma_bytes.g) - layer.range.x) * layer.range.y;
+    let u = (ten_bit(first.r, first.g) - layer.range.z) * layer.range.w;
+    let v = (ten_bit(second.x, second.y) - layer.range.z) * layer.range.w;
+    return ordinary(from_yuv(y, u, v));
+}
+
+// The light in cd/m² that a screen is to give for a PQ signal (ITU-R BT.2100).
+fn pq_light(signal: vec3f) -> vec3f {
+    let m1 = 2610.0 / 16384.0;
+    let m2 = 2523.0 / 4096.0 * 128.0;
+    let c1 = 3424.0 / 4096.0;
+    let c2 = 2413.0 / 128.0;
+    let c3 = 2392.0 / 128.0;
+    let power = pow(signal, vec3f(1.0 / m2));
+    return 10000.0 * pow(max(power - c1, vec3f(0.0)) / (c2 - c3 * power), vec3f(1.0 / m1));
+}
+
+// The same for an HLG signal, on a screen of 1000 cd/m² (ITU-R BT.2100).
+fn hlg_light(signal: vec3f) -> vec3f {
+    let a = 0.17883277;
+    let b = 0.28466892;
+    let c = 0.55991073;
+    let scene = select(
+        signal * signal / 3.0,
+        (exp((signal - c) / a) + b) / 12.0,
+        signal > vec3f(0.5),
+    );
+    let luminance = dot(scene, vec3f(0.2627, 0.6780, 0.0593));
+    return 1000.0 * pow(max(luminance, 1e-6), 0.2) * scene;
+}
+
+// An HDR signal as an ordinary screen shows it.
+fn ordinary(signal: vec3f) -> vec3f {
+    var light: vec3f;
+    if layer.hdr == 2u {
+        light = pq_light(signal);
+    } else {
+        light = hlg_light(signal);
+    }
+    // The reference white of 203 cd/m² (ITU-R BT.2408) is 1 from here on.
+    light /= 203.0;
+    // From the primaries of BT.2020 to those of BT.709 (ITU-R BT.2407).
+    var rgb = max(
+        vec3f(
+            dot(light, vec3f(1.6605, -0.5876, -0.0728)),
+            dot(light, vec3f(-0.1246, 1.1329, -0.0083)),
+            dot(light, vec3f(-0.0182, -0.1006, 1.1187)),
+        ),
+        vec3f(0.0),
+    );
+    // Highlights are rolled off: up to the knee light stays as it is, above it the
+    // brightest channel approaches 1 and reaches it at the brightest a signal can say.
+    // All three are scaled alike, so that the colour keeps its hue.
+    let knee = 0.7;
+    let peak = max(rgb.r, max(rgb.g, rgb.b));
+    if peak > knee {
+        let over = (peak - knee) / (1.0 - knee);
+        let end = (10000.0 / 203.0 - knee) / (1.0 - knee);
+        let rolled = knee + (1.0 - knee) * over * (1.0 + over / (end * end)) / (1.0 + over);
+        rgb *= rolled / peak;
+    }
+    // Encoded for a screen with a gamma of 2.4 (ITU-R BT.1886).
+    return pow(min(rgb, vec3f(1.0)), vec3f(1.0 / 2.4));
 }
 
 // The source averaged over a disc. The radius is a share of the picture's height, so that
@@ -185,7 +293,12 @@ fn colour(in: Corner) -> @location(0) vec4f {
     }
     var opacity = layer.opacity;
     if layer.alpha == 1u {
-        opacity *= textureSampleLevel(plane_a, samp, in.uv, 0.0).r;
+        if layer.hdr != 0u {
+            let alpha = bytes(plane_a, in.uv);
+            opacity *= ten_bit(alpha.r, alpha.g) / 1023.0;
+        } else {
+            opacity *= textureSampleLevel(plane_a, samp, in.uv, 0.0).r;
+        }
     }
     // Colours multiplied by alpha, as the blending expects them.
     return vec4f(clamp(rgb, vec3f(0.0), vec3f(1.0)) * opacity, opacity);
