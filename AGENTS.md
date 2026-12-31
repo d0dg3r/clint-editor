@@ -47,7 +47,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 - A clip's `ClipKind` says what it is made of; only videos and photos have a source file (`source()` is an `Option`). Photos open as a `Video` of one picture, so everything that reads pictures serves both.
 - The film has no fixed size, only an `AspectRatio` (`Layout::aspect_ratio`, rules in `framing.rs`). Whoever renders names the size, such as `aspect_ratio.size(1080)`; the renderer places each clip into that frame by its `Borders` and rotation, so another export shape needs nothing but another size.
 - Files from the user are added with `Editor::add_files` or `add_sounds` (`import.rs`), which name each one they refuse.
-- New field in the project file: add it in `project.rs` with `#[serde(default)]`, so older files open. `VERSION` in `project_file.rs` stays 1 until version 1 is released; after that, raise it whenever what is written changes, because an older app would drop the new part on its next save.
+- New field in the project file: add it in `project.rs` with `#[serde(default)]`, so older files open. Raise `VERSION` in `project_file.rs` whenever what is written changes, because an older app would drop the new part on its next save.
 - A failing graphics card must give an error, never a panic; `Editor::inject_graphics_fault` makes it fail for a test.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
 - `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English (`tests/strings.rs` checks it); editor errors become sentences in `messages.rs`.
