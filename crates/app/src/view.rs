@@ -67,7 +67,8 @@ const MARGIN: Pixels = px(12.);
 /// A narrower window has no room for words beside playback.
 const NARROW: Pixels = px(700.);
 /// A narrower window has no room for words on every button that adds something.
-const ADD_ROOM: Pixels = px(1000.);
+/// The default window has it, also in German.
+const ADD_ROOM: Pixels = px(1100.);
 
 pub struct MainView {
     /// The MCP server of this window, while the person has turned MCP on. Dropped before
@@ -1164,18 +1165,19 @@ impl MainView {
                 button.label(label.into_owned())
             }
         };
+        // Its full name is too long for the button.
+        let (comment_label, comment_tooltip) = if self.recording.is_some() {
+            (t!("stop"), t!("stop_recording"))
+        } else {
+            (t!("comment"), t!("record_comment"))
+        };
         let media = add("add-media", IconName::ImagePlus, t!("add_media"))
             .loading(self.busy)
             .on_click(cx.listener(|this, _, window, cx| this.choose_media(window, cx)));
         let sound = add("add-sound", IconName::Music, t!("add_sound"))
             .on_click(cx.listener(|this, _, window, cx| this.choose_sounds(window, cx)));
-        let recording = self.recording.is_some();
-        let comment_label = if recording {
-            t!("stop_recording")
-        } else {
-            t!("record_comment")
-        };
         let comment = add("record-comment", IconName::Mic, comment_label)
+            .tooltip(comment_tooltip.into_owned())
             .disabled(self.busy || self.editor.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.toggle_recording(window, cx)));
         let title_card = add("add-title-card", IconName::Captions, t!("add_title_card"))
@@ -1213,7 +1215,13 @@ impl MainView {
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .map(|header| {
+                if width < NARROW {
+                    header.gap_1()
+                } else {
+                    header.gap_2()
+                }
+            })
             .child(media)
             .child(sound)
             .child(comment)

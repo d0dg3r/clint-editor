@@ -13,6 +13,12 @@ add_sound:
 record_comment:
   en: Record comment
   de: Kommentar aufnehmen
+comment:
+  en: Comment
+  de: Kommentar
+stop:
+  en: Stop
+  de: Beenden
 stop_recording:
   en: Stop recording
   de: Aufnahme beenden
