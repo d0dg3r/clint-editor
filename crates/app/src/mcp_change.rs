@@ -18,7 +18,7 @@ use std::time::Duration;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct ChangeRequest {
-    /// What to do, such as `add_text`, `delete` or `split`.
+    /// What to do, such as `add_text`, `delete`, `duplicate` or `split`.
     pub kind: String,
     pub path: Option<String>,
     pub at_ms: Option<u64>,
@@ -210,6 +210,9 @@ pub fn edit_of(
             to: to_time(request)?,
         }),
         "split" => Ok(Edit::Split { at: at(request)? }),
+        "duplicate" => Ok(Edit::Duplicate {
+            clip: clip_id(layout, need(request.clip, "clip")?)?,
+        }),
         "move_clip" => Ok(Edit::MoveClip {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             to: need(request.index, "index")?,
@@ -344,6 +347,7 @@ pub fn describe(edit: &Edit) -> String {
         Edit::Delete(item) => t!("mcp_want_delete", what = item_name(*item)),
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
+        Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
         Edit::MoveClip { .. } => t!("mcp_want_move_clip"),
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),
