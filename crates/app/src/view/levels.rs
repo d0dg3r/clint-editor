@@ -94,7 +94,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self.selection else {
+        let Some(item) = self.selection.single() else {
             return;
         };
         let Some(mut levels) = self.levels_of(item) else {
@@ -119,13 +119,17 @@ impl MainView {
     pub(super) fn sync_level_sliders(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The sliders went away while one was held.
         let held = self.level_sliders.dragged;
-        if held.is_some() && held != self.selection {
+        if held.is_some() && held != self.selection.single() {
             self.end_level_drag(window, cx);
         }
         if self.level_sliders.dragged.is_some() {
             return;
         }
-        let Some(levels) = self.selection.and_then(|item| self.levels_of(item)) else {
+        let Some(levels) = self
+            .selection
+            .single()
+            .and_then(|item| self.levels_of(item))
+        else {
             return;
         };
         for level in ALL {

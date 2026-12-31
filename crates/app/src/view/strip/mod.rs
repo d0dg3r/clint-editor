@@ -6,6 +6,7 @@ mod main_track;
 mod overlay_lanes;
 mod ruler;
 mod seams;
+mod snap;
 mod sound_lanes;
 mod text_lane;
 mod thumbnails;
@@ -14,15 +15,16 @@ mod trim_bar;
 mod viewport;
 mod waveforms;
 
+use super::selection::extending;
 use super::{MARGIN, MainView};
-use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
+use editor::{ClipId, ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use main_track::{DragClip, Landing};
+use main_track::{DragClip, Ghost, Landing};
 use overlay_lanes::{DragOverlay, HeldOverlay};
 use ruler::Scrub;
 use rust_i18n::t;
@@ -48,6 +50,8 @@ pub struct Strip {
     thumbnails: thumbnails::Cache,
     /// Where the clip being dragged would land.
     landing: Option<Landing>,
+    /// What follows the mouse in the latest drag of clips.
+    ghost: Option<WeakEntity<Ghost>>,
     waveforms: waveforms::Cache,
     /// The handle or sound held by the mouse.
     trimming: Option<Trimming>,
@@ -55,6 +59,12 @@ pub struct Strip {
     held_text: Option<HeldText>,
     /// The overlay held in its lane.
     held_overlay: Option<HeldOverlay>,
+    /// The playhead is held on the ruler.
+    on_ruler: bool,
+    /// The film time that what is dragged has snapped to.
+    snapped: Option<Duration>,
+    /// Whether Alt was held when what is dragged last moved.
+    alt: bool,
     viewport: Viewport,
     /// The playhead at the last drawing: the strip follows it when it moves.
     seen_playhead: Duration,
@@ -70,14 +80,30 @@ impl Strip {
             thumbnails: thumbnails::Cache::new(maker),
             waveforms: waveforms::Cache::new(waveforms),
             landing: None,
+            ghost: None,
             trimming: None,
             held_text: None,
             held_overlay: None,
+            on_ruler: false,
+            snapped: None,
+            alt: false,
             viewport: Viewport::default(),
             seen_playhead: Duration::ZERO,
             thumb_held: px(0.),
             width: px(0.),
         }
+    }
+
+    /// The clips that are being dragged, if any are.
+    pub(in crate::view) fn dragged_clips(&self, cx: &App) -> Option<Vec<ClipId>> {
+        let ghost = self.ghost.as_ref().and_then(WeakEntity::upgrade)?;
+        cx.has_active_drag().then(|| ghost.read(cx).clips.clone())
+    }
+
+    /// Lets go of dragged clips: they stay where they are.
+    pub(in crate::view) fn leave_clips(&mut self) {
+        self.landing = None;
+        self.ghost = None;
     }
 
     /// Holds back new pictures on the clips for a moment.
@@ -454,6 +480,7 @@ impl MainView {
         let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, width, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, window, cx);
+        let snap_line = self.snap_line(scale, cx);
         let playhead = self
             .places
             .playhead(move |time| Some(scale.x(time) - scroll));
@@ -470,7 +497,8 @@ impl MainView {
             .children(overlay_lanes)
             .children(seams)
             .child(main_track)
-            .children(sound_lanes);
+            .children(sound_lanes)
+            .children(snap_line);
         div()
             .id("strip")
             .w_full()
@@ -480,26 +508,37 @@ impl MainView {
                     this.wheel_strip(event, content, window, cx);
                 }),
             )
+            // Whatever is clicked here, the keys are the film's again, not a text field's.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+            }))
             // A click beside the clips ends the selection.
-            .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                // A Ctrl+click that missed takes nothing away.
+                if !extending(event.modifiers()) {
+                    this.select(None, cx);
+                }
+            }))
             .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Scrub>, _, cx| {
-                    let x = event.event.position.x - event.bounds.left();
-                    let time = scale.time(x + this.strip.viewport.scroll);
-                    this.scrub_to(time, cx);
+                cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
+                    // Escape may have let go of it.
+                    if this.strip.on_ruler {
+                        let x = event.event.position.x - event.bounds.left();
+                        let time = scale.time(x + this.strip.viewport.scroll);
+                        this.scrub_ruler(time, scale, window, cx);
+                    }
                 }),
             )
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DragClip>, _, cx| {
                     let inside = event.bounds.contains(&event.event.position);
-                    let dragged = event.drag(cx).id;
-                    this.strip.landing = inside
-                        .then(|| {
-                            let x = event.event.position.x - event.bounds.left();
-                            let time = scale.time(x + this.strip.viewport.scroll);
-                            Landing::at(&this.layout, dragged, time)
-                        })
-                        .flatten();
+                    let dragged = event.drag(cx);
+                    let (moving, pressed) = (dragged.moving.clone(), dragged.id);
+                    this.strip.landing = moving.filter(|_| inside).and_then(|moving| {
+                        let x = event.event.position.x - event.bounds.left();
+                        let time = scale.time(x + this.strip.viewport.scroll);
+                        Landing::at(&this.layout, &moving, pressed, time)
+                    });
                     cx.notify();
                 }),
             )
@@ -514,17 +553,21 @@ impl MainView {
                 },
             ))
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
+                let Some(moving) = dragged.moving.clone() else {
+                    this.message = Some(t!("move_only_clips").into_owned());
+                    cx.notify();
+                    return;
+                };
                 if let Some(landing) = this.strip.landing.take() {
-                    this.selection = Some(Item::Clip(dragged.id));
-                    let to = landing.index;
-                    this.apply(
-                        editor::Edit::MoveClip {
-                            clip: dragged.id,
-                            to,
-                        },
-                        window,
-                        cx,
-                    );
+                    // A drag of a selected clip keeps the selection.
+                    if !this.selection.contains(Item::Clip(dragged.id)) {
+                        this.selection.set(Some(Item::Clip(dragged.id)));
+                    }
+                    let edit = editor::Edit::MoveClips {
+                        clips: moving,
+                        to: landing.index,
+                    };
+                    this.apply(edit, window, cx);
                 }
             }))
             .relative()

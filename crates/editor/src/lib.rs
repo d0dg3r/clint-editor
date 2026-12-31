@@ -25,6 +25,7 @@ mod recordings;
 mod render;
 mod run;
 mod saver;
+mod snap;
 mod sounds;
 mod speed;
 mod text;
@@ -140,8 +141,10 @@ pub enum Edit {
     RaiseOverlay { overlay: OverlayId },
     /// Puts an overlay behind the previous one that shares time with it.
     LowerOverlay { overlay: OverlayId },
-    /// Removes something from the film. Clips behind a deleted clip close up.
-    Delete(Item),
+    /// Removes things from the film, as one step. Clips behind a deleted clip close up.
+    /// What goes with a deleted clip, or is named twice, may be named as well. If one of
+    /// them is not in the film, none is removed.
+    Delete(Vec<Item>),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
     /// the start of its source, where that end lies afterwards. It stays within the source
     /// and leaves a clip that can still be seen.
@@ -152,12 +155,22 @@ pub enum Edit {
     },
     /// Cuts the clip shown at a film time in two. The second part is what the edit adds.
     Split { at: Duration },
-    /// Puts a copy of a clip directly behind it, with copies of everything attached to it.
-    /// The copy is what the edit adds. A transition behind the clip is behind the copy
-    /// afterwards.
-    Duplicate { clip: ClipId },
-    /// Gives a clip another place on the main track: the index it has afterwards.
-    MoveClip { clip: ClipId, to: usize },
+    /// Puts copies of clips behind the last of them, in their order, with copies of
+    /// everything attached to them. A clip may be named twice. If one of them is not in the
+    /// film, nothing changes. The first copy is what the edit adds. A transition behind the
+    /// last clip is behind the last copy afterwards.
+    Duplicate { clips: Vec<ClipId> },
+    /// Puts what `Editor::copy` took last into the film at a film time, as something new: a
+    /// clip behind the one shown then, with what was attached to it, anything else from
+    /// that time on. Without anything copied the film stays as it is.
+    Paste { at: Duration },
+    /// Copies something and pastes it at a film time in one step, as `Paste` would, and
+    /// leaves what was copied before alone. `items` are what `Editor::copy` takes.
+    CopyTo { items: Vec<Item>, at: Duration },
+    /// Moves clips so that they stand together, in the order they had. `to` is the index
+    /// the first of them has afterwards, which is the number of other clips before them. A
+    /// clip may be named twice. If one of them is not in the film, none moves.
+    MoveClips { clips: Vec<ClipId>, to: usize },
     /// Gives a clip a picture effect, or takes it away.
     SetEffect {
         clip: ClipId,
@@ -303,6 +316,10 @@ fn silent(path: &Path, length: Duration) -> bool {
 /// A film being edited.
 pub struct Editor {
     project: Project,
+    /// What `copy` took last, on its own: it outlives the originals and their project.
+    copied: Option<Project>,
+    /// The `project_number` it was taken from.
+    copied_from: u64,
     history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
@@ -364,6 +381,8 @@ impl Editor {
         };
         Ok(Editor {
             project: Project::default(),
+            copied: None,
+            copied_from: 0,
             history: History::default(),
             file: None,
             data_folder: None,
@@ -398,6 +417,20 @@ impl Editor {
         Ok(added)
     }
 
+    /// Keeps things of the film for `Edit::Paste`, as they are now: nothing that happens
+    /// to the film afterwards changes them. They are several clips, which keep the order of
+    /// the film and may be named twice, or one text, sound or overlay. `false`, and what
+    /// was kept before stays, for anything else and if one of them is not in the film.
+    pub fn copy(&mut self, items: &[Item]) -> bool {
+        let copied = self.project.copy_of(items);
+        let done = copied.is_some();
+        if done {
+            self.copied = copied;
+            self.copied_from = self.project_number;
+        }
+        done
+    }
+
     /// All edits until `end_step` are undone as one: use it for one movement of the mouse,
     /// such as dragging a slider. Calling it again within the step changes nothing.
     pub fn begin_step(&mut self) {
@@ -406,6 +439,52 @@ impl Editor {
 
     pub fn end_step(&mut self) {
         self.history.end(&self.project);
+    }
+
+    /// Takes back the edits since `begin_step`, for a drag that is given up: nothing of
+    /// them is left to undo or redo. Nothing happens outside a step.
+    pub fn cancel_step(&mut self) {
+        if self.history.cancel(&mut self.project) {
+            self.changed();
+        }
+    }
+
+    /// Whether `edit` could be carried out now, tried on a copy of the project: the film,
+    /// undo and what was copied stay as they are. Of an edit that reads files only what is
+    /// known without reading them is looked at, so that one may still fail.
+    pub fn check(&mut self, edit: &Edit) -> Result<(), EditError> {
+        let mut trial = self.project.clone();
+        let has_clip = |at| trial.layout().clip_at(at).is_some();
+        match edit {
+            Edit::AddOverlay { .. } if trial.layout().clips.is_empty() => Err(EditError::NoClip),
+            Edit::AddComment { at, .. } if !has_clip(*at) => Err(EditError::NoClip),
+            Edit::AddMedia(_)
+            | Edit::InsertMedia { .. }
+            | Edit::AddSound { .. }
+            | Edit::AddComment { .. }
+            | Edit::AddOverlay { .. }
+            | Edit::RecogniseComment { .. }
+            | Edit::Relocate { .. } => Ok(()),
+            // Both would keep a recording of what they paste.
+            Edit::Paste { at } => match &self.copied {
+                Some(copied) => {
+                    let at_home = self.copied_from == self.project_number;
+                    trial.paste(copied, *at, None, at_home).map(drop)
+                }
+                None => Ok(()),
+            },
+            Edit::CopyTo { items, at } => {
+                let copied = trial.copy_of(items).ok_or(EditError::Gone)?;
+                trial.paste(&copied, *at, None, true).map(drop)
+            }
+            // The others change the project alone: carried out on the copy.
+            _ => {
+                std::mem::swap(&mut self.project, &mut trial);
+                let result = self.carry_out(edit.clone());
+                self.project = trial;
+                result.map(drop)
+            }
+        }
     }
 
     pub fn can_undo(&self) -> bool {
@@ -474,8 +553,8 @@ impl Editor {
                 self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
                 Ok(None)
             }
-            Edit::Delete(Item::Clip(clip)) => {
-                self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+            Edit::Delete(items) => {
+                self.delete(items)?;
                 Ok(None)
             }
             Edit::AddText { at, text } => {
@@ -488,10 +567,6 @@ impl Editor {
             }
             Edit::MoveText { text, to } => {
                 self.project.move_text(text, to).ok_or(EditError::Gone)?;
-                Ok(None)
-            }
-            Edit::Delete(Item::Text(text)) => {
-                self.project.delete_text(text).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::AddOverlay { path, at } => {
@@ -538,12 +613,6 @@ impl Editor {
                     .ok_or(EditError::Gone)?;
                 Ok(None)
             }
-            Edit::Delete(Item::Overlay(overlay)) => {
-                self.project
-                    .delete_overlay(overlay)
-                    .ok_or(EditError::Gone)?;
-                Ok(None)
-            }
             Edit::AddSound { path, at } => {
                 let (path, length) = self.import_sound(&path)?;
                 let id = self.project.add_sound(path, length, at);
@@ -572,20 +641,12 @@ impl Editor {
                 }
                 Ok(None)
             }
-            Edit::Delete(Item::Sound(sound)) => {
-                self.project.delete_sound(sound).ok_or(EditError::Gone)?;
-                Ok(None)
-            }
             Edit::SetTransition { clip, transition } => {
                 self.project.set_transition(clip, transition)?;
                 Ok(None)
             }
             Edit::SetTransitionKind { clip, kind } => {
                 self.project.set_transition_kind(clip, kind)?;
-                Ok(None)
-            }
-            Edit::Delete(Item::Transition(clip)) => {
-                self.project.set_transition(clip, None)?;
                 Ok(None)
             }
             Edit::PinSound { sound, pinned } => {
@@ -618,12 +679,24 @@ impl Editor {
                 let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
                 Ok(Some(Item::Clip(id)))
             }
-            Edit::Duplicate { clip } => {
-                let id = self.project.duplicate_clip(clip).ok_or(EditError::Gone)?;
-                Ok(Some(Item::Clip(id)))
+            Edit::Duplicate { clips } => {
+                let id = self.project.duplicate_clips(&clips);
+                Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
             }
-            Edit::MoveClip { clip, to } => {
-                self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
+            Edit::Paste { at } => match self.copied.clone() {
+                // Names of sounds mean nothing in another project.
+                Some(copied) => {
+                    let at_home = self.copied_from == self.project_number;
+                    self.paste(copied, at, at_home)
+                }
+                None => Ok(None),
+            },
+            Edit::CopyTo { items, at } => {
+                let copied = self.project.copy_of(&items);
+                self.paste(copied.ok_or(EditError::Gone)?, at, true)
+            }
+            Edit::MoveClips { clips, to } => {
+                self.project.move_clips(&clips, to).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::SetEffect { clip, effect } => {
@@ -640,6 +713,59 @@ impl Editor {
                 Ok(None)
             }
         }
+    }
+
+    /// `at_home` says that `copied` was taken from the open project.
+    fn paste(
+        &mut self,
+        mut copied: Project,
+        at: Duration,
+        at_home: bool,
+    ) -> Result<Option<Item>, EditError> {
+        // Tried out first: a paste that is refused must not leave a recording behind.
+        self.project.clone().paste(&copied, at, None, at_home)?;
+        // A recording may come from another project, whose folder this one is not to
+        // depend on. One that cannot be copied stays where it is.
+        for recording in copied.comment_sources() {
+            if let Ok(kept) = self.keep_recording(recording.clone()) {
+                copied.relocate_sounds(&recording, &kept);
+            }
+        }
+        // For the frame rate, if it comes with the film's first video.
+        let video = copied
+            .videos()
+            .find_map(|source| self.open_video(source).ok());
+        let video_rate = video.map(|video| video.pictures_per_second());
+        let added = self.project.paste(&copied, at, video_rate, at_home)?;
+        // The originals may be new to this project.
+        self.find_sources();
+        Ok(Some(added))
+    }
+
+    fn delete(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
+        // What goes with a clip has to go before it, or it would be gone already.
+        items.sort_by_key(|item| matches!(item, Item::Clip(_)));
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(*item));
+        let before = self.project.clone();
+        for item in items {
+            if let Err(error) = self.delete_one(item) {
+                self.project = before;
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_one(&mut self, item: Item) -> Result<(), EditError> {
+        match item {
+            Item::Clip(clip) => self.project.delete_clip(clip),
+            Item::Text(text) => self.project.delete_text(text),
+            Item::Overlay(overlay) => self.project.delete_overlay(overlay),
+            Item::Sound(sound) => self.project.delete_sound(sound),
+            Item::Transition(clip) => self.project.delete_transition(clip),
+        }
+        .ok_or(EditError::Gone)
     }
 
     /// Makes a clip of a file, which `place` puts on the main track.
@@ -771,6 +897,9 @@ impl Editor {
         });
         self.project.relocate(from, to, shape);
         self.history.relocate(from, to, shape);
+        if let Some(copied) = &mut self.copied {
+            copied.relocate(from, to, shape);
+        }
     }
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {

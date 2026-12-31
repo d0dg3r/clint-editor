@@ -92,7 +92,7 @@ impl MainView {
     }
 
     pub(super) fn selected_card(&self) -> Option<(&PlacedClip, &TitleCard)> {
-        let Some(editor::Item::Clip(id)) = self.selection else {
+        let Some(editor::Item::Clip(id)) = self.selection.single() else {
             return None;
         };
         let clip = self.layout.clips.iter().find(|clip| clip.id == id)?;

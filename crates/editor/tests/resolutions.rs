@@ -156,7 +156,7 @@ fn texts_and_overlays_lie_in_the_same_places_in_a_smaller_picture() {
             IN_PHOTO + Duration::from_secs(1),
             &format!("{style:?}"),
         );
-        editor.apply(Edit::Delete(added)).unwrap();
+        editor.apply(Edit::Delete(vec![added])).unwrap();
     }
 }
 

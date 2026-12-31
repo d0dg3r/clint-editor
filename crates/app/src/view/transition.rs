@@ -97,7 +97,7 @@ impl MainView {
                 .label(t!("transition_remove").into_owned())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let item = Item::Transition(clip);
-                    this.apply(Edit::Delete(item), window, cx);
+                    this.apply(Edit::Delete(vec![item]), window, cx);
                 }));
             sections.push(Section {
                 title: t!("length").into_owned(),
@@ -149,7 +149,7 @@ impl MainView {
     }
 
     fn drag_transition(&mut self, seconds: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::Transition(clip)) = self.selection else {
+        let Some(Item::Transition(clip)) = self.selection.single() else {
             return;
         };
         let Some(current) = self.transition_of(clip) else {
@@ -176,10 +176,10 @@ impl MainView {
     pub(super) fn sync_transition_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The slider went away while it was held.
         let held = self.transition_slider.dragged;
-        if held.is_some_and(|clip| self.selection != Some(Item::Transition(clip))) {
+        if held.is_some_and(|clip| self.selection.single() != Some(Item::Transition(clip))) {
             self.end_transition_drag(window, cx);
         }
-        let Some(Item::Transition(clip)) = self.selection else {
+        let Some(Item::Transition(clip)) = self.selection.single() else {
             return;
         };
         if self.transition_slider.dragged.is_some() {

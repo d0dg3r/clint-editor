@@ -229,7 +229,7 @@ fn one_drag_of_a_slider_is_one_step_and_a_clip_that_is_gone_has_no_look() {
     assert!(editor.redo());
     assert_eq!(editor.layout().clips[0].look.adjustments.brightness, 50);
 
-    editor.apply(Edit::Delete(Item::Clip(clip))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
     let effect = Some(Effect::Sepia);
     let result = editor.apply(Edit::SetEffect { clip, effect });
     assert_eq!(result, Err(EditError::Gone));

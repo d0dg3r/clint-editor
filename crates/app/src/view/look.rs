@@ -260,7 +260,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor::Item::Clip(id)) = self.selection else {
+        let Some(editor::Item::Clip(id)) = self.selection.single() else {
             return;
         };
         let Some(clip) = self.layout.clip(id) else {

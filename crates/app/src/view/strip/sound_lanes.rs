@@ -84,7 +84,7 @@ impl MainView {
         let left = scale.x(sound.start);
         // A long sound ends at the window's edge, and so does the handle at its end.
         let width = scale.x(sound.length).min(seen - left).max(px(6.));
-        let selected = self.selection == Some(item);
+        let selected = self.selection.contains(item);
         let color = cx.theme().primary;
         let waveform = self.strip.waveforms.get(&sound.source, cx).map(|waveform| {
             let per_pixel = scale.time(px(1.));
@@ -167,6 +167,9 @@ impl MainView {
             .child(label)
             .children(past)
             .children(handles)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(item, event, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

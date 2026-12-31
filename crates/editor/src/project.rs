@@ -365,6 +365,22 @@ impl Layout {
         self.overlays.iter().find(|overlay| overlay.id == id)
     }
 
+    /// The clips that `items` stand for, in the order of the film, if they stand for
+    /// clips: every one of them is a clip, or goes with one that is among them, as what is
+    /// attached to it and the transition behind it do. `None` if anything else is among
+    /// them, so that nothing acts on a part of them alone.
+    pub fn clips_carrying(&self, items: &[Item]) -> Option<Vec<ClipId>> {
+        let clips: Vec<ClipId> = (self.clips.iter().map(|clip| clip.id))
+            .filter(|&id| items.contains(&Item::Clip(id)))
+            .collect();
+        let attached: Vec<Item> = clips.iter().flat_map(|&id| self.anchored_to(id)).collect();
+        let carried = |item: &Item| match *item {
+            Item::Clip(id) | Item::Transition(id) => clips.contains(&id),
+            other => attached.contains(&other),
+        };
+        (!clips.is_empty() && items.iter().all(carried)).then_some(clips)
+    }
+
     /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
         let texts = self.texts.iter().filter(|text| text.clip == clip);
@@ -417,12 +433,17 @@ impl Project {
         kind: ClipKind,
         length: Duration,
     ) -> ClipId {
+        let at = self.index_behind(playhead);
+        self.insert_clip(at, kind, length)
+    }
+
+    /// The index behind the clip at the playhead, the end if the playhead is past it.
+    fn index_behind(&self, playhead: Duration) -> usize {
         let layout = self.layout();
-        let at = layout
+        layout
             .clip_at(playhead)
             .and_then(|shown| self.index_of(shown.id))
-            .map_or(self.main_track.len(), |index| index + 1);
-        self.insert_clip(at, kind, length)
+            .map_or(self.main_track.len(), |index| index + 1)
     }
 
     fn insert_clip(&mut self, at: usize, kind: ClipKind, length: Duration) -> ClipId {
@@ -522,11 +543,18 @@ impl Project {
             .chain(pins)
     }
 
-    /// Copies everything that belongs to a clip for `copy`, a copy of it.
-    fn copy_anchored(&mut self, clip: ClipId, copy: ClipId) {
-        let sounds = self.copy_sounds(clip, copy);
-        self.copy_texts(clip, copy, &sounds);
-        self.copy_overlays(clip, copy);
+    /// Copies everything that belongs to clips for their copies, given as pairs of
+    /// original and copy.
+    fn copy_anchored(&mut self, copies: &[(ClipId, ClipId)]) {
+        // All sounds first: words on one clip may be taken from a comment on another.
+        let mut sounds = Vec::new();
+        for &(clip, copy) in copies {
+            sounds.extend(self.copy_sounds(clip, copy));
+        }
+        for &(clip, copy) in copies {
+            self.copy_texts(clip, copy, &sounds);
+            self.copy_overlays(clip, copy);
+        }
     }
 
     /// Removes everything that belongs to a clip.
@@ -614,19 +642,186 @@ impl Project {
         Some(id)
     }
 
-    /// Puts a copy of a clip directly behind it, with copies of what is anchored to it, and
-    /// returns the copy. `None` if there is no such clip.
-    pub(crate) fn duplicate_clip(&mut self, id: ClipId) -> Option<ClipId> {
-        let index = self.index_of(id)?;
-        let copy = self.new_name();
-        let original = &mut self.main_track[index];
-        let mut clip = original.clone();
-        clip.id = copy;
-        // It leads to the clip behind, which the copy is in front of now.
-        original.transition = None;
-        self.main_track.insert(index + 1, clip);
-        self.copy_anchored(id, copy);
-        Some(copy)
+    /// Puts copies of clips behind the last of them, in their order, with copies of what
+    /// is anchored to them, and returns the first copy. `None`, and nothing changes, if
+    /// one of them is not there.
+    pub(crate) fn duplicate_clips(&mut self, ids: &[ClipId]) -> Option<ClipId> {
+        let ids = self.in_film_order(ids)?;
+        let last = self.index_of(*ids.last()?)?;
+        let mut copies = Vec::new();
+        for (at, &id) in (last + 1..).zip(&ids) {
+            let copy = self.new_name();
+            let mut clip = self.main_track[self.index_of(id)?].clone();
+            clip.id = copy;
+            self.main_track.insert(at, clip);
+            copies.push((id, copy));
+        }
+        // It leads to the clip behind, which the copies are in front of now.
+        self.main_track[last].transition = None;
+        self.end_without_transition();
+        self.copy_anchored(&copies);
+        copies.first().map(|&(_, copy)| copy)
+    }
+
+    /// A project of nothing but `items` and what is attached to them, for `paste`: clips,
+    /// or one text, overlay or sound. `None` for anything else and for what is not there.
+    pub(crate) fn copy_of(&self, items: &[Item]) -> Option<Project> {
+        let mut copied = Project::default();
+        match *items {
+            [Item::Text(id)] => {
+                let text = self.texts.iter().find(|text| text.id() == id)?;
+                copied.texts.push(text.clone());
+            }
+            [Item::Overlay(id)] => {
+                let overlay = self.overlays.iter().find(|overlay| overlay.id() == id)?;
+                copied.overlays.push(overlay.clone());
+            }
+            [Item::Sound(id)] => {
+                let sound = self.sounds.iter().find(|sound| sound.id() == id)?;
+                copied.sounds.push(sound.clone());
+            }
+            _ => {
+                let clip = |item: &Item| match *item {
+                    Item::Clip(id) => Some(id),
+                    _ => None,
+                };
+                let clips: Option<Vec<ClipId>> = items.iter().map(clip).collect();
+                return self.copy_of_clips(&clips?);
+            }
+        }
+        self.note_comments(&mut copied);
+        Some(copied)
+    }
+
+    /// `copy_of` for clips, which keep the order of the film. `None` without clips and if
+    /// one of them is not there.
+    fn copy_of_clips(&self, ids: &[ClipId]) -> Option<Project> {
+        let ids = self.in_film_order(ids)?;
+        if ids.is_empty() {
+            return None;
+        }
+        let mut copied = Project::default();
+        let clips = self.main_track.iter().filter(|clip| ids.contains(&clip.id));
+        copied.main_track.extend(clips.cloned());
+        let goes = |anchor: Anchor| ids.contains(&anchor.clip());
+        let texts = self.texts.iter().filter(|text| goes(text.anchor));
+        copied.texts.extend(texts.cloned());
+        let overlays = self.overlays.iter().filter(|o| goes(o.anchor));
+        copied.overlays.extend(overlays.cloned());
+        let sounds = self.sounds.iter().filter(|s| s.pin.is_some_and(goes));
+        copied.sounds.extend(sounds.cloned());
+        self.note_comments(&mut copied);
+        Some(copied)
+    }
+
+    /// Older files say that of a comment only in its texts, which may stay behind.
+    fn note_comments(&self, copied: &mut Project) {
+        for sound in &mut copied.sounds {
+            sound.comment |= self.is_comment(sound.id());
+        }
+    }
+
+    /// Puts what `copy_of` took into the film as something new: clips behind the one at
+    /// the film time `at` with what was attached to them, anything else from `at` on.
+    /// Returns the first clip, or what else it was. Nothing changes if it needs a clip and
+    /// there is none. `video_rate` is that of the first video among the clips that can be
+    /// opened. With `at_home`, `copied` was taken from this project.
+    pub(crate) fn paste(
+        &mut self,
+        copied: &Project,
+        at: Duration,
+        mut video_rate: Option<f64>,
+        at_home: bool,
+    ) -> Result<Item, EditError> {
+        if !copied.main_track.is_empty() {
+            let behind = self.index_behind(at);
+            let mut copies = Vec::new();
+            for (index, original) in (behind..).zip(&copied.main_track) {
+                let id = self.new_name();
+                let clip = Clip {
+                    id,
+                    ..original.clone()
+                };
+                self.main_track.insert(index, clip);
+                if let Some(shape) = original.shape.filter(|_| original.kind.source().is_some()) {
+                    self.set_shape(id, shape);
+                }
+                // Asked while the videos behind it are not there yet.
+                if matches!(original.kind, ClipKind::Video { .. })
+                    && let Some(pictures) = video_rate.take()
+                {
+                    self.select_frame_rate_if_first_video(id, pictures);
+                }
+                copies.push((original.id, id));
+            }
+            self.end_without_transition();
+            let in_copy = |anchor: Anchor| {
+                let copy = copies
+                    .iter()
+                    .find(|(original, _)| *original == anchor.clip());
+                copy.map_or(anchor, |&(_, copy)| anchor.in_copy(copy))
+            };
+            self.add_copies(copied, in_copy, at, at_home);
+            return Ok(Item::Clip(copies[0].1));
+        }
+        // What is not a clip is alone, and gets an anchor of its own if it had one.
+        let layout = self.layout();
+        let pinned = copied.sounds.iter().any(|sound| sound.pin.is_some());
+        let anchor = if !copied.texts.is_empty() || !copied.overlays.is_empty() {
+            Some(Anchor::seen_at(&layout, at).ok_or(EditError::NoClip)?)
+        } else if pinned {
+            // As when pinning: past the end there is no clip it could start over.
+            if at >= layout.length {
+                return Err(EditError::NoClip);
+            }
+            Anchor::at(&layout, at)
+        } else {
+            None
+        };
+        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at, at_home);
+        added.ok_or(EditError::Gone)
+    }
+
+    /// Adds the texts, overlays and sounds of `copied` under new names, each anchored where
+    /// `anchored` puts its old anchor. A sound that is not pinned starts at `at`. With
+    /// `at_home`, words of this film whose sound is gone, as after cutting it, belong to
+    /// its copy. Returns one of them.
+    fn add_copies(
+        &mut self,
+        copied: &Project,
+        anchored: impl Fn(Anchor) -> Anchor,
+        at: Duration,
+        at_home: bool,
+    ) -> Option<Item> {
+        let mut added = None;
+        let mut sounds = Vec::new();
+        for sound in &copied.sounds {
+            let gone = !self.sounds.iter().any(|own| own.id() == sound.id());
+            let id = SoundId(self.new_number());
+            if at_home && gone {
+                self.hand_on_texts(sound.id(), id);
+            }
+            let pin = sound.pin.map(&anchored);
+            let copy = sound.renamed(id, pin, microsecond_from(at));
+            self.sounds.push(copy);
+            sounds.push((sound.id(), id));
+            added = Some(Item::Sound(id));
+        }
+        for text in &copied.texts {
+            let id = TextId(self.new_number());
+            // Words taken from a sound that came along belong to its copy.
+            let from_sound = text.sound_among(&sounds);
+            let copy = text.renamed(id, anchored(text.anchor), from_sound);
+            self.texts.push(copy);
+            added = Some(Item::Text(id));
+        }
+        for overlay in &copied.overlays {
+            let id = OverlayId(self.new_number());
+            let copy = overlay.renamed(id, anchored(overlay.anchor));
+            self.overlays.push(copy);
+            added = Some(Item::Overlay(id));
+        }
+        added
     }
 
     /// Whether there is nothing in the film that could be lost.
@@ -645,6 +840,14 @@ impl Project {
     /// What the film begins with.
     pub(crate) fn first_clip(&self) -> Option<&ClipKind> {
         self.main_track.first().map(|clip| &clip.kind)
+    }
+
+    /// The originals of the videos on the main track, in its order.
+    pub(crate) fn videos(&self) -> impl Iterator<Item = &Path> {
+        self.main_track.iter().filter_map(|clip| match &clip.kind {
+            ClipKind::Video { source } => Some(source.as_path()),
+            ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
+        })
     }
 
     /// The originals the film is made of.
@@ -684,6 +887,12 @@ impl Project {
         Some(())
     }
 
+    /// `None` if there is no such clip or it has no transition.
+    pub(crate) fn delete_transition(&mut self, id: ClipId) -> Option<()> {
+        let index = self.index_of(id)?;
+        self.main_track[index].transition.take().map(drop)
+    }
+
     /// Sets how long a photo or title card is shown, within `SHOWN_LENGTH`. A video's length is its own.
     pub(crate) fn set_length(&mut self, id: ClipId, length: Duration) -> Result<(), EditError> {
         let index = self.index_of(id).ok_or(EditError::Gone)?;
@@ -706,13 +915,25 @@ impl Project {
         clip.or_else(|| self.overlay_is_photo(source))
     }
 
-    /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
-    pub(crate) fn move_clip(&mut self, id: ClipId, to: usize) -> Option<()> {
-        let index = self.index_of(id)?;
-        let clip = self.main_track.remove(index);
-        self.main_track.insert(to.min(self.main_track.len()), clip);
+    /// Moves clips so that they stand together, in their order, with `to` others before
+    /// them. `None`, and nothing moves, if one of them is not there.
+    pub(crate) fn move_clips(&mut self, ids: &[ClipId], to: usize) -> Option<()> {
+        self.in_film_order(ids)?;
+        let (moved, mut others): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut self.main_track)
+            .into_iter()
+            .partition(|clip| ids.contains(&clip.id));
+        let at = to.min(others.len());
+        others.splice(at..at, moved);
+        self.main_track = others;
         self.end_without_transition();
         Some(())
+    }
+
+    /// These clips, each once, in the order of the film. `None` if one of them is not there.
+    fn in_film_order(&self, ids: &[ClipId]) -> Option<Vec<ClipId>> {
+        ids.iter().try_for_each(|&id| self.index_of(id).map(drop))?;
+        let all = self.main_track.iter().map(|clip| clip.id);
+        Some(all.filter(|id| ids.contains(id)).collect())
     }
 
     /// A clip that has become the last one loses its transition, so that it does not turn
@@ -862,6 +1083,12 @@ fn is_default<T: Default + PartialEq>(value: &T) -> bool {
 /// The finest the project file holds.
 pub(crate) fn microsecond(time: Duration) -> Duration {
     Duration::from_micros(time.as_micros() as u64)
+}
+
+/// The first whole microsecond that is not before a film time. A clip may start between
+/// two: what is placed at its start must not land in the clip before.
+pub(crate) fn microsecond_from(time: Duration) -> Duration {
+    microsecond(time + Duration::from_nanos(999))
 }
 
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.

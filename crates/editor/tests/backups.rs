@@ -28,7 +28,9 @@ fn named(test: &str) -> (PathBuf, PathBuf, Vec<PathBuf>, Editor) {
 
 fn delete_all(editor: &mut Editor) {
     while let Some(clip) = editor.layout().clips.first() {
-        editor.apply(Edit::Delete(Item::Clip(clip.id))).unwrap();
+        editor
+            .apply(Edit::Delete(vec![Item::Clip(clip.id)]))
+            .unwrap();
     }
 }
 

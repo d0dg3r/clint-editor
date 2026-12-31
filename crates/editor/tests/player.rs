@@ -405,7 +405,7 @@ fn another_project_starts_at_its_beginning() {
 fn no_picture_of_the_old_film_appears_after_a_change() {
     let (mut editor, old) = two_clips("late_picture");
     let first = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     let new = editor.film();
     let mut player = Player::new(old.clone(), SMALL);
 
@@ -449,7 +449,7 @@ fn a_film_that_did_not_change_keeps_playing() {
     assert!(player.is_playing());
 
     let first = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     assert!(player.set_film(editor.film()));
     assert!(!player.is_playing());
 }

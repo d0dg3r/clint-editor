@@ -30,6 +30,11 @@ pub struct HeldText {
 }
 
 impl super::Strip {
+    /// Whether a text or an overlay is held in its lane.
+    pub(in crate::view) fn holds_in_lane(&self) -> bool {
+        self.held_text.is_some() || self.held_overlay.is_some()
+    }
+
     /// Lets go of a text held in the lane, and says whether there was one.
     pub(in crate::view) fn release_text(&mut self) -> bool {
         self.held_text.take().is_some()
@@ -73,7 +78,7 @@ impl MainView {
         let id = text.id;
         let start = text.start;
         let width = scale.x(text.text.length).max(px(8.));
-        let selected = self.selection == Some(Item::Text(id));
+        let selected = self.selection.contains(Item::Text(id));
         let name = match text.text.words.trim().lines().next() {
             Some(line) => line.to_owned(),
             None => t!("text").into_owned(),
@@ -106,11 +111,16 @@ impl MainView {
                 })
             })
             .bg(cx.theme().primary)
+            // A thin line is marked by its colour.
+            .when(collapsed && selected, |bar| bar.bg(cx.theme().foreground))
             .text_color(cx.theme().primary_foreground)
             .text_xs()
             .cursor_grab()
             .children((!collapsed).then(|| div().px_1().truncate().child(name)))
             .children(dimmed)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(Item::Text(id), event, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -126,7 +136,6 @@ impl MainView {
                         start,
                     });
                     this.select(Some(Item::Text(id)), cx);
-                    this.show_selected_text(window, cx);
                 }),
             )
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -151,9 +160,17 @@ impl MainView {
         } else {
             held.start.saturating_sub(time)
         };
+        let Some(length) = self.selected_text().map(|text| text.text.length) else {
+            return;
+        };
+        let latest = self.latest_anchored();
+        let item = Some(Item::Text(held.id));
+        let to = self.snap(item, to, length, latest, scale, window);
         if self.selected_text().is_some_and(|text| text.start != to) {
             let edit = Edit::MoveText { text: held.id, to };
             self.adjust(edit, window, cx);
         }
+        let ends = self.selected_text().map(|text| [text.start, text.end()]);
+        self.check_snap(ends.as_ref().map_or(&[], |ends| ends), cx);
     }
 }

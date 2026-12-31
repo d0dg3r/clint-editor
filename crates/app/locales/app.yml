@@ -271,6 +271,15 @@ split:
 split_keys:
   en: Split at the playhead (S)
   de: An der Abspielposition teilen (S)
+only_clips_together:
+  en: Only clips can be copied, cut or duplicated together. Nothing was done.
+  de: Mehrere Dinge auf einmal kopieren, ausschneiden oder duplizieren geht nur mit Clips. Es wurde nichts getan.
+move_only_clips:
+  en: Only clips can be moved together. Nothing was moved.
+  de: Zusammen verschieben lassen sich nur Clips. Es wurde nichts verschoben.
+clips_count:
+  en: "%{count} clips"
+  de: "%{count} Clips"
 duplicate:
   en: Duplicate
   de: Duplizieren
@@ -289,6 +298,15 @@ deleted_with_one:
 deleted_with_many:
   en: "Clip and %{count} attached items deleted."
   de: "Clip und %{count} angeheftete Elemente gelöscht."
+deleted_several:
+  en: "%{count} items deleted."
+  de: "%{count} Elemente gelöscht."
+selected_count:
+  en: "%{count} selected"
+  de: "%{count} ausgewählt"
+all_selected:
+  en: All selected
+  de: Alle ausgewählten
 error_no_clip:
   en: There is no clip for this here. Add a video, a photo or a title card first, or choose a place within the film.
   de: Dafür gibt es hier keinen Clip. Füge zuerst ein Video, ein Foto oder eine Titelkarte hinzu, oder wähle eine Stelle im Film.
@@ -628,6 +646,9 @@ mcp_want_lower_overlay:
 mcp_want_delete:
   en: "Delete a %{what}."
   de: "%{what} löschen."
+mcp_want_delete_several:
+  en: "Delete %{count} items, along with what is attached to deleted clips."
+  de: "%{count} Elemente löschen, samt allem, was an gelöschten Clips hängt."
 mcp_want_trim:
   en: Trim a clip.
   de: Einen Clip kürzen.
@@ -637,9 +658,45 @@ mcp_want_split:
 mcp_want_duplicate:
   en: Duplicate a clip with everything attached to it.
   de: Einen Clip mit allem duplizieren, was an ihm hängt.
+mcp_want_duplicate_clips:
+  en: "Duplicate %{count} clips with everything attached to them."
+  de: "%{count} Clips mit allem duplizieren, was an ihnen hängt."
+mcp_want_paste:
+  en: Paste what was copied at %{time}.
+  de: Das Kopierte bei %{time} einfügen.
+mcp_want_copy:
+  en: "Copy something to %{time}: %{what}."
+  de: "Etwas nach %{time} kopieren: %{what}."
+mcp_want_copy_clip:
+  en: Put a copy of a clip, with everything attached to it, behind the clip at %{time}.
+  de: Eine Kopie eines Clips mit allem, was an ihm hängt, hinter den Clip bei %{time} setzen.
+mcp_want_copy_clips:
+  en: "Put copies of %{count} clips, with everything attached to them, behind the clip at %{time}."
+  de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, hinter den Clip bei %{time} setzen."
+mcp_want_copy_clip_end:
+  en: Put a copy of a clip, with everything attached to it, at the end of the film.
+  de: Eine Kopie eines Clips mit allem, was an ihm hängt, ans Ende des Films setzen.
+mcp_want_copy_clips_end:
+  en: "Put copies of %{count} clips, with everything attached to them, at the end of the film."
+  de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, ans Ende des Films setzen."
+mcp_want_move_clips:
+  en: "Move %{count} clips together, with everything attached to them, behind the clip at %{time}."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, hinter den Clip bei %{time} verschieben."
+mcp_want_move_clips_start:
+  en: "Move %{count} clips together, with everything attached to them, to the start of the film."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, an den Anfang des Films verschieben."
+mcp_want_move_clips_end:
+  en: "Move %{count} clips together, with everything attached to them, to the end of the film."
+  de: "%{count} Clips zusammen mit allem, was an ihnen hängt, ans Ende des Films verschieben."
 mcp_want_move_clip:
-  en: Move a clip.
-  de: Einen Clip verschieben.
+  en: "Move a clip behind the clip at %{time}."
+  de: "Einen Clip hinter den Clip bei %{time} verschieben."
+mcp_want_move_clip_start:
+  en: Move a clip to the start of the film.
+  de: Einen Clip an den Anfang des Films verschieben.
+mcp_want_move_clip_end:
+  en: Move a clip to the end of the film.
+  de: Einen Clip ans Ende des Films verschieben.
 mcp_want_levels:
   en: Change how loud something is.
   de: Ändern, wie laut etwas ist.
@@ -698,11 +755,11 @@ mcp_item_transition:
   en: transition
   de: einen Übergang
 mcp_tool_read_project:
-  en: Read the clips, sounds, texts and the playhead of the open project. Does not change the film.
-  de: Die Clips, Töne, Texte und die Abspielposition des offenen Projekts lesen. Ändert den Film nicht.
+  en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
+  de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.

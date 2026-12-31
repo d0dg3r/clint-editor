@@ -63,14 +63,19 @@ fn pinning_and_unpinning_do_not_move_a_sound() {
 
     // Also after it has followed its clip, and when its point is cut away.
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
     pin(&mut editor, id, false);
     assert_eq!(placed(&editor), [(None, 1000)]);
-    editor.apply(Edit::MoveClip { clip: first, to: 0 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 0,
+        })
+        .unwrap();
     assert_eq!(placed(&editor), [(None, 1000)]);
 }
 
@@ -96,14 +101,19 @@ fn a_pinned_sound_moves_with_its_clip_and_an_unpinned_one_stays() {
     side_by_side(&mut editor, &dir, 4000);
 
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
     assert_eq!(placed(&editor), [(Some(second), 1000), (None, 4000)]);
 
-    editor.apply(Edit::MoveClip { clip: first, to: 0 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 0,
+        })
+        .unwrap();
     editor
         .apply(Edit::SetLength {
             clip: first,
@@ -153,8 +163,8 @@ fn splitting_sends_a_pinned_sound_to_the_half_with_its_point() {
     assert_eq!(placed(&editor), [(Some(second), 2000), (None, 2000)]);
 
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
@@ -169,7 +179,9 @@ fn a_pinned_sound_is_deleted_with_its_clip_and_undo_restores_it() {
     let (pinned, free) = side_by_side(&mut editor, &dir, 4000);
     assert_eq!(editor.layout().anchored_to(second), [Item::Sound(pinned)]);
 
-    editor.apply(Edit::Delete(Item::Clip(second))).unwrap();
+    editor
+        .apply(Edit::Delete(vec![Item::Clip(second)]))
+        .unwrap();
     assert_eq!(placed(&editor), [(None, 4000)]);
     assert_eq!(editor.layout().sounds[0].id, free);
 
@@ -191,7 +203,12 @@ fn moving_a_pinned_sound_pins_it_to_the_clip_it_then_starts_over() {
         .unwrap();
     assert_eq!(placed(&editor), [(Some(first), 500), (None, 4000)]);
 
-    editor.apply(Edit::MoveClip { clip: first, to: 1 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 1,
+        })
+        .unwrap();
     assert_eq!(placed(&editor), [(Some(first), 3500), (None, 4000)]);
 
     // Past the end of the film it stays with the last clip, as a text does.

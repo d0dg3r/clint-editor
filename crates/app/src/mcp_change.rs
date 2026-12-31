@@ -5,12 +5,15 @@
 use crate::messages;
 use crate::transport::clock;
 use editor::{
-    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Effect, Item, Layout, Levels, OverlayId,
-    Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Editor, Effect, Item, Layout, Levels,
+    OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition,
+    TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
 use serde::Deserialize;
+use std::collections::HashSet;
+use std::hash::Hash;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -18,7 +21,10 @@ use std::time::Duration;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct ChangeRequest {
-    /// What to do, such as `add_text`, `delete`, `duplicate` or `split`.
+    /// What to do, such as `add_text`, `delete`, `duplicate` or `split`. `copy` takes
+    /// `item`, `id` and `at_ms`: a new copy of that clip behind the one shown then, of
+    /// anything else from then on. `copy`, `duplicate` and `move_clip` take `items`
+    /// instead, to act on several clips at once.
     pub kind: String,
     pub path: Option<String>,
     pub at_ms: Option<u64>,
@@ -31,6 +37,11 @@ pub struct ChangeRequest {
     pub overlay: Option<u64>,
     pub item: Option<String>,
     pub id: Option<u64>,
+    /// For `delete`: several things at once, instead of `item` and `id`. For `copy`,
+    /// `duplicate` and `move_clip`: several clips, which keep their order; what is
+    /// attached to them may be named as well. `index` of `move_clip` is the one the first
+    /// of them has afterwards.
+    pub items: Option<Vec<Named>>,
     pub edge: Option<String>,
     pub index: Option<usize>,
     pub pinned: Option<bool>,
@@ -57,14 +68,27 @@ pub struct ChangeRequest {
     pub corner: Option<String>,
 }
 
+/// One thing in the film, such as `clip` 3.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct Named {
+    pub item: String,
+    pub id: u64,
+}
+
 /// The edit this request names, and the sentence the person sees before answering.
 pub fn asked(
     request: &ChangeRequest,
-    layout: &Layout,
+    editor: &mut Editor,
     playhead: Duration,
 ) -> Result<(Edit, String), String> {
+    let layout = &editor.layout();
     let edit = edit_of(request, layout, playhead)?;
-    let consent = consent_of(request, &edit, playhead);
+    let consent = consent_of(request, &edit, layout, playhead);
+    // What would fail is refused now, with the reason, and the person is not asked.
+    editor
+        .check(&edit)
+        .map_err(|error| messages::edit(&error))?;
     Ok((edit, consent))
 }
 
@@ -203,20 +227,50 @@ pub fn edit_of(
         "lower_overlay" => Ok(Edit::LowerOverlay {
             overlay: overlay_id(layout, need(request.overlay, "overlay")?)?,
         }),
-        "delete" => Ok(Edit::Delete(item(layout, request)?)),
+        "delete" => Ok(Edit::Delete(match &request.items {
+            None => vec![item(layout, request)?],
+            Some(items) => named_items(layout, items)?,
+        })),
         "trim" => Ok(Edit::Trim {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             edge: edge(request)?,
             to: to_time(request)?,
         }),
         "split" => Ok(Edit::Split { at: at(request)? }),
+        "copy" => {
+            let items = match &request.items {
+                None => vec![item(layout, request)?],
+                Some(items) => clips_named(layout, items)?
+                    .ok_or_else(|| t!("only_clips_together").into_owned())?
+                    .into_iter()
+                    .map(Item::Clip)
+                    .collect(),
+            };
+            match items[..] {
+                [Item::Transition(_)] => Err(t!("mcp_change_unknown").into_owned()),
+                _ => Ok(Edit::CopyTo {
+                    items,
+                    at: at(request)?,
+                }),
+            }
+        }
         "duplicate" => Ok(Edit::Duplicate {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
+            clips: match &request.items {
+                None => vec![clip_id(layout, need(request.clip, "clip")?)?],
+                Some(items) => clips_named(layout, items)?
+                    .ok_or_else(|| t!("only_clips_together").into_owned())?,
+            },
         }),
-        "move_clip" => Ok(Edit::MoveClip {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
-            to: need(request.index, "index")?,
-        }),
+        "move_clip" => {
+            let clips = match &request.items {
+                None => vec![clip_id(layout, need(request.clip, "clip")?)?],
+                Some(items) => {
+                    clips_named(layout, items)?.ok_or_else(|| t!("move_only_clips").into_owned())?
+                }
+            };
+            let to = need(request.index, "index")?;
+            Ok(Edit::MoveClips { clips, to })
+        }
         "set_levels" => Ok(Edit::SetLevels {
             item: item(layout, request)?,
             levels: Levels {
@@ -302,8 +356,9 @@ pub fn edit_of(
     }
 }
 
-/// What the window shows before the person accepts or refuses.
-pub fn describe(edit: &Edit) -> String {
+/// What the window shows before the person accepts or refuses, about a film laid out as
+/// `layout`.
+fn describe(edit: &Edit, layout: &Layout) -> String {
     match edit {
         Edit::AddMedia(path) => t!("mcp_want_add_media", file = messages::file_name(path)),
         Edit::InsertMedia { path, playhead } => t!(
@@ -344,11 +399,33 @@ pub fn describe(edit: &Edit) -> String {
         Edit::MoveOverlay { to, .. } => t!("mcp_want_move_overlay", time = clock(*to)),
         Edit::RaiseOverlay { .. } => t!("mcp_want_raise_overlay"),
         Edit::LowerOverlay { .. } => t!("mcp_want_lower_overlay"),
-        Edit::Delete(item) => t!("mcp_want_delete", what = item_name(*item)),
+        Edit::Delete(items) => match items[..] {
+            [item, ..] if named_once(items) == 1 => {
+                t!("mcp_want_delete", what = item_name(item))
+            }
+            _ => t!("mcp_want_delete_several", count = named_once(items)),
+        },
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
-        Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
-        Edit::MoveClip { .. } => t!("mcp_want_move_clip"),
+        Edit::Duplicate { clips } => match named_once(clips) {
+            1 => t!("mcp_want_duplicate"),
+            count => t!("mcp_want_duplicate_clips", count = count),
+        },
+        Edit::Paste { at } => t!("mcp_want_paste", time = clock(*at)),
+        Edit::CopyTo { items, at } => match items[..] {
+            [Item::Clip(_), ..] if named_once(items) == 1 => {
+                t!("mcp_want_copy_clip", time = clock(*at))
+            }
+            [item, ..] if named_once(items) == 1 => {
+                t!("mcp_want_copy", what = item_name(item), time = clock(*at))
+            }
+            _ => t!(
+                "mcp_want_copy_clips",
+                count = named_once(items),
+                time = clock(*at)
+            ),
+        },
+        Edit::MoveClips { clips, to } => return move_consent(layout, clips, *to),
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),
         Edit::SetAdjustments { .. } => t!("mcp_want_adjustments"),
@@ -367,7 +444,12 @@ pub fn describe(edit: &Edit) -> String {
     .into_owned()
 }
 
-fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> String {
+fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: Duration) -> String {
+    if let Edit::CopyTo { items, at } = edit
+        && *at >= layout.length
+    {
+        return copy_past_the_end(layout, items, *at);
+    }
     if let Edit::AddComment { path, at } = edit {
         let named_elsewhere = request
             .at_ms
@@ -381,7 +463,58 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> Strin
             .into_owned();
         }
     }
-    describe(edit)
+    describe(edit, layout)
+}
+
+/// The consent for moving clips: it names where they go, `to` other clips being in front of
+/// them then.
+fn move_consent(layout: &Layout, clips: &[ClipId], to: usize) -> String {
+    let count = named_once(clips);
+    let others: Vec<_> = (layout.clips.iter())
+        .filter(|clip| !clips.contains(&clip.id))
+        .collect();
+    let said = match to.checked_sub(1) {
+        None if count == 1 => t!("mcp_want_move_clip_start"),
+        None => t!("mcp_want_move_clips_start", count = count),
+        Some(_) if to >= others.len() => match count {
+            1 => t!("mcp_want_move_clip_end"),
+            count => t!("mcp_want_move_clips_end", count = count),
+        },
+        // Named by a time at which the clip in front is shown.
+        Some(before) => {
+            let time = clock(others[before].start + others[before].length / 2);
+            match count {
+                1 => t!("mcp_want_move_clip", time = time),
+                count => t!("mcp_want_move_clips", count = count, time = time),
+            }
+        }
+    };
+    said.into_owned()
+}
+
+/// The consent for a copy asked for behind the end of a film: it names where the copy
+/// really goes. Clips come at the end, and so does what needs a clip; a sound that is not
+/// pinned lies where it was asked for.
+fn copy_past_the_end(layout: &Layout, items: &[Item], at: Duration) -> String {
+    match items {
+        [Item::Clip(_), ..] if named_once(items) == 1 => t!("mcp_want_copy_clip_end").into_owned(),
+        [Item::Clip(_), ..] => {
+            t!("mcp_want_copy_clips_end", count = named_once(items)).into_owned()
+        }
+        &[item, ..] => {
+            let free = matches!(item, Item::Sound(id)
+                if layout.sound(id).is_some_and(|sound| sound.clip.is_none()));
+            let at = if free { at } else { layout.length };
+            let items = items.to_vec();
+            describe(&Edit::CopyTo { items, at }, layout)
+        }
+        [] => t!("mcp_change_unknown").into_owned(),
+    }
+}
+
+/// How many different things are named.
+fn named_once<T: Eq + Hash>(named: &[T]) -> usize {
+    named.iter().collect::<HashSet<_>>().len()
 }
 
 fn item_name(item: Item) -> String {
@@ -455,14 +588,38 @@ fn overlay_id(layout: &Layout, number: u64) -> Result<OverlayId, String> {
         .ok_or_else(gone)
 }
 
+/// The things that `items` name.
+fn named_items(layout: &Layout, items: &[Named]) -> Result<Vec<Item>, String> {
+    if items.is_empty() {
+        return Err(t!("mcp_change_missing", name = "items").into_owned());
+    }
+    items
+        .iter()
+        .map(|named| named_item(layout, Some(&named.item), named.id))
+        .collect()
+}
+
+/// The clips that `items` stand for, `None` if they hold anything else.
+fn clips_named(layout: &Layout, items: &[Named]) -> Result<Option<Vec<ClipId>>, String> {
+    Ok(layout.clips_carrying(&named_items(layout, items)?))
+}
+
 fn item(layout: &Layout, request: &ChangeRequest) -> Result<Item, String> {
     let id = need(request.id, "id")?;
-    match request.item.as_deref() {
+    named_item(layout, request.item.as_deref(), id)
+}
+
+fn named_item(layout: &Layout, kind: Option<&str>, id: u64) -> Result<Item, String> {
+    match kind {
         Some("clip") => Ok(Item::Clip(clip_id(layout, id)?)),
         Some("text") => Ok(Item::Text(text_id(layout, id)?)),
         Some("sound") => Ok(Item::Sound(sound_id(layout, id)?)),
         Some("overlay") => Ok(Item::Overlay(overlay_id(layout, id)?)),
-        Some("transition") => Ok(Item::Transition(clip_id(layout, id)?)),
+        Some("transition") => {
+            let clip = clip_id(layout, id)?;
+            let placed = layout.clip(clip).and_then(|clip| clip.transition);
+            placed.map(|_| Item::Transition(clip)).ok_or_else(gone)
+        }
         _ => Err(t!("mcp_change_missing", name = "item").into_owned()),
     }
 }
@@ -568,5 +725,159 @@ fn transition_kind(name: &str) -> Result<TransitionKind, String> {
         "zoom" => Ok(TransitionKind::Zoom),
         "blur" => Ok(TransitionKind::Blur),
         _ => Err(t!("mcp_unknown_transition").into_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(json: serde_json::Value) -> ChangeRequest {
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// Two cards of three seconds with a text on the first.
+    fn film() -> Editor {
+        let mut editor = Editor::new().unwrap();
+        for at in [0, 3000] {
+            let edit = Edit::InsertTitleCard {
+                playhead: millis(at),
+                card: TitleCard::default(),
+            };
+            editor.apply(edit).unwrap();
+        }
+        let text = Text {
+            words: "Hello".into(),
+            ..Text::default()
+        };
+        let edit = Edit::AddText {
+            at: millis(1000),
+            text,
+        };
+        editor.apply(edit).unwrap();
+        editor
+    }
+
+    #[test]
+    fn a_copy_asked_for_behind_the_end_is_not_said_to_go_there() {
+        let mut editor = film();
+        let layout = editor.layout();
+        let clip = layout.clips[0].id.number();
+        let text = layout.texts[0].id.number();
+        for (item, id) in [("clip", clip), ("text", text)] {
+            let request = request(serde_json::json!({
+                "kind": "copy", "item": item, "id": id, "at_ms": 90_000,
+            }));
+
+            let (_, consent) = asked(&request, &mut editor, Duration::ZERO).unwrap();
+
+            assert!(!consent.contains(&clock(millis(90_000))), "{consent}");
+        }
+    }
+
+    #[test]
+    fn a_transition_that_is_not_there_cannot_be_named() {
+        let mut editor = film();
+        let layout = editor.layout();
+        let clip = layout.clips[0].id.number();
+        let request = request(serde_json::json!({
+            "kind": "delete",
+            "items": [
+                {"item": "transition", "id": clip},
+                {"item": "text", "id": layout.texts[0].id.number()},
+            ],
+        }));
+
+        let refused = asked(&request, &mut editor, Duration::ZERO);
+
+        assert_eq!(refused.map(|(_, consent)| consent), Err(gone()));
+    }
+
+    /// A second of silence as a WAV file of its own.
+    fn sound_file(name: &str) -> PathBuf {
+        let (rate, bytes) = (8000u32, 16000u32);
+        let mut wav = b"RIFF".to_vec();
+        wav.extend((36 + bytes).to_le_bytes());
+        wav.extend(b"WAVEfmt ");
+        wav.extend(16u32.to_le_bytes());
+        wav.extend([1u16, 1].map(u16::to_le_bytes).concat());
+        wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
+        wav.extend([2u16, 16].map(u16::to_le_bytes).concat());
+        wav.extend(b"data");
+        wav.extend(bytes.to_le_bytes());
+        wav.resize(wav.len() + bytes as usize, 0);
+        let path = std::env::temp_dir().join(format!("clint-{name}-{}.wav", std::process::id()));
+        std::fs::write(&path, wav).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_carried_out_is_refused_before_asking() {
+        let mut editor = film();
+        let path = sound_file("refused");
+        let added = editor.apply(Edit::AddSound {
+            path: path.clone(),
+            at: millis(1000),
+        });
+        let Ok(Some(Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
+        let pinned = true;
+        editor.apply(Edit::PinSound { sound, pinned }).unwrap();
+        let layout = editor.layout();
+        let clip = layout.clips[0].id.number();
+        for json in [
+            // A pinned sound has no clip to start over behind the end.
+            serde_json::json!({
+                "kind": "copy", "item": "sound", "id": sound.number(), "at_ms": 90_000,
+            }),
+            // A title card has no speed.
+            serde_json::json!({"kind": "set_speed", "clip": clip, "speed": "double"}),
+            serde_json::json!({"kind": "split", "at_ms": 90_000}),
+        ] {
+            let said = asked(&request(json.clone()), &mut editor, Duration::ZERO);
+
+            assert!(said.is_err(), "{json} would ask: {said:?}");
+        }
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn the_consent_for_moving_clips_names_where_they_go() {
+        let mut editor = film();
+        let edit = Edit::InsertTitleCard {
+            playhead: millis(3000),
+            card: TitleCard::default(),
+        };
+        editor.apply(edit).unwrap();
+        let clips: Vec<u64> = (editor.layout().clips.iter())
+            .map(|clip| clip.id.number())
+            .collect();
+        let item = |id: u64| serde_json::json!({"item": "clip", "id": id});
+        let mut consent = |json: serde_json::Value| {
+            asked(&request(json), &mut editor, Duration::ZERO)
+                .unwrap()
+                .1
+        };
+
+        for (moved, items) in [
+            ("a clip", vec![item(clips[2])]),
+            ("2 clips", vec![item(clips[1]), item(clips[2])]),
+        ] {
+            let at = |index: usize| serde_json::json!({"kind": "move_clip", "items": items, "index": index});
+            let first = consent(at(0));
+            assert!(
+                first.contains("to the start of the film"),
+                "{moved}: {first}"
+            );
+            // Behind the only clip in front, shown at 0:01.5 as things are now.
+            if items.len() == 1 {
+                let between = consent(at(1));
+                let place = format!("behind the clip at {}", clock(millis(1500)));
+                assert!(between.contains(&place), "{moved}: {between}");
+            }
+            let last = consent(at(9));
+            assert!(last.contains("to the end of the film"), "{moved}: {last}");
+        }
     }
 }

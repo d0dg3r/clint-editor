@@ -69,9 +69,9 @@ fn undo_and_redo_keep_the_new_place_of_a_relocated_file() {
     editor.open(&project).unwrap();
     // A step before the question is answered, so that the history holds the old place.
     let id = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(id))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(id)])).unwrap();
     editor.undo();
-    editor.apply(Edit::Delete(Item::Clip(id))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(id)])).unwrap();
     editor.undo();
     let relocate = Edit::Relocate {
         from: old,

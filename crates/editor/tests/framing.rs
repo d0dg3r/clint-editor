@@ -118,8 +118,10 @@ fn the_aspect_ratio_stays_with_later_clips_and_can_be_changed_at_any_time() {
 
     // What was chosen stays, also when a new film is made of the emptied project.
     let second = editor.layout().clips[1].id;
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
-    editor.apply(Edit::Delete(Item::Clip(second))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
+    editor
+        .apply(Edit::Delete(vec![Item::Clip(second)]))
+        .unwrap();
     added(&mut editor, &tall);
     assert_eq!(ratio(&editor), AspectRatio::Square);
 }
@@ -129,7 +131,7 @@ fn without_a_choice_the_first_clip_of_an_emptied_film_selects_anew() {
     let dir = common::folder("ratio_anew");
     let mut editor = Editor::new().unwrap();
     let first = added(&mut editor, &photo(&dir, 320, 180));
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
     added(&mut editor, &photo(&dir, 180, 320));
 
@@ -297,7 +299,7 @@ fn borders_are_set_per_clip_and_are_kept() {
     reopened.open(&project).unwrap();
     assert_eq!(borders(&reopened), [Borders::Crop, Borders::Blur]);
 
-    editor.apply(Edit::Delete(Item::Clip(clip))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
     let result = editor.apply(Edit::SetBorders {
         clip,
         borders: Borders::Black,

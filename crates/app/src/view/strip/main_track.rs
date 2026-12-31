@@ -24,22 +24,37 @@ fn height(window: &Window) -> Pixels {
 /// A clip being dragged to another place.
 pub struct DragClip {
     pub id: ClipId,
+    /// What moves: this clip, or all the selected ones if it is one of them. `None` if the
+    /// selection holds something that cannot move with them.
+    pub moving: Option<Vec<ClipId>>,
     name: String,
 }
 
-/// What follows the mouse while a clip is dragged.
-struct Ghost(String);
+/// What follows the mouse while a clip is dragged. It lives as long as the drag.
+pub struct Ghost {
+    name: String,
+    /// The clips the drag stands for.
+    pub clips: Vec<ClipId>,
+    /// Where in the clip it was taken, from its top left.
+    held_at: Point<Pixels>,
+}
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let label = div()
             .px_2()
             .py_1()
             .rounded_md()
             .bg(cx.theme().primary)
             .text_color(cx.theme().primary_foreground)
             .text_sm()
-            .child(self.0.clone())
+            .child(self.name.clone());
+        // This is laid where the clip would be, so the label is moved on to the mouse.
+        let beside = px(8.);
+        div()
+            .pl(self.held_at.x + beside)
+            .pt(self.held_at.y + beside)
+            .child(label)
     }
 }
 
@@ -53,10 +68,21 @@ pub struct Landing {
 }
 
 impl Landing {
-    /// Behind all the other clips whose middle lies left of the mouse.
-    pub fn at(layout: &Layout, dragged: ClipId, mouse: Duration) -> Option<Landing> {
-        let now = layout.clips.iter().position(|clip| clip.id == dragged)?;
-        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| c.id != dragged).collect();
+    /// Behind all the clips that stay whose middle lies left of the mouse. Nothing while
+    /// the mouse is still over the clip that was `pressed`: a hand that slips moves nothing.
+    pub fn at(
+        layout: &Layout,
+        moving: &[ClipId],
+        pressed: ClipId,
+        mouse: Duration,
+    ) -> Option<Landing> {
+        let held = layout.clips.iter().position(|clip| clip.id == pressed)?;
+        if drawn(layout, held).contains(&mouse) {
+            return None;
+        }
+        let moves = |clip: &PlacedClip| moving.contains(&clip.id);
+        let first = layout.clips.iter().position(moves)?;
+        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| !moves(c)).collect();
         let index = others
             .iter()
             .filter(|clip| clip.start + clip.length / 2 < mouse)
@@ -66,13 +92,24 @@ impl Landing {
             let i = layout.clips.iter().position(|clip| clip.id == id)?;
             Some(layout.clips[i].start + incoming(layout, i) / 2)
         };
-        let mark = if index == now {
-            seam(dragged)?
+        // Together already, and staying where they are.
+        let together = (layout.clips.get(first..first + moving.len()))
+            .is_some_and(|block| block.iter().all(moves));
+        let mark = if together && index == first {
+            seam(layout.clips[first].id)?
         } else {
             (others.get(index).and_then(|clip| seam(clip.id))).unwrap_or(layout.length)
         };
         Some(Landing { index, mark })
     }
+}
+
+/// The film time over which a clip is drawn: overlapping clips share their transition,
+/// each drawn up to its middle.
+fn drawn(layout: &Layout, index: usize) -> Range<Duration> {
+    let clip = &layout.clips[index];
+    let behind = clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
+    clip.start + incoming(layout, index) / 2..clip.end() - behind
 }
 
 impl MainView {
@@ -90,10 +127,8 @@ impl MainView {
             .iter()
             .enumerate()
             .map(|(index, clip)| {
-                // Overlapping clips share the transition: each is drawn up to its middle.
-                let from = clip.start + incoming(&self.layout, index) / 2;
-                let to = clip.end() - clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
-                self.clip(clip, from..to, scale, seen, window, cx)
+                let span = drawn(&self.layout, index);
+                self.clip(clip, span, scale, seen, window, cx)
             })
             .collect();
         let mark = self
@@ -145,7 +180,9 @@ impl MainView {
             scale.of_content(clip),
             window,
         );
-        let selected = self.selection == Some(Item::Clip(id));
+        let selected = self.selection.contains(Item::Clip(id));
+        // Its handles stay in sight where it alone is selected.
+        let alone = self.selection.single() == Some(Item::Clip(id));
         let label = div()
             .absolute()
             // Clear of the handle at the start.
@@ -165,6 +202,17 @@ impl MainView {
             .rounded_md()
             .border_color(cx.theme().primary)
             .border_3();
+        // A selected clip takes the other selected ones along. Kept with the drag, so that
+        // what moves stays the same if the selection ends under way.
+        let moving = if selected && !alone {
+            self.layout.clips_carrying(self.selection.items())
+        } else {
+            Some(vec![id])
+        };
+        let dragged_name = match &moving {
+            Some(clips) if clips.len() > 1 => t!("clips_count", count = clips.len()).into_owned(),
+            _ => name.clone(),
+        };
         // The handles are there on the selected clip and on the one under the mouse.
         let group = SharedString::from(format!("clip-{}", id.number()));
         let place = Place {
@@ -174,12 +222,13 @@ impl MainView {
         };
         let handles = [Edge::Start, Edge::End].map(|edge| {
             self.trim_handle(clip, edge, place, cx)
-                .when(!selected, |handle| {
+                .when(!alone, |handle| {
                     handle
                         .opacity(0.)
                         .group_hover(group.clone(), |style| style.opacity(1.))
                 })
         });
+        let view = cx.weak_entity();
         div()
             .id(("clip", id.number()))
             .group(group)
@@ -196,6 +245,9 @@ impl MainView {
             .child(label)
             .children(selected.then_some(frame))
             .children(handles)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(Item::Clip(id), event, window, cx);
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.select(Some(Item::Clip(id)), cx);
@@ -204,7 +256,10 @@ impl MainView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.select(Some(Item::Clip(id)), cx);
+                    // On a selected clip the menu is for the whole selection.
+                    if !this.selection.contains(Item::Clip(id)) {
+                        this.select(Some(Item::Clip(id)), cx);
+                    }
                     // The menu's action goes to what has the focus.
                     window.focus(&this.focus, cx);
                     NativeMenu::new()
@@ -212,9 +267,24 @@ impl MainView {
                         .show(event.position, window, cx);
                 }),
             )
-            .on_drag(DragClip { id, name }, |dragged, _, _, cx| {
-                cx.new(|_| Ghost(dragged.name.clone()))
-            })
+            .on_drag(
+                DragClip {
+                    id,
+                    moving,
+                    name: dragged_name,
+                },
+                move |dragged, held_at, _, cx| {
+                    let ghost = cx.new(|_| Ghost {
+                        name: dragged.name.clone(),
+                        clips: dragged.moving.clone().unwrap_or_else(|| vec![dragged.id]),
+                        held_at,
+                    });
+                    let held = ghost.downgrade();
+                    view.update(cx, |this, _| this.strip.ghost = Some(held))
+                        .ok();
+                    ghost
+                },
+            )
             .into_any_element()
     }
 }

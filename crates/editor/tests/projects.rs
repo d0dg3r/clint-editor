@@ -588,7 +588,7 @@ fn a_project_is_never_saved_over_a_file_it_uses() {
     editor.apply(Edit::AddMedia(red.clone())).unwrap();
     let second = editor.apply(Edit::AddMedia(blue.clone())).unwrap().unwrap();
     // Undo would bring a deleted clip back, so its file counts too.
-    editor.apply(Edit::Delete(second)).unwrap();
+    editor.apply(Edit::Delete(vec![second])).unwrap();
 
     for original in [&red, &blue] {
         let before = std::fs::read(original).unwrap();
@@ -650,7 +650,7 @@ fn an_empty_film_can_be_left_although_it_was_not_saved() {
     let mut editor = started(&data);
     block_saving(&data);
     let card = editor.apply(title_card()).unwrap().unwrap();
-    editor.apply(Edit::Delete(card)).unwrap();
+    editor.apply(Edit::Delete(vec![card])).unwrap();
 
     assert_eq!(editor.finish_saving(), Ok(()));
 }
