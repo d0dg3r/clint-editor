@@ -292,6 +292,30 @@ impl MainView {
         }
     }
 
+    /// Gives up what the mouse has dragged so far: a text, overlay, sound or edge goes back
+    /// to where it was, nothing is left to undo, and letting go of the mouse does nothing
+    /// more. `false` if dragging has changed nothing.
+    pub(super) fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A step of a slider or of typing is not the mouse's.
+        let held = self.handles.held.is_some() || self.strip.holds_in_lane();
+        if !(self.strip.drags_edge() || self.adjusting && held) {
+            return false;
+        }
+        let Some(editor) = self.editor.clone() else {
+            return false;
+        };
+        self.handles.held = None;
+        self.strip.let_go();
+        self.adjusting = false;
+        lock(&editor).cancel_step();
+        self.film_changed(window, cx);
+        // The preview may show where a text or overlay was dragged to.
+        if !self.is_playing() {
+            self.set_playhead(self.playhead, window, cx);
+        }
+        true
+    }
+
     /// The mouse was released: what was dragged on the preview or in a lane is one step.
     pub(super) fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on_picture = self.handles.held.take().is_some();

@@ -34,6 +34,16 @@ impl History {
         }
     }
 
+    /// Gives up the open step: `now` is as it was before it. `false` if there is none.
+    pub(crate) fn cancel(&mut self, now: &mut Project) -> bool {
+        let Some(mut before) = self.open.take() else {
+            return false;
+        };
+        before.keep_names_of(now);
+        *now = before;
+        true
+    }
+
     /// Makes every kept state use the original at its new place, see `Project::relocate`.
     pub(crate) fn relocate(&mut self, from: &Path, to: &Path, shape: Option<Size>) {
         for kept in self.past.iter_mut().chain(&mut self.future) {

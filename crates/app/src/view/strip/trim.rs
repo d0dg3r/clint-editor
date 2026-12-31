@@ -61,6 +61,21 @@ pub struct Trimming {
     moved: bool,
 }
 
+impl super::Strip {
+    /// Whether a sound or an end of something is held and has been moved.
+    pub(in crate::view) fn drags_edge(&self) -> bool {
+        self.trimming.is_some_and(|held| held.moved)
+    }
+
+    /// Lets go of whatever the mouse holds in the strip, without ending a step.
+    pub(in crate::view) fn let_go(&mut self) {
+        self.trimming = None;
+        self.held_text = None;
+        self.held_overlay = None;
+        self.snapped = None;
+    }
+}
+
 /// What a handle needs to know about where it is.
 #[derive(Clone, Copy)]
 pub struct Place {

@@ -328,3 +328,39 @@ fn undo_in_the_middle_of_a_gesture_takes_it_back_whole() {
 
     assert_eq!(track(&editor).0[0].0, "one");
 }
+
+#[test]
+fn a_cancelled_step_leaves_nothing_to_undo_or_redo() {
+    let (mut editor, first, _) = common::two_cards();
+    let text = editor
+        .apply(Edit::AddText {
+            at: seconds(1),
+            text: editor::Text::default(),
+        })
+        .unwrap();
+    let Some(Item::Text(text)) = text else {
+        panic!("no text was added");
+    };
+    let start = |editor: &Editor| editor.layout().texts[0].start;
+    // Something taken back, which can still be made again afterwards.
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
+    editor.undo();
+
+    editor.begin_step();
+    for to in [2, 4] {
+        let to = seconds(to);
+        editor.apply(Edit::MoveText { text, to }).unwrap();
+    }
+    editor.cancel_step();
+
+    assert_eq!(start(&editor), seconds(1));
+    // What could be made again still can, and nothing of the step with it.
+    assert!(editor.redo());
+    assert!(editor.layout().texts.is_empty());
+    editor.undo();
+    assert_eq!(start(&editor), seconds(1));
+    // The step before the cancelled one is the next to undo.
+    editor.undo();
+    assert!(editor.layout().texts.is_empty());
+    assert_eq!(editor.layout().clips.len(), 2);
+}

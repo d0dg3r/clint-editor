@@ -1777,6 +1777,10 @@ impl Render for MainView {
                     cx.notify();
                     return;
                 }
+                // What is dragged otherwise goes back to where it was.
+                if this.cancel_drag(window, cx) {
+                    return;
+                }
                 // Escape also lets go of what the mouse holds.
                 let held = this.strip.holds_in_lane();
                 if held {

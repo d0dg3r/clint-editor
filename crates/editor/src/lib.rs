@@ -439,6 +439,14 @@ impl Editor {
         self.history.end(&self.project);
     }
 
+    /// Takes back the edits since `begin_step`, for a drag that is given up: nothing of
+    /// them is left to undo or redo. Nothing happens outside a step.
+    pub fn cancel_step(&mut self) {
+        if self.history.cancel(&mut self.project) {
+            self.changed();
+        }
+    }
+
     /// Whether `edit` could be carried out now, tried on a copy of the project: the film,
     /// undo and what was copied stay as they are. Of an edit that reads files only what is
     /// known without reading them is looked at, so that one may still fail.
