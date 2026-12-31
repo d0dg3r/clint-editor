@@ -54,7 +54,7 @@ impl MainView {
     }
 
     fn drag_length(&mut self, seconds: f32, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::Clip(clip)) = self.selection else {
+        let Some(Item::Clip(clip)) = self.selection.single() else {
             return;
         };
         let length = Duration::from_millis((f64::from(seconds) * 1000.).round() as u64);
@@ -76,10 +76,10 @@ impl MainView {
     pub(super) fn sync_length_slider(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The slider went away while it was held.
         let held = self.length_slider.dragged;
-        if held.is_some_and(|clip| self.selection != Some(Item::Clip(clip))) {
+        if held.is_some_and(|clip| self.selection.single() != Some(Item::Clip(clip))) {
             self.end_length_drag(window, cx);
         }
-        let Some(Item::Clip(id)) = self.selection else {
+        let Some(Item::Clip(id)) = self.selection.single() else {
             return;
         };
         let Some(clip) = self.layout.clip(id) else {

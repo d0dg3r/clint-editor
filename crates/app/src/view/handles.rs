@@ -90,7 +90,7 @@ impl MainView {
         if playing || playhead >= self.layout.length {
             return None;
         }
-        match self.selection? {
+        match self.selection.single()? {
             Item::Text(_) => {
                 let text = self.selected_text()?;
                 if playhead < text.start || playhead >= text.end() {
@@ -271,7 +271,7 @@ impl MainView {
         ];
         let wider = held.width + way.x * held.grip[0] * held.growth;
         let factor = wider.max(px(1.)) / held.width.max(px(1.));
-        match self.selection {
+        match self.selection.single() {
             Some(Item::Text(_)) => self.change_text(window, cx, |text| {
                 if held.resize {
                     let scale = held.size * factor;

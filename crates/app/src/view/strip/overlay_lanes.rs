@@ -81,7 +81,7 @@ impl MainView {
         let id = overlay.id;
         let start = overlay.start;
         let width = scale.x(overlay.settings.length).max(px(8.));
-        let selected = self.selection == Some(Item::Overlay(id));
+        let selected = self.selection.contains(Item::Overlay(id));
         let past_the_end = overlay.end().saturating_sub(self.layout.length);
         let dimmed = (!past_the_end.is_zero()).then(|| {
             div()
@@ -117,6 +117,9 @@ impl MainView {
                 (!collapsed).then(|| div().px_1().truncate().child(file_name(&overlay.source))),
             )
             .children(dimmed)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(Item::Overlay(id), event, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

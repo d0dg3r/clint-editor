@@ -73,7 +73,7 @@ impl MainView {
         let id = text.id;
         let start = text.start;
         let width = scale.x(text.text.length).max(px(8.));
-        let selected = self.selection == Some(Item::Text(id));
+        let selected = self.selection.contains(Item::Text(id));
         let name = match text.text.words.trim().lines().next() {
             Some(line) => line.to_owned(),
             None => t!("text").into_owned(),
@@ -111,6 +111,9 @@ impl MainView {
             .cursor_grab()
             .children((!collapsed).then(|| div().px_1().truncate().child(name)))
             .children(dimmed)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(Item::Text(id), event, window, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

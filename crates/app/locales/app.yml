@@ -289,6 +289,15 @@ deleted_with_one:
 deleted_with_many:
   en: "Clip and %{count} attached items deleted."
   de: "Clip und %{count} angeheftete Elemente gelöscht."
+deleted_several:
+  en: "%{count} items deleted."
+  de: "%{count} Elemente gelöscht."
+selected_count:
+  en: "%{count} selected"
+  de: "%{count} ausgewählt"
+all_selected:
+  en: All selected
+  de: Alle ausgewählten
 error_no_clip:
   en: There is no clip for this here. Add a video, a photo or a title card first, or choose a place within the film.
   de: Dafür gibt es hier keinen Clip. Füge zuerst ein Video, ein Foto oder eine Titelkarte hinzu, oder wähle eine Stelle im Film.
@@ -628,6 +637,9 @@ mcp_want_lower_overlay:
 mcp_want_delete:
   en: "Delete a %{what}."
   de: "%{what} löschen."
+mcp_want_delete_several:
+  en: "Delete %{count} items, along with what is attached to deleted clips."
+  de: "%{count} Elemente löschen, samt allem, was an gelöschten Clips hängt."
 mcp_want_trim:
   en: Trim a clip.
   de: Einen Clip kürzen.
@@ -701,8 +713,8 @@ mcp_tool_read_project:
   en: Read the clips, sounds, texts and the playhead of the open project. Does not change the film.
   de: Die Clips, Töne, Texte und die Abspielposition des offenen Projekts lesen. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.

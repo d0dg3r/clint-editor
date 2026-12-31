@@ -39,7 +39,7 @@ fn scale_of(clip: &PlacedClip, window: &Window) -> (Scale, Pixels) {
 
 impl MainView {
     fn selected_clip(&self) -> Option<PlacedClip> {
-        let Some(Item::Clip(id)) = self.selection else {
+        let Some(Item::Clip(id)) = self.selection.single() else {
             return None;
         };
         self.layout.clip(id).cloned()
