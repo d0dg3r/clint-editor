@@ -1,6 +1,5 @@
 //! The dialog before an export: the preset, with what it is for and about how large the file
-//! gets, and under "Advanced" the codec
-//! and the frame rate.
+//! gets, and under "Advanced" the codec and the frame rate.
 
 use crate::view::chooser;
 use editor::{AspectRatio, Codec, FrameRate, Preset, Size, writable_codecs};
@@ -12,6 +11,7 @@ use std::time::Duration;
 
 /// The user wants the film exported like this. The one who listens closes the dialog; closing
 /// it here would drop the dialog before it is heard.
+#[derive(Clone, Copy)]
 pub struct Chosen {
     pub preset: Preset,
     pub codec: Codec,
