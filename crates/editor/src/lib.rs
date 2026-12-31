@@ -141,6 +141,9 @@ pub enum Edit {
     LowerOverlay { overlay: OverlayId },
     /// Removes something from the film. Clips behind a deleted clip close up.
     Delete(Item),
+    /// Removes several things at once, as one step. What goes with a deleted clip, or is
+    /// named twice, may be named as well. If one of them is not in the film, none is removed.
+    DeleteSeveral(Vec<Item>),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
     /// the start of its source, where that end lies afterwards. It stays within the source
     /// and leaves a clip that can still be seen.
@@ -473,6 +476,10 @@ impl Editor {
                 self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::DeleteSeveral(items) => {
+                self.delete_several(items)?;
+                Ok(None)
+            }
             Edit::Delete(Item::Clip(clip)) => {
                 self.project.delete_clip(clip).ok_or(EditError::Gone)?;
                 Ok(None)
@@ -639,6 +646,21 @@ impl Editor {
                 Ok(None)
             }
         }
+    }
+
+    fn delete_several(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
+        // What goes with a clip has to go before it, or it would be gone already.
+        items.sort_by_key(|item| matches!(item, Item::Clip(_)));
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(*item));
+        let before = self.project.clone();
+        for item in items {
+            if let Err(error) = self.carry_out(Edit::Delete(item)) {
+                self.project = before;
+                return Err(error);
+            }
+        }
+        Ok(())
     }
 
     /// Makes a clip of a file, which `place` puts on the main track.

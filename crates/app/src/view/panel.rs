@@ -7,7 +7,7 @@ use crate::messages::file_name;
 use editor::{ClipKind, Item};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::Slider;
-use gpui_kit::component::{ActiveTheme as _, IconName};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName};
 use gpui_kit::*;
 use rust_i18n::t;
 
@@ -23,7 +23,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let (title, sections) = self.panel_contents(self.selection?, window, cx)?;
+        let (title, sections) = match self.selection.single() {
+            Some(item) => self.panel_contents(item, window, cx)?,
+            None if self.selection.is_empty() => return None,
+            None => self.several_contents(cx),
+        };
         let close = Button::new("close-panel")
             .ghost()
             .icon(IconName::Close)
@@ -76,7 +80,21 @@ impl MainView {
         )
     }
 
-    /// The heading and the sections for a selection.
+    /// The same for several things: only what applies to all of them.
+    fn several_contents(&self, cx: &mut Context<Self>) -> (String, Vec<Section>) {
+        let title = t!("selected_count", count = self.selection.items().len()).into_owned();
+        let delete = Button::new("delete-selected")
+            .label(t!("delete").into_owned())
+            .disabled(self.busy)
+            .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
+        let section = Section {
+            title: t!("all_selected").into_owned(),
+            body: div().child(delete).into_any_element(),
+        };
+        (title, vec![section])
+    }
+
+    /// The heading and the sections for one thing.
     fn panel_contents(
         &mut self,
         selection: Item,

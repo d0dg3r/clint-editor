@@ -145,7 +145,9 @@ impl MainView {
             scale.of_content(clip),
             window,
         );
-        let selected = self.selection == Some(Item::Clip(id));
+        let selected = self.selection.contains(Item::Clip(id));
+        // Its handles stay in sight where it alone is selected.
+        let alone = self.selection.single() == Some(Item::Clip(id));
         let label = div()
             .absolute()
             // Clear of the handle at the start.
@@ -174,7 +176,7 @@ impl MainView {
         };
         let handles = [Edge::Start, Edge::End].map(|edge| {
             self.trim_handle(clip, edge, place, cx)
-                .when(!selected, |handle| {
+                .when(!alone, |handle| {
                     handle
                         .opacity(0.)
                         .group_hover(group.clone(), |style| style.opacity(1.))
@@ -196,6 +198,9 @@ impl MainView {
             .child(label)
             .children(selected.then_some(frame))
             .children(handles)
+            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                this.extend_press(Item::Clip(id), event, window, cx);
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.select(Some(Item::Clip(id)), cx);

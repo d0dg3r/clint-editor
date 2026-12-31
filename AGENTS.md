@@ -56,7 +56,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 
 ## Adding to the editor
 
-- **An edit:** a variant of `Edit`, carried out in `Editor::carry_out` by a method of `Project` that changes nothing when it fails. Undo and redo then work by themselves. Anything a user can select is a variant of `Item`; `apply` returns what it added.
+- **An edit:** a variant of `Edit`, carried out in `Editor::carry_out` by a method of `Project` that changes nothing when it fails. Undo and redo then work by themselves. Anything a user can select is a variant of `Item`; `apply` returns what it added. An edit on several things, such as `DeleteSeveral`, leaves the film as it was if one of them fails.
 - **Film time and a clip's content** (ADR 0001 anchors, speed) are converted only by `PlacedClip` (`content_at`, `film_time`, `content_length`, in `project.rs`). Readers of a source, such as pictures and sound, go through it, never through `time - clip.start`.
 - **Two rates of pictures:** `Film::frame_time`/`frame_of`/`frames` count the preview's, 30 a second (`PREVIEW_RATE`). The export counts by a `FrameRate` of its own, by default the film's (`Layout::frame_rate`, 30 or 60).
 - **One drag or slider movement is one undo step:** call `begin_step` before each of its edits (repeating it is harmless) and `end_step` on release. An edit on release, such as dropping a clip, needs neither.
@@ -67,11 +67,12 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 - **While a text or overlay is held in its lane** the playhead stays, to be snapped to; only the preview shows the item. The playhead goes to it on release.
 - **Something that is heard** is one `Voice` in `mix.rs` (`voices`), with its `Levels` and an `Item` to tell its decoder apart. Whatever changes the sound must be part of `Film::same_as`; what changes only the sound must also be left out by `Film::same_pictures`, so that playback goes on.
 - **A change of looks, texts or the look of overlays alone** does not pause the `Player`. `Film::same_but_looks` decides that; all other fields of `PlacedClip` count as a change of the film.
+- **Several things can be selected** (`view/selection.rs`). What works on one thing asks `selection.single()`; lanes mark with `selection.contains` and call `extend_press` in the capture phase, so that Ctrl+click neither drags nor moves the playhead.
 - **The preview** shows the `Player`'s pictures; the interface never composes one itself. The frame that moves and resizes a text or overlay on it is `view/handles.rs`. Move the playhead with `MainView::set_playhead`, which also pauses; only playing a transition (`view/transition.rs`) sets it and seeks by itself. After a drag, play on with `Player::resume`, which unlike `play` does not start over at the end.
 - **The window has three layers** (`view/screen.rs`): the picture, the interface (`MainView`) over it, and the clock and playhead lines on top. During playback `MainView` is kept as it was drawn, because building it for every picture is too slow on a notebook. So what moves with the playhead belongs into the top layer, by way of `Places`, and anything else that changes while the film plays must call `cx.notify()` on `MainView`.
 - **An icon:** add its name to `icon_assets!` in `icons.rs`, or it stays invisible: only those listed there and the ones of the components are in the program.
 - **A lane:** a module in `view/strip/` with a method that returns the lane on the given `Scale`, added as a child in `film_strip`. A kind of drag gets its `on_drag_move` there. The strip zooms and scrolls (`view/strip/viewport.rs`): lanes lay themselves out from film time 0, and a mouse position is turned into time only after adding the scroll offset.
-- **A panel section:** an arm per `Item` in `panel_contents` (`view/panel.rs`) returns the heading and the `Section`s.
+- **A panel section:** an arm per `Item` in `panel_contents` (`view/panel.rs`) returns the heading and the `Section`s. With several things selected, `several_contents` offers only what applies to all.
 
 ## Tests
 

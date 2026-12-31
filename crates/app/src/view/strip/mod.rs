@@ -15,6 +15,7 @@ mod trim_bar;
 mod viewport;
 mod waveforms;
 
+use super::selection::extending;
 use super::{MARGIN, MainView};
 use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
@@ -490,7 +491,12 @@ impl MainView {
                 }),
             )
             // A click beside the clips ends the selection.
-            .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
+            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                // A Ctrl+click that missed takes nothing away.
+                if !extending(event.modifiers()) {
+                    this.select(None, cx);
+                }
+            }))
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
                     // Escape may have let go of it.
@@ -527,7 +533,7 @@ impl MainView {
             ))
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
                 if let Some(landing) = this.strip.landing.take() {
-                    this.selection = Some(Item::Clip(dragged.id));
+                    this.selection.set(Some(Item::Clip(dragged.id)));
                     let to = landing.index;
                     this.apply(
                         editor::Edit::MoveClip {
