@@ -10,6 +10,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --share=ipc
+  # Downloads the speech model when it is needed for the first time (ADR 0005).
+  - --share=network
   # Graphics card, for the preview and for decoding.
   - --device=dri
   - --socket=pulseaudio
