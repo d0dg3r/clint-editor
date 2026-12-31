@@ -111,6 +111,8 @@ impl MainView {
                 })
             })
             .bg(cx.theme().primary)
+            // A thin line is marked by its colour.
+            .when(collapsed && selected, |bar| bar.bg(cx.theme().foreground))
             .text_color(cx.theme().primary_foreground)
             .text_xs()
             .cursor_grab()
