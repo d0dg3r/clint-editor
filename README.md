@@ -72,6 +72,21 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). AI agents follow [AGENTS.md](AGENTS.md).
 
 How the packages, releases and nightly builds are made: [docs/releasing.md](docs/releasing.md).
 
+## Code signing policy
+
+The Windows packages are not signed yet. Clint is going to apply to the SignPath Foundation. If it is accepted, this applies to signed releases: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers:** the [maintainers](#maintainers). They review every change from anyone else before it is merged.
+- **Approver:** [@d0dg3r](https://github.com/d0dg3r). Every signed release needs their approval.
+- **What is signed:** only what is built from this repository by GitHub Actions. FFmpeg and whisper.cpp come with the package as unsigned programs of their own projects.
+
+### Privacy
+
+Clint has no account, no advertising and no usage statistics. Your films, recordings and projects stay on your computer. There are two things to know:
+
+- **Speech recognition:** the first time Clint writes down a spoken comment, it downloads the speech model from [Hugging Face](https://huggingface.co/ggerganov/whisper.cpp). Hugging Face sees your IP address, as with any download; see its [privacy policy](https://huggingface.co/privacy). The recognition itself runs on your computer, and nothing you recorded is sent.
+- **AI agents (MCP):** off until you turn it on. An agent you then connect on your computer can read the open project. What it passes on is up to that agent and its provider.
+
 ## Maintainers
 
 [@d0dg3r](https://github.com/d0dg3r) and [@G3Rn0t](https://github.com/G3Rn0t)

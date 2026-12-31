@@ -1,6 +1,6 @@
 //! Lets the program find the FFmpeg it was linked against, as in `crates/editor/build.rs`
 //! (link arguments only apply to the package that states them), and embeds the application
-//! icon on Windows. Shipped packages will need a path relative to the program instead.
+//! icon, product name and version on Windows. Shipped packages will need a path relative to the program instead.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,6 +8,7 @@ use std::{env, fs};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
+    println!("cargo:rerun-if-env-changed=CLINT_VERSION");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../assets/icons/clint.ico");
 
@@ -18,12 +19,53 @@ fn main() {
         println!("cargo:rustc-link-arg=-Wl,--disable-new-dtags,-rpath,{dir}/lib");
     }
     if target_os == "windows" {
-        embed_windows_icon();
+        embed_windows_resources();
     }
 }
 
-/// Compiles a minimal `.rc` resource so Windows Explorer and the taskbar show Clint's icon.
-fn embed_windows_icon() {
+/// The version of the package, as in `packaging/version.sh`.
+fn version() -> String {
+    let version = env::var("CLINT_VERSION").unwrap_or_default();
+    match version.strip_prefix('v').unwrap_or(&version) {
+        "" => env::var("CARGO_PKG_VERSION").unwrap(),
+        version => version.to_owned(),
+    }
+}
+
+/// The product name and version Windows shows in the properties of the program. The signing
+/// service compares them with those of the installer, which Inno Setup writes.
+fn version_info(version: &str) -> String {
+    // The numeric form has no place for "-rc.1"; the texts keep it.
+    let numbers = version.split('-').next().unwrap().replace('.', ",");
+    format!(
+        r#"1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Clint"
+      VALUE "FileVersion", "{version}"
+      VALUE "OriginalFilename", "clint.exe"
+      VALUE "ProductName", "Clint"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    )
+}
+
+/// Compiles a small `.rc` resource, so that Windows shows Clint's icon, name and version.
+fn embed_windows_resources() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let icon = manifest_dir.join("../../assets/icons/clint.ico");
     let Ok(icon) = icon.canonicalize() else {
@@ -39,7 +81,8 @@ fn embed_windows_icon() {
     let icon_str = icon.to_string_lossy();
     let clean_path = icon_str.strip_prefix(r"\\?\").unwrap_or(&icon_str);
     let escaped = clean_path.replace('\\', "\\\\");
-    if let Err(error) = fs::write(&rc_file, format!("1 ICON \"{escaped}\"\n")) {
+    let script = format!("1 ICON \"{escaped}\"\n{}", version_info(&version()));
+    if let Err(error) = fs::write(&rc_file, script) {
         println!("cargo:warning=cannot write Windows resource script: {error}");
         return;
     }
@@ -58,13 +101,17 @@ fn embed_windows_icon() {
         if ok {
             println!("cargo:rustc-link-arg-bin=clint={}", res_obj.display());
         } else {
-            println!("cargo:warning=windres failed; Windows executable will not include an icon");
+            println!(
+                "cargo:warning=windres failed; Windows executable will not include an icon and version"
+            );
         }
         return;
     }
 
     let Some(rc_bin) = find_windows_rc() else {
-        println!("cargo:warning=rc.exe not found; Windows executable will not include an icon");
+        println!(
+            "cargo:warning=rc.exe not found; Windows executable will not include an icon and version"
+        );
         return;
     };
     let res_file = out_dir.join("clint.res");
@@ -78,7 +125,9 @@ fn embed_windows_icon() {
     if ok {
         println!("cargo:rustc-link-arg-bin=clint={}", res_file.display());
     } else {
-        println!("cargo:warning=rc.exe failed; Windows executable will not include an icon");
+        println!(
+            "cargo:warning=rc.exe failed; Windows executable will not include an icon and version"
+        );
     }
 }
 
