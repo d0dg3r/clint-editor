@@ -210,6 +210,33 @@ fn several_videos_pasted_into_an_empty_film_give_it_its_shape_and_frame_rate() {
     assert_eq!((layout.aspect_ratio, layout.frame_rate), film);
 }
 
+#[test]
+fn the_first_video_that_opens_gives_an_empty_film_its_frame_rate() {
+    let dir = common::folder("copy_first_video_missing");
+    let mut editor = common::started(&dir.join("data"));
+    let videos = [(30, (64, 48)), (60, (64, 36))].map(|(rate, size)| {
+        let path = dir.join(format!("video-{rate}.mp4"));
+        common::video_at(&path, rate, size, rate / 2, common::H264, |_, _, _| {
+            common::RED
+        });
+        path
+    });
+    let clips = videos
+        .clone()
+        .map(|path| added(&mut editor, Edit::AddMedia(path)));
+    let shape = editor.layout().aspect_ratio;
+    assert!(editor.copy(&clips.map(Item::Clip)));
+    editor.new_project().unwrap();
+    std::fs::remove_file(&videos[0]).unwrap();
+
+    editor.apply(Edit::Paste { at: ms(0) }).unwrap();
+
+    let layout = editor.layout();
+    assert_eq!(layout.frame_rate.per_second(), 60);
+    // The shape of the first is known without its file.
+    assert_eq!(layout.aspect_ratio, shape);
+}
+
 #[cfg(unix)]
 mod comments {
     use super::*;

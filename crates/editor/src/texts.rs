@@ -264,6 +264,15 @@ impl Project {
         Some(())
     }
 
+    /// Lets every text that came from the sound `from` belong to the sound `to`.
+    pub(crate) fn hand_on_texts(&mut self, from: SoundId, to: SoundId) {
+        for text in &mut self.texts {
+            if text.from_sound == Some(from) {
+                text.from_sound = Some(to);
+            }
+        }
+    }
+
     /// Takes away every text that came from this comment sound.
     pub(crate) fn delete_texts_from(&mut self, sound: SoundId) {
         self.texts.retain(|text| text.from_sound != Some(sound));

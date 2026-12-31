@@ -724,12 +724,14 @@ impl Project {
     /// Puts what `copy_of` took into the film as something new: clips behind the one at
     /// the film time `at` with what was attached to them, anything else from `at` on.
     /// Returns the first clip, or what else it was. Nothing changes if it needs a clip and
-    /// there is none. `video_rate` is that of the first video among the clips.
+    /// there is none. `video_rate` is that of the first video among the clips that can be
+    /// opened. With `at_home`, `copied` was taken from this project.
     pub(crate) fn paste(
         &mut self,
         copied: &Project,
         at: Duration,
         mut video_rate: Option<f64>,
+        at_home: bool,
     ) -> Result<Item, EditError> {
         if !copied.main_track.is_empty() {
             let behind = self.index_behind(at);
@@ -759,7 +761,7 @@ impl Project {
                     .find(|(original, _)| *original == anchor.clip());
                 copy.map_or(anchor, |&(_, copy)| anchor.in_copy(copy))
             };
-            self.add_copies(copied, in_copy, at);
+            self.add_copies(copied, in_copy, at, at_home);
             return Ok(Item::Clip(copies[0].1));
         }
         // What is not a clip is alone, and gets an anchor of its own if it had one.
@@ -776,23 +778,29 @@ impl Project {
         } else {
             None
         };
-        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at);
+        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at, at_home);
         added.ok_or(EditError::Gone)
     }
 
     /// Adds the texts, overlays and sounds of `copied` under new names, each anchored where
-    /// `anchored` puts its old anchor. A sound that is not pinned starts at `at`. Returns
-    /// one of them.
+    /// `anchored` puts its old anchor. A sound that is not pinned starts at `at`. With
+    /// `at_home`, words of this film whose sound is gone, as after cutting it, belong to
+    /// its copy. Returns one of them.
     fn add_copies(
         &mut self,
         copied: &Project,
         anchored: impl Fn(Anchor) -> Anchor,
         at: Duration,
+        at_home: bool,
     ) -> Option<Item> {
         let mut added = None;
         let mut sounds = Vec::new();
         for sound in &copied.sounds {
+            let gone = !self.sounds.iter().any(|own| own.id() == sound.id());
             let id = SoundId(self.new_number());
+            if at_home && gone {
+                self.hand_on_texts(sound.id(), id);
+            }
             let pin = sound.pin.map(&anchored);
             let copy = sound.renamed(id, pin, microsecond_from(at));
             self.sounds.push(copy);
@@ -834,9 +842,9 @@ impl Project {
         self.main_track.first().map(|clip| &clip.kind)
     }
 
-    /// The original of the first video on the main track.
-    pub(crate) fn first_video(&self) -> Option<&Path> {
-        self.main_track.iter().find_map(|clip| match &clip.kind {
+    /// The originals of the videos on the main track, in its order.
+    pub(crate) fn videos(&self) -> impl Iterator<Item = &Path> {
+        self.main_track.iter().filter_map(|clip| match &clip.kind {
             ClipKind::Video { source } => Some(source.as_path()),
             ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
         })
@@ -877,6 +885,12 @@ impl Project {
         self.delete_anchored(id);
         self.end_without_transition();
         Some(())
+    }
+
+    /// `None` if there is no such clip or it has no transition.
+    pub(crate) fn delete_transition(&mut self, id: ClipId) -> Option<()> {
+        let index = self.index_of(id)?;
+        self.main_track[index].transition.take().map(drop)
     }
 
     /// Sets how long a photo or title card is shown, within `SHOWN_LENGTH`. A video's length is its own.

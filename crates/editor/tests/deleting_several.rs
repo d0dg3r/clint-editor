@@ -117,6 +117,17 @@ fn nothing_is_deleted_if_one_of_the_things_is_gone() {
 }
 
 #[test]
+fn nothing_is_deleted_if_a_named_transition_is_not_there() {
+    let (mut editor, [first, second, third], [_, two, _]) = three_cards();
+
+    let edit = Edit::Delete(vec![Item::Transition(first), two]);
+    assert_eq!(editor.apply(edit), Err(EditError::Gone));
+
+    assert_eq!(clips(&editor), [first, second, third]);
+    assert_eq!(words(&editor), ["one", "two", "three"]);
+}
+
+#[test]
 fn what_was_deleted_stays_deleted_in_the_saved_project() {
     let data = common::folder("deleting_several");
     let kept = {

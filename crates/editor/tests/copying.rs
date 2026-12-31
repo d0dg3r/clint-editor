@@ -645,4 +645,105 @@ mod comments {
         let source = editor.layout().sounds[0].source.clone();
         assert!(source.starts_with(dir.join("film-recordings")) && source.is_file());
     }
+
+    fn linked_to(editor: &Editor) -> Vec<Option<SoundId>> {
+        let texts = editor.layout().texts;
+        texts.iter().map(|text| text.from_sound).collect()
+    }
+
+    /// Cutting is copying and deleting. The texts stay in the film meanwhile.
+    #[test]
+    fn a_cut_comment_takes_its_texts_over_when_it_is_pasted_first() {
+        let dir = common::folder("cut_comment");
+        let (mut editor, _, _) = two_cards();
+        let original = comment(&mut editor, &dir);
+        copy(&mut editor, Item::Sound(original));
+        editor
+            .apply(Edit::Delete(vec![Item::Sound(original)]))
+            .unwrap();
+
+        let Item::Sound(pasted) = paste(&mut editor, 500) else {
+            panic!("not a sound");
+        };
+
+        assert_eq!(linked_to(&editor), [Some(pasted), Some(pasted)]);
+        assert!(editor.undo());
+        assert_eq!(linked_to(&editor), [Some(original), Some(original)]);
+        assert!(editor.redo());
+
+        // A further paste is a sound of its own.
+        let Item::Sound(further) = paste(&mut editor, 3500) else {
+            panic!("not a sound");
+        };
+        assert_eq!(linked_to(&editor), [Some(pasted), Some(pasted)]);
+        assert_ne!(further, pasted);
+
+        editor
+            .apply(Edit::RecogniseComment { sound: pasted })
+            .unwrap();
+        assert_eq!(editor.layout().texts.len(), 2);
+    }
+
+    /// Ids repeat across projects.
+    #[test]
+    fn a_comment_pasted_into_another_project_takes_over_no_texts_there() {
+        let dir = common::folder("cut_comment_other_project");
+        let mut editor = common::started(&dir.join("data"));
+        let card = || Edit::InsertTitleCard {
+            playhead: ms(0),
+            card: Default::default(),
+        };
+        editor.apply(card()).unwrap();
+        let sound = comment(&mut editor, &dir);
+        copy(&mut editor, Item::Sound(sound));
+        editor.new_project().unwrap();
+        editor.apply(card()).unwrap();
+        let other = comment(&mut editor, &dir);
+        assert_eq!(other, sound, "the test needs the same name in both");
+        editor
+            .apply(Edit::Delete(vec![Item::Sound(other)]))
+            .unwrap();
+
+        paste(&mut editor, 0);
+
+        assert_eq!(linked_to(&editor), [Some(other), Some(other)]);
+    }
+
+    #[test]
+    fn a_refused_paste_keeps_no_recording() {
+        let dir = common::folder("refused_paste_recording");
+        let data = dir.join("data");
+        let mut editor = common::started(&data);
+        editor
+            .apply(Edit::InsertTitleCard {
+                playhead: ms(0),
+                card: Default::default(),
+            })
+            .unwrap();
+        let sound = comment(&mut editor, &dir);
+        copy(&mut editor, Item::Sound(sound));
+        editor.new_project().unwrap();
+        let before = files(&data);
+
+        // A comment is pinned, and there is no clip here.
+        let refused = editor.apply(Edit::Paste { at: ms(0) });
+
+        assert_eq!(refused, Err(EditError::NoClip));
+        assert_eq!(files(&data), before);
+    }
+
+    /// Every recording below a folder.
+    fn files(folder: &Path) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                found.extend(files(&path));
+            } else if path.extension().is_some_and(|end| end == "wav") {
+                found.push(path);
+            }
+        }
+        found.sort();
+        found
+    }
 }

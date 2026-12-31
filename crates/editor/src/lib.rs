@@ -316,6 +316,8 @@ pub struct Editor {
     project: Project,
     /// What `copy` took last, on its own: it outlives the originals and their project.
     copied: Option<Project>,
+    /// The `project_number` it was taken from.
+    copied_from: u64,
     history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
@@ -378,6 +380,7 @@ impl Editor {
         Ok(Editor {
             project: Project::default(),
             copied: None,
+            copied_from: 0,
             history: History::default(),
             file: None,
             data_folder: None,
@@ -421,6 +424,7 @@ impl Editor {
         let done = copied.is_some();
         if done {
             self.copied = copied;
+            self.copied_from = self.project_number;
         }
         done
     }
@@ -632,12 +636,16 @@ impl Editor {
                 Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
             }
             Edit::Paste { at } => match self.copied.clone() {
-                Some(copied) => self.paste(copied, at),
+                // Names of sounds mean nothing in another project.
+                Some(copied) => {
+                    let at_home = self.copied_from == self.project_number;
+                    self.paste(copied, at, at_home)
+                }
                 None => Ok(None),
             },
             Edit::CopyTo { items, at } => {
                 let copied = self.project.copy_of(&items);
-                self.paste(copied.ok_or(EditError::Gone)?, at)
+                self.paste(copied.ok_or(EditError::Gone)?, at, true)
             }
             Edit::MoveClips { clips, to } => {
                 self.project.move_clips(&clips, to).ok_or(EditError::Gone)?;
@@ -659,7 +667,15 @@ impl Editor {
         }
     }
 
-    fn paste(&mut self, mut copied: Project, at: Duration) -> Result<Option<Item>, EditError> {
+    /// `at_home` says that `copied` was taken from the open project.
+    fn paste(
+        &mut self,
+        mut copied: Project,
+        at: Duration,
+        at_home: bool,
+    ) -> Result<Option<Item>, EditError> {
+        // Tried out first: a paste that is refused must not leave a recording behind.
+        self.project.clone().paste(&copied, at, None, at_home)?;
         // A recording may come from another project, whose folder this one is not to
         // depend on. One that cannot be copied stays where it is.
         for recording in copied.comment_sources() {
@@ -668,11 +684,11 @@ impl Editor {
             }
         }
         // For the frame rate, if it comes with the film's first video.
-        let video_rate = copied.first_video().and_then(|source| {
-            let video = self.open_video(source).ok();
-            video.map(|video| video.pictures_per_second())
-        });
-        let added = self.project.paste(&copied, at, video_rate)?;
+        let video = copied
+            .videos()
+            .find_map(|source| self.open_video(source).ok());
+        let video_rate = video.map(|video| video.pictures_per_second());
+        let added = self.project.paste(&copied, at, video_rate, at_home)?;
         // The originals may be new to this project.
         self.find_sources();
         Ok(Some(added))
@@ -699,7 +715,7 @@ impl Editor {
             Item::Text(text) => self.project.delete_text(text),
             Item::Overlay(overlay) => self.project.delete_overlay(overlay),
             Item::Sound(sound) => self.project.delete_sound(sound),
-            Item::Transition(clip) => return self.project.set_transition(clip, None),
+            Item::Transition(clip) => self.project.delete_transition(clip),
         }
         .ok_or(EditError::Gone)
     }
