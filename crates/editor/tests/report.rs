@@ -78,7 +78,7 @@ fn the_report_tells_about_faults_but_nothing_private() {
 
     // What the ffmpeg program, the system and other libraries say.
     let folder = dir.display();
-    let name = std::env::var("USER").unwrap_or_else(|_| "Müller".into());
+    let name = std::env::var(if cfg!(windows) { "USERNAME" } else { "USER" }).unwrap_or_default();
     for detail in [
         format!(
             "[in#0 @ 0x55] Error opening input file {folder}/Omas Film.mp4.\nError opening output {folder}/Hochzeit 1: No space left on device"

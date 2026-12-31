@@ -1,7 +1,6 @@
 //! The project file: one readable JSON file with a version number. It references originals
 //! by path and never contains them.
 
-use crate::log;
 use crate::project::Project;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
@@ -80,7 +79,7 @@ pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = folder
         && let Err(error) = File::open(folder).and_then(|folder| folder.sync_all())
     {
-        log::fault_with("cannot sync", folder, error);
+        crate::log::fault_with("cannot sync", folder, error);
     }
     Ok(())
 }
