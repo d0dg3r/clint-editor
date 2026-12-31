@@ -846,7 +846,18 @@ impl MainView {
             _ => self.playhead,
         };
         match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
-            Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
+            Some(Ok(second)) => {
+                // Too short a part shortens the transition into it, which moves the cut.
+                if let Some(Item::Clip(id)) = second
+                    && let Some(cut) = self.layout.clip(id).map(|clip| clip.start)
+                    && cut != self.playhead
+                {
+                    self.set_playhead(cut, window, cx);
+                }
+                if self.selection.is_some() {
+                    self.select(second, cx);
+                }
+            }
             Some(Err(error)) => self.message = Some(messages::edit(&error)),
             _ => {}
         }
