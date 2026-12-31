@@ -74,7 +74,8 @@ impl MainView {
         window: &Window,
     ) -> Duration {
         self.strip.snapped = None;
-        if window.modifiers().alt {
+        self.strip.alt = window.modifiers().alt;
+        if self.strip.alt {
             return start;
         }
         // While the film plays the playhead is no place to aim for.
@@ -126,6 +127,10 @@ impl MainView {
 
     /// Alt was pressed or let go: what is held goes where the mouse now asks for.
     pub(in crate::view) fn snap_again(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Other keys, such as those that zoom, leave it where it is.
+        if window.modifiers().alt == self.strip.alt {
+            return;
+        }
         let mouse = window.mouse_position();
         let scale = self.scale(strip_width(window));
         if self.strip.on_ruler {

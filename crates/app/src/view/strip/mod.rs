@@ -61,6 +61,8 @@ pub struct Strip {
     on_ruler: bool,
     /// The film time that what is dragged has snapped to.
     snapped: Option<Duration>,
+    /// Whether Alt was held when what is dragged last moved.
+    alt: bool,
     viewport: Viewport,
     /// The playhead at the last drawing: the strip follows it when it moves.
     seen_playhead: Duration,
@@ -81,6 +83,7 @@ impl Strip {
             held_overlay: None,
             on_ruler: false,
             snapped: None,
+            alt: false,
             viewport: Viewport::default(),
             seen_playhead: Duration::ZERO,
             thumb_held: px(0.),
