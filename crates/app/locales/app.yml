@@ -673,6 +673,12 @@ mcp_want_copy_clip:
 mcp_want_copy_clips:
   en: "Put copies of %{count} clips, with everything attached to them, behind the clip at %{time}."
   de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, hinter den Clip bei %{time} setzen."
+mcp_want_copy_clip_end:
+  en: Put a copy of a clip, with everything attached to it, at the end of the film.
+  de: Eine Kopie eines Clips mit allem, was an ihm hängt, ans Ende des Films setzen.
+mcp_want_copy_clips_end:
+  en: "Put copies of %{count} clips, with everything attached to them, at the end of the film."
+  de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, ans Ende des Films setzen."
 mcp_want_move_clips:
   en: "Move %{count} clips together, with everything attached to them."
   de: "%{count} Clips zusammen verschieben, mit allem, was an ihnen hängt."

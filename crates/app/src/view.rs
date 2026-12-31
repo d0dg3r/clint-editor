@@ -38,8 +38,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Edit, Editor, ExportJob, Item, LastRun, Layout, PREVIEW_RATE, ProjectError, RecentProject,
-    SaveState, SaveStatus, SoundId,
+    ClipId, Edit, Editor, ExportJob, Item, LastRun, Layout, PREVIEW_RATE, ProjectError,
+    RecentProject, SaveState, SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -64,6 +64,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 /// The space around the window's content.
 const MARGIN: Pixels = px(12.);
@@ -119,6 +120,8 @@ pub struct MainView {
     busy: bool,
     /// A step begun by `adjust` is open.
     adjusting: bool,
+    /// While a paste is under way: how often it was asked for again meanwhile.
+    pasting: Option<usize>,
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
     project: ProjectInfo,
@@ -173,6 +176,15 @@ enum Action {
     DeleteDraft(PathBuf),
     /// Fills an empty project with what it held before.
     BringBack,
+    /// Pastes what was copied at the film time `at`.
+    Paste {
+        at: Duration,
+    },
+    /// An accepted change of an agent that reads files, and where to say how it went.
+    AgentCopy {
+        edit: Edit,
+        reply: oneshot::Sender<Verdict>,
+    },
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
@@ -202,6 +214,8 @@ struct Outcome {
     /// An export that is ready to run, and its target.
     export: Option<(ExportJob, PathBuf)>,
     added: Option<Item>,
+    /// The clips there were before a paste, so that the new ones are selected.
+    clips_before: Option<HashSet<ClipId>>,
     /// Another project is open now.
     switched: bool,
     /// Files may be readable that were not before.
@@ -287,6 +301,7 @@ impl MainView {
             deleted: None,
             busy: false,
             adjusting: false,
+            pasting: None,
             export: None,
             project: ProjectInfo::default(),
             recent: Vec::new(),
@@ -500,6 +515,17 @@ impl MainView {
         let Some(ask) = self.agent_ask.take() else {
             return;
         };
+        // Copying may copy a recording and open a video, so it is an action.
+        if matches!(ask.edit, Edit::CopyTo { .. }) {
+            let Ask { edit, reply, .. } = ask;
+            self.perform(
+                async move { Ok(Some(Action::AgentCopy { edit, reply })) },
+                window,
+                cx,
+            );
+            self.show_next_agent_ask(window, cx);
+            return;
+        }
         let edit = ask.edit.clone();
         let verdict = match self.edit(window, cx, {
             let edit = edit.clone();
@@ -558,6 +584,7 @@ impl MainView {
         }
         // Another change does not belong to the step under way.
         self.end_adjusting(window, cx);
+        self.end_trim(window, cx);
         let editor = self.editor.clone()?;
         let result = change(&mut lock(&editor));
         self.message = None;
@@ -840,6 +867,15 @@ impl MainView {
 
     /// Deletes what is selected, as one step.
     fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // There is nothing to delete at a cut without a transition.
+        if let Some(Item::Transition(clip)) = self.selection.single()
+            && self
+                .layout
+                .clip(clip)
+                .is_none_or(|clip| clip.transition.is_none())
+        {
+            return;
+        }
         let items = self.selection.items().to_vec();
         // With what goes along with its clip, and each thing once.
         let mut all: HashSet<Item> = items.iter().copied().collect();
@@ -907,16 +943,17 @@ impl MainView {
 
     /// Pastes what was copied and selects it, as something just added.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let at = self.seen_time();
-        let before = self.layout.clips.iter().map(|clip| clip.id).collect();
-        match self.edit(window, cx, |editor| editor.apply(Edit::Paste { at })) {
-            Some(Ok(Some(item))) => {
-                self.show_added(item, window, cx);
-                self.select_new_clips(&before, cx);
-            }
-            Some(Err(error)) => self.message = Some(messages::edit(&error)),
-            _ => {}
+        // Asked again while it is under way: done afterwards, so that no paste is lost.
+        if let Some(again) = &mut self.pasting {
+            *again += 1;
+            return;
         }
+        if self.busy || self.editor.is_none() {
+            return;
+        }
+        self.pasting = Some(0);
+        let at = self.seen_time();
+        self.perform(async move { Ok(Some(Action::Paste { at })) }, window, cx);
     }
 
     /// Cuts the clip at the playhead in two. With a clip selected, the second part is then.
@@ -1112,7 +1149,7 @@ impl MainView {
         };
         self.end_adjusting(window, cx);
         // A drag that is under way cannot end its step while the editor is busy.
-        lock(&editor).end_step();
+        self.end_trim(window, cx);
         self.busy = true;
         self.message = None;
         cx.notify();
@@ -1139,6 +1176,10 @@ impl MainView {
                     Ok(Some(outcome)) => this.take(outcome, window, cx),
                     Ok(None) => {}
                     Err(message) => this.message = Some(message),
+                }
+                if let Some(again @ 1..) = this.pasting.take() {
+                    this.paste(window, cx);
+                    this.pasting = Some(again - 1);
                 }
                 cx.notify();
             })
@@ -1239,6 +1280,9 @@ impl MainView {
         self.tell_about_crash(window, cx);
         if let Some(item) = outcome.added {
             self.show_added(item, window, cx);
+            if let Some(before) = &outcome.clips_before {
+                self.select_new_clips(before, cx);
+            }
             if let Some(measure) = &mut self.measure {
                 measure.start();
             }
@@ -1620,6 +1664,27 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             outcome.export = Some((job, target));
             Ok(())
         }
+        Action::Paste { at } => {
+            let before = editor.layout().clips.iter().map(|clip| clip.id).collect();
+            editor
+                .apply(Edit::Paste { at })
+                .map(|item| {
+                    outcome.added = item;
+                    outcome.clips_before = Some(before);
+                })
+                .map_err(|error| messages::edit(&error))
+        }
+        Action::AgentCopy { edit, reply } => {
+            let result = (editor.apply(edit))
+                .map(|_| ())
+                .map_err(|error| messages::edit(&error));
+            let verdict = match &result {
+                Ok(()) => Verdict::Accepted,
+                Err(said) => Verdict::Failed(said.clone()),
+            };
+            let _ = reply.send(verdict);
+            result
+        }
         Action::SaveAs(path) => editor
             .save_as(&path)
             .map_err(|error| messages::project(&error)),
@@ -1703,6 +1768,13 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+                // Dragged clips are only let go of: they stay, and stay selected.
+                if this.strip.drags_clips(cx) {
+                    cx.stop_active_drag(window);
+                    this.strip.leave_clips();
+                    cx.notify();
+                    return;
+                }
                 // Escape also lets go of what the mouse holds.
                 let held = this.strip.holds_in_lane();
                 if held {

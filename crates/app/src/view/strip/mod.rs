@@ -24,7 +24,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use main_track::{DragClip, Landing};
+use main_track::{DragClip, Ghost, Landing};
 use overlay_lanes::{DragOverlay, HeldOverlay};
 use ruler::Scrub;
 use rust_i18n::t;
@@ -50,6 +50,8 @@ pub struct Strip {
     thumbnails: thumbnails::Cache,
     /// Where the clip being dragged would land.
     landing: Option<Landing>,
+    /// What follows the mouse in the latest drag of clips.
+    ghost: Option<WeakEntity<Ghost>>,
     waveforms: waveforms::Cache,
     /// The handle or sound held by the mouse.
     trimming: Option<Trimming>,
@@ -78,6 +80,7 @@ impl Strip {
             thumbnails: thumbnails::Cache::new(maker),
             waveforms: waveforms::Cache::new(waveforms),
             landing: None,
+            ghost: None,
             trimming: None,
             held_text: None,
             held_overlay: None,
@@ -89,6 +92,18 @@ impl Strip {
             thumb_held: px(0.),
             width: px(0.),
         }
+    }
+
+    /// Whether clips are being dragged.
+    pub(in crate::view) fn drags_clips(&self, cx: &App) -> bool {
+        let ghost = self.ghost.as_ref().and_then(WeakEntity::upgrade);
+        cx.has_active_drag() && ghost.is_some()
+    }
+
+    /// Lets go of dragged clips: they stay where they are.
+    pub(in crate::view) fn leave_clips(&mut self) {
+        self.landing = None;
+        self.ghost = None;
     }
 
     /// Holds back new pictures on the clips for a moment.
@@ -517,11 +532,12 @@ impl MainView {
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DragClip>, _, cx| {
                     let inside = event.bounds.contains(&event.event.position);
-                    let moving = event.drag(cx).moving.clone();
+                    let dragged = event.drag(cx);
+                    let (moving, pressed) = (dragged.moving.clone(), dragged.id);
                     this.strip.landing = moving.filter(|_| inside).and_then(|moving| {
                         let x = event.event.position.x - event.bounds.left();
                         let time = scale.time(x + this.strip.viewport.scroll);
-                        Landing::at(&this.layout, &moving, time)
+                        Landing::at(&this.layout, &moving, pressed, time)
                     });
                     cx.notify();
                 }),

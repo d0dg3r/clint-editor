@@ -30,8 +30,8 @@ pub struct DragClip {
     name: String,
 }
 
-/// What follows the mouse while a clip is dragged.
-struct Ghost(String);
+/// What follows the mouse while a clip is dragged. It lives as long as the drag.
+pub struct Ghost(String);
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -56,8 +56,18 @@ pub struct Landing {
 }
 
 impl Landing {
-    /// Behind all the clips that stay whose middle lies left of the mouse.
-    pub fn at(layout: &Layout, moving: &[ClipId], mouse: Duration) -> Option<Landing> {
+    /// Behind all the clips that stay whose middle lies left of the mouse. Nothing while
+    /// the mouse is still over the clip that was `pressed`: a hand that slips moves nothing.
+    pub fn at(
+        layout: &Layout,
+        moving: &[ClipId],
+        pressed: ClipId,
+        mouse: Duration,
+    ) -> Option<Landing> {
+        let held = layout.clips.iter().position(|clip| clip.id == pressed)?;
+        if drawn(layout, held).contains(&mouse) {
+            return None;
+        }
         let moves = |clip: &PlacedClip| moving.contains(&clip.id);
         let first = layout.clips.iter().position(moves)?;
         let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| !moves(c)).collect();
@@ -82,6 +92,14 @@ impl Landing {
     }
 }
 
+/// The film time over which a clip is drawn: overlapping clips share their transition,
+/// each drawn up to its middle.
+fn drawn(layout: &Layout, index: usize) -> Range<Duration> {
+    let clip = &layout.clips[index];
+    let behind = clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
+    clip.start + incoming(layout, index) / 2..clip.end() - behind
+}
+
 impl MainView {
     pub(super) fn main_track(
         &mut self,
@@ -97,10 +115,8 @@ impl MainView {
             .iter()
             .enumerate()
             .map(|(index, clip)| {
-                // Overlapping clips share the transition: each is drawn up to its middle.
-                let from = clip.start + incoming(&self.layout, index) / 2;
-                let to = clip.end() - clip.transition.map_or(Duration::ZERO, |t| t.length / 2);
-                self.clip(clip, from..to, scale, seen, window, cx)
+                let span = drawn(&self.layout, index);
+                self.clip(clip, span, scale, seen, window, cx)
             })
             .collect();
         let mark = self
@@ -200,6 +216,7 @@ impl MainView {
                         .group_hover(group.clone(), |style| style.opacity(1.))
                 })
         });
+        let view = cx.weak_entity();
         div()
             .id(("clip", id.number()))
             .group(group)
@@ -244,7 +261,13 @@ impl MainView {
                     moving,
                     name: dragged_name,
                 },
-                |dragged, _, _, cx| cx.new(|_| Ghost(dragged.name.clone())),
+                move |dragged, _, _, cx| {
+                    let ghost = cx.new(|_| Ghost(dragged.name.clone()));
+                    let held = ghost.downgrade();
+                    view.update(cx, |this, _| this.strip.ghost = Some(held))
+                        .ok();
+                    ghost
+                },
             )
             .into_any_element()
     }

@@ -82,7 +82,7 @@ pub fn asked(
     playhead: Duration,
 ) -> Result<(Edit, String), String> {
     let edit = edit_of(request, layout, playhead)?;
-    let consent = consent_of(request, &edit, playhead);
+    let consent = consent_of(request, &edit, layout, playhead);
     Ok((edit, consent))
 }
 
@@ -440,7 +440,12 @@ pub fn describe(edit: &Edit) -> String {
     .into_owned()
 }
 
-fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> String {
+fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: Duration) -> String {
+    if let Edit::CopyTo { items, at } = edit
+        && *at >= layout.length
+    {
+        return copy_past_the_end(layout, items, *at);
+    }
     if let Edit::AddComment { path, at } = edit {
         let named_elsewhere = request
             .at_ms
@@ -455,6 +460,27 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> Strin
         }
     }
     describe(edit)
+}
+
+/// The consent for a copy asked for behind the end of a film: it names where the copy
+/// really goes. Clips come at the end, and so does what needs a clip; a sound that is not
+/// pinned lies where it was asked for.
+fn copy_past_the_end(layout: &Layout, items: &[Item], at: Duration) -> String {
+    match items {
+        [Item::Clip(_), ..] if named_once(items) == 1 => t!("mcp_want_copy_clip_end").into_owned(),
+        [Item::Clip(_), ..] => {
+            t!("mcp_want_copy_clips_end", count = named_once(items)).into_owned()
+        }
+        &[item, ..] => {
+            let free = matches!(item, Item::Sound(id)
+                if layout.sound(id).is_some_and(|sound| sound.clip.is_none()));
+            describe(&Edit::CopyTo {
+                items: items.to_vec(),
+                at: if free { at } else { layout.length },
+            })
+        }
+        [] => t!("mcp_change_unknown").into_owned(),
+    }
 }
 
 /// How many different things are named.
@@ -560,7 +586,11 @@ fn named_item(layout: &Layout, kind: Option<&str>, id: u64) -> Result<Item, Stri
         Some("text") => Ok(Item::Text(text_id(layout, id)?)),
         Some("sound") => Ok(Item::Sound(sound_id(layout, id)?)),
         Some("overlay") => Ok(Item::Overlay(overlay_id(layout, id)?)),
-        Some("transition") => Ok(Item::Transition(clip_id(layout, id)?)),
+        Some("transition") => {
+            let clip = clip_id(layout, id)?;
+            let placed = layout.clip(clip).and_then(|clip| clip.transition);
+            placed.map(|_| Item::Transition(clip)).ok_or_else(gone)
+        }
         _ => Err(t!("mcp_change_missing", name = "item").into_owned()),
     }
 }
@@ -666,5 +696,70 @@ fn transition_kind(name: &str) -> Result<TransitionKind, String> {
         "zoom" => Ok(TransitionKind::Zoom),
         "blur" => Ok(TransitionKind::Blur),
         _ => Err(t!("mcp_unknown_transition").into_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use editor::Editor;
+
+    fn request(json: serde_json::Value) -> ChangeRequest {
+        serde_json::from_value(json).unwrap()
+    }
+
+    /// Two cards of three seconds with a text on the first.
+    fn film() -> Editor {
+        let mut editor = Editor::new().unwrap();
+        for at in [0, 3000] {
+            let edit = Edit::InsertTitleCard {
+                playhead: millis(at),
+                card: TitleCard::default(),
+            };
+            editor.apply(edit).unwrap();
+        }
+        let text = Text {
+            words: "Hello".into(),
+            ..Text::default()
+        };
+        let edit = Edit::AddText {
+            at: millis(1000),
+            text,
+        };
+        editor.apply(edit).unwrap();
+        editor
+    }
+
+    #[test]
+    fn a_copy_asked_for_behind_the_end_is_not_said_to_go_there() {
+        let layout = film().layout();
+        let clip = layout.clips[0].id.number();
+        let text = layout.texts[0].id.number();
+        for (item, id) in [("clip", clip), ("text", text)] {
+            let request = request(serde_json::json!({
+                "kind": "copy", "item": item, "id": id, "at_ms": 90_000,
+            }));
+
+            let (_, consent) = asked(&request, &layout, Duration::ZERO).unwrap();
+
+            assert!(!consent.contains(&clock(millis(90_000))), "{consent}");
+        }
+    }
+
+    #[test]
+    fn a_transition_that_is_not_there_cannot_be_named() {
+        let layout = film().layout();
+        let clip = layout.clips[0].id.number();
+        let request = request(serde_json::json!({
+            "kind": "delete",
+            "items": [
+                {"item": "transition", "id": clip},
+                {"item": "text", "id": layout.texts[0].id.number()},
+            ],
+        }));
+
+        let refused = asked(&request, &layout, Duration::ZERO);
+
+        assert_eq!(refused.map(|(_, consent)| consent), Err(gone()));
     }
 }
