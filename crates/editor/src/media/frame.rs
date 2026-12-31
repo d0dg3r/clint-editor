@@ -164,6 +164,31 @@ impl Frame {
         }
     }
 
+    /// Takes over what only the file's container says about an HDR video: a stream that
+    /// names no curve of its own, as some H.265 in MP4, leaves it to the `colr` box.
+    /// Anything else stays as the stream says.
+    pub(super) unsafe fn note_hdr_of(&mut self, parameters: *const ff::AVCodecParameters) {
+        use ff::AVColorTransferCharacteristic::*;
+        unsafe {
+            let (frame, container) = (&mut *self.0, &*parameters);
+            let hdr = matches!(
+                container.color_trc,
+                AVCOL_TRC_ARIB_STD_B67 | AVCOL_TRC_SMPTE2084
+            );
+            if frame.color_trc != AVCOL_TRC_UNSPECIFIED || !hdr {
+                return;
+            }
+            frame.color_trc = container.color_trc;
+            if frame.colorspace == ff::AVColorSpace::AVCOL_SPC_UNSPECIFIED {
+                frame.colorspace = container.color_space;
+            }
+            // A decoder calls a stream that says nothing limited range.
+            if container.color_range == ff::AVColorRange::AVCOL_RANGE_JPEG {
+                frame.color_range = container.color_range;
+            }
+        }
+    }
+
     /// `None` for a picture in the ordinary range, also for one that says nothing.
     pub fn curve(&self) -> Option<Curve> {
         use ff::AVColorTransferCharacteristic::*;

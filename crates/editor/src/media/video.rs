@@ -422,6 +422,8 @@ impl Video {
             unsafe {
                 match self.decoder.receive(&mut frame) {
                     0 => {
+                        let stream = *(*self.input.0).streams.add(self.stream as usize);
+                        frame.note_hdr_of((*stream).codecpar);
                         let at = frame.timestamp();
                         return Some((frame, at));
                     }

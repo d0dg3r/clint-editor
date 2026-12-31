@@ -104,6 +104,81 @@ fn every_way_of_decoding_ten_bits_gives_the_same_colours() {
     }
 }
 
+/// Takes the colours out of the video stream itself, so that only the MP4's `colr` box says
+/// what they are. `more` are further settings of the stream's own, which the box outvotes.
+fn tagged_in_the_container_only(source: &Path, target: &Path, more: &str) {
+    let strip = format!(
+        "av1_metadata=color_primaries=2:transfer_characteristics=2:matrix_coefficients=2{more}"
+    );
+    let status = common::tool("ffmpeg")
+        .arg("-i")
+        .arg(source)
+        .args(["-c", "copy", "-bsf:v", &strip, "-movflags", "+write_colr", "-y"])
+        .arg(target)
+        .status()
+        .expect("cannot run ffmpeg");
+    assert!(status.success(), "ffmpeg failed for {target:?}");
+}
+
+const AV1_10: &[&str] = &["-c:v", "libsvtav1", "-crf", "1", "-pix_fmt", "yuv420p10le"];
+
+/// The large one is made smaller on the graphics card, if there is one.
+#[test]
+fn hdr_tagged_only_in_the_container_is_converted() {
+    let dir = common::folder("hdr_container");
+    for (curve, name) in CURVES {
+        for (width, height) in [(640, 360), (3840, 2160)] {
+            let tagged = dir.join(format!("{name}_{width}_tagged.mp4"));
+            video(&tagged, curve, AV1_10, (width, height), 3, &PATCHES);
+            let file = dir.join(format!("{name}_{width}.mp4"));
+            tagged_in_the_container_only(&tagged, &file, "");
+            for decoding in [Decoding::Auto, Decoding::CpuOnly] {
+                let picture = editor_with(&file, decoding)
+                    .picture_at(Duration::ZERO, PREVIEW)
+                    .unwrap();
+
+                assert_patches(&picture, 3, &format!("{name} {width}, {decoding:?}"));
+            }
+        }
+    }
+}
+
+/// H.265 as phones write it, which the pinned `ffmpeg` cannot make everywhere.
+#[test]
+fn ten_bit_hevc_tagged_only_in_the_container_is_converted() {
+    let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+    for (_, name) in CURVES {
+        let file = media.join(format!("{name}_container.mp4"));
+        for decoding in [Decoding::Auto, Decoding::CpuOnly] {
+            let picture = editor_with(&file, decoding)
+                .picture_at(Duration::ZERO, PREVIEW)
+                .unwrap();
+
+            assert_patches(&picture, 3, &format!("{name}, {decoding:?}"));
+        }
+    }
+}
+
+/// A stream that says nothing of its own counts as limited range to its decoder.
+#[test]
+fn hdr_in_full_range_tagged_only_in_the_container_is_converted() {
+    let dir = common::folder("hdr_full_range");
+    for (curve, name) in CURVES {
+        let tagged = dir.join(format!("{name}_tagged.mp4"));
+        let full = ",scale=out_range=pc";
+        video_through(&tagged, curve, full, AV1_10, (640, 360), 3, &PATCHES);
+        let file = dir.join(format!("{name}.mp4"));
+        tagged_in_the_container_only(&tagged, &file, ":color_range=tv");
+        for decoding in [Decoding::Auto, Decoding::CpuOnly] {
+            let picture = editor_with(&file, decoding)
+                .picture_at(Duration::ZERO, PREVIEW)
+                .unwrap();
+
+            assert_patches(&picture, 3, &format!("{name}, {decoding:?}"));
+        }
+    }
+}
+
 /// The preview makes a large picture smaller on the graphics card, if there is one.
 #[test]
 fn a_large_hdr_video_shown_small_keeps_its_colours() {
