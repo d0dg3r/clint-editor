@@ -2,12 +2,13 @@
 
 /// The name and version of the system and the kind of processor.
 pub fn name() -> String {
-    let package = if std::env::var_os("FLATPAK_ID").is_some() {
-        ", Flatpak"
-    } else {
-        ""
-    };
+    let package = if is_flatpak() { ", Flatpak" } else { "" };
     format!("{}, {}{package}", version(), std::env::consts::ARCH)
+}
+
+/// Whether the app was installed as a Flatpak.
+pub fn is_flatpak() -> bool {
+    std::env::var_os("FLATPAK_ID").is_some()
 }
 
 #[cfg(windows)]

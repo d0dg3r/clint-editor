@@ -26,6 +26,7 @@ mod strip;
 mod text;
 mod title_card;
 mod transition;
+mod updates;
 
 use crate::command_line::{self, is_project};
 use crate::export::{self, ExportBar};
@@ -128,6 +129,7 @@ pub struct MainView {
     /// How the app ended the last time, until the user is told.
     last_run: LastRun,
     ask_for_missing: bool,
+    updates: updates::NewVersions,
     focus: FocusHandle,
     _appearance: Subscription,
     _quit: Subscription,
@@ -292,6 +294,7 @@ impl MainView {
             save,
             last_run,
             ask_for_missing: true,
+            updates: updates::NewVersions::default(),
             focus,
             _appearance: cx.observe_window_appearance(window, |_, window, cx| {
                 theme::follow_system(window, cx)
@@ -325,6 +328,8 @@ impl MainView {
                 };
                 this.perform(async move { Ok(Some(resume)) }, window, cx);
                 crash::settle_later(cx);
+                this.updates = updates::NewVersions::new();
+                this.look_for_new_version(cx);
             }
             None => this.message = Some(t!("error_data_folder").into_owned()),
         }
@@ -1343,6 +1348,7 @@ impl MainView {
                 .shadow_md()
         };
         let deleted = self.deleted_notice(cx);
+        let new_version = self.new_version_notice(cx);
         let close = |id: &'static str, hide: fn(&mut Self)| {
             Button::new(id)
                 .ghost()
@@ -1405,6 +1411,9 @@ impl MainView {
         if let Some(problem) = self.sound_problem.clone() {
             let close = close("close-sound-problem", |this| this.sound_problem = None);
             notices.push(row(said(problem), Some(close)));
+        }
+        if let Some((notice, dismiss)) = new_version {
+            notices.push(row(notice, Some(dismiss)));
         }
         if notices.is_empty() {
             return None;

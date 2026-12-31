@@ -162,6 +162,7 @@ impl MainView {
         let recent: Vec<(String, PathBuf)> = (self.recent.iter().take(RECENT))
             .map(|project| (recent_label(project), project.path.clone()))
             .collect();
+        let new_versions = self.updates.wanted();
         let view = cx.entity();
         let menu = Button::new("project")
             .ghost()
@@ -206,10 +207,21 @@ impl MainView {
                 let mcp =
                     window.listener_for(&view, |this, _, window, cx| this.toggle_mcp(window, cx));
                 let mcp_label = if mcp_on { t!("mcp_off") } else { t!("mcp_on") };
-                menu.separator()
-                    .item(item(mcp_label).on_click(mcp))
+                let menu = menu
                     .separator()
-                    .item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
+                    .item(item(mcp_label).on_click(mcp))
+                    .separator();
+                let menu = match new_versions {
+                    Some(wanted) => menu.item(
+                        item(t!("look_for_versions"))
+                            .checked(wanted)
+                            .on_click(window.listener_for(&view, |this, _, _, cx| {
+                                this.toggle_new_versions(cx)
+                            })),
+                    ),
+                    None => menu,
+                };
+                menu.item(item(t!("about")).on_click(|_, window, cx| about::open(window, cx)))
             });
         div()
             .flex()
