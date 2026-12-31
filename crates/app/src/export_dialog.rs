@@ -193,7 +193,7 @@ fn file_size(bytes: u64) -> String {
 }
 
 impl Render for ExportDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let presets = Preset::ALL.map(|preset| self.preset_button(preset, cx));
         let toggle = Button::new("advanced")
             .ghost()
@@ -219,10 +219,14 @@ impl Render for ExportDialog {
                     frame_rate: this.frame_rate,
                 });
             }));
-        div()
+        let choices = div()
+            .id("export-choices")
             .flex()
             .flex_col()
             .gap_3()
+            // In a small window only this scrolls; the buttons below stay in sight.
+            .max_h(window.viewport_size().height - px(150.))
+            .overflow_y_scroll()
             .child(
                 div()
                     .flex()
@@ -232,14 +236,14 @@ impl Render for ExportDialog {
                     .children(presets),
             )
             .child(div().flex().child(toggle))
-            .children(self.advanced.then(|| self.advanced(cx)))
-            .child(
-                div()
-                    .flex()
-                    .justify_end()
-                    .gap_2()
-                    .child(cancel)
-                    .child(start),
-            )
+            .children(self.advanced.then(|| self.advanced(cx)));
+        div().flex().flex_col().gap_3().child(choices).child(
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(cancel)
+                .child(start),
+        )
     }
 }
