@@ -146,7 +146,7 @@ impl MainView {
     }
 
     pub(super) fn selected_text(&self) -> Option<&PlacedText> {
-        let Some(Item::Text(id)) = self.selection else {
+        let Some(Item::Text(id)) = self.selection.single() else {
             return None;
         };
         self.layout.text(id)

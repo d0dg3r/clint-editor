@@ -11,6 +11,7 @@ use editor::{
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -33,6 +34,8 @@ pub struct ChangeRequest {
     pub overlay: Option<u64>,
     pub item: Option<String>,
     pub id: Option<u64>,
+    /// For `delete`: several things at once, instead of `item` and `id`.
+    pub items: Option<Vec<Named>>,
     pub edge: Option<String>,
     pub index: Option<usize>,
     pub pinned: Option<bool>,
@@ -57,6 +60,14 @@ pub struct ChangeRequest {
     pub position_x: Option<f32>,
     pub position_y: Option<f32>,
     pub corner: Option<String>,
+}
+
+/// One thing in the film, such as `clip` 3.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+pub struct Named {
+    pub item: String,
+    pub id: u64,
 }
 
 /// The edit this request names, and the sentence the person sees before answering.
@@ -205,7 +216,18 @@ pub fn edit_of(
         "lower_overlay" => Ok(Edit::LowerOverlay {
             overlay: overlay_id(layout, need(request.overlay, "overlay")?)?,
         }),
-        "delete" => Ok(Edit::Delete(item(layout, request)?)),
+        "delete" => match &request.items {
+            None => Ok(Edit::Delete(item(layout, request)?)),
+            Some(items) if items.is_empty() => {
+                Err(t!("mcp_change_missing", name = "items").into_owned())
+            }
+            Some(items) => {
+                let items = items
+                    .iter()
+                    .map(|named| named_item(layout, Some(&named.item), named.id));
+                Ok(Edit::DeleteSeveral(items.collect::<Result<_, _>>()?))
+            }
+        },
         "trim" => Ok(Edit::Trim {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             edge: edge(request)?,
@@ -354,6 +376,10 @@ pub fn describe(edit: &Edit) -> String {
         Edit::RaiseOverlay { .. } => t!("mcp_want_raise_overlay"),
         Edit::LowerOverlay { .. } => t!("mcp_want_lower_overlay"),
         Edit::Delete(item) => t!("mcp_want_delete", what = item_name(*item)),
+        Edit::DeleteSeveral(items) => {
+            let count = items.iter().collect::<HashSet<_>>().len();
+            t!("mcp_want_delete_several", count = count)
+        }
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
         Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
@@ -474,7 +500,11 @@ fn overlay_id(layout: &Layout, number: u64) -> Result<OverlayId, String> {
 
 fn item(layout: &Layout, request: &ChangeRequest) -> Result<Item, String> {
     let id = need(request.id, "id")?;
-    match request.item.as_deref() {
+    named_item(layout, request.item.as_deref(), id)
+}
+
+fn named_item(layout: &Layout, kind: Option<&str>, id: u64) -> Result<Item, String> {
+    match kind {
         Some("clip") => Ok(Item::Clip(clip_id(layout, id)?)),
         Some("text") => Ok(Item::Text(text_id(layout, id)?)),
         Some("sound") => Ok(Item::Sound(sound_id(layout, id)?)),

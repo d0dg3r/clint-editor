@@ -118,7 +118,7 @@ impl OverlayControls {
 
 impl MainView {
     pub(super) fn selected_overlay(&self) -> Option<&PlacedOverlay> {
-        let Some(Item::Overlay(id)) = self.selection else {
+        let Some(Item::Overlay(id)) = self.selection.single() else {
             return None;
         };
         self.layout.overlay(id)

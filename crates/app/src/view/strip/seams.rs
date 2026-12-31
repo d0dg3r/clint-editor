@@ -5,6 +5,7 @@ use super::Scale;
 use crate::view::MainView;
 use crate::view::transition::kind_name;
 use editor::Item;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Selectable as _, Sizable as _};
 use gpui_kit::*;
@@ -34,7 +35,7 @@ impl MainView {
                 .w(WIDTH)
                 .label(if transition.is_some() { "◆" } else { "+" })
                 .tooltip(tooltip)
-                .selected(self.selection == Some(item))
+                .selected(self.selection.contains(item))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.select(Some(item), cx);
@@ -44,10 +45,22 @@ impl MainView {
             } else {
                 button
             };
+            // A selected button looks hardly different where it stands out already.
+            let chosen = self.selection.contains(item);
             div()
                 .absolute()
                 .top_0()
-                .left(scale.x(at) - WIDTH / 2.)
+                .left(scale.x(at) - WIDTH / 2. - px(2.))
+                .rounded_md()
+                .border_2()
+                .border_color(if chosen {
+                    cx.theme().foreground
+                } else {
+                    transparent_black()
+                })
+                .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                    this.extend_press(item, event, window, cx);
+                }))
                 .child(button)
         });
         Some(div().relative().w_full().h(HEIGHT).children(buttons))

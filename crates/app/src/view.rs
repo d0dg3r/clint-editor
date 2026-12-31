@@ -20,6 +20,7 @@ mod project;
 mod recognise;
 mod report;
 mod screen;
+mod selection;
 mod speed;
 mod start;
 mod strip;
@@ -49,15 +50,15 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use keys::{
     CopySelected, CutSelected, DeleteSelected, Deselect, Duplicate, NextFrame, NextSecond,
-    PasteCopied, PreviousFrame, PreviousSecond, Redo, Split, ToEnd, ToStart, TogglePlay, Undo,
-    ZoomFit, ZoomIn, ZoomOut,
+    PasteCopied, PreviousFrame, PreviousSecond, Redo, SelectAllClips, Split, ToEnd, ToStart,
+    TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
 };
 use project::ProjectInfo;
 pub use project::data_folder;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -88,7 +89,7 @@ pub struct MainView {
     layout: Layout,
     can_undo: bool,
     can_redo: bool,
-    selection: Option<Item>,
+    selection: selection::Selection,
     playhead: Duration,
     /// The playhead in milliseconds, for MCP to read while the window holds the film.
     shared_playhead: Arc<AtomicU64>,
@@ -112,8 +113,8 @@ pub struct MainView {
     level_sliders: levels::LevelSliders,
     transition_slider: transition::TransitionSlider,
     message: Option<String>,
-    /// How many items went with the clip deleted last, while undo is offered for it.
-    deleted_with_clip: Option<usize>,
+    /// What was deleted last, said while undo is offered for it.
+    deleted: Option<String>,
     /// An action is being carried out.
     busy: bool,
     /// A step begun by `adjust` is open.
@@ -264,7 +265,7 @@ impl MainView {
             layout: Layout::default(),
             can_undo: false,
             can_redo: false,
-            selection: None,
+            selection: selection::Selection::default(),
             playhead: Duration::ZERO,
             shared_playhead: Arc::new(AtomicU64::new(0)),
             preview: preview::Preview::default(),
@@ -283,7 +284,7 @@ impl MainView {
             level_sliders: levels::LevelSliders::new(window, cx),
             transition_slider: transition::TransitionSlider::new(window, cx),
             message,
-            deleted_with_clip: None,
+            deleted: None,
             busy: false,
             adjusting: false,
             export: None,
@@ -558,21 +559,10 @@ impl MainView {
         };
         self.show_project(project, window);
         // Whatever changed, undo would now take back something else.
-        self.deleted_with_clip = None;
+        self.deleted = None;
         self.strip.hold_thumbnails(self.look.dragging);
         self.watch_saving(cx);
-        let gone = match self.selection {
-            Some(Item::Clip(id)) => self.layout.clip(id).is_none(),
-            Some(Item::Text(id)) => self.layout.text(id).is_none(),
-            Some(Item::Sound(id)) => self.layout.sound(id).is_none(),
-            // Gone with its clip, or because no clip follows any more.
-            Some(Item::Transition(id)) => self.layout.longest_transition(id).is_none(),
-            Some(Item::Overlay(id)) => self.layout.overlay(id).is_none(),
-            None => false,
-        };
-        if gone {
-            self.selection = None;
-        }
+        self.leave_gone_items();
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -668,7 +658,7 @@ impl MainView {
         if !self.busy {
             self.message = None;
         }
-        self.deleted_with_clip = None;
+        self.deleted = None;
         if let Some(transport) = &mut self.transport
             && transport.dragging.is_none()
         {
@@ -813,7 +803,7 @@ impl MainView {
     }
 
     fn select(&mut self, selection: Option<Item>, cx: &mut Context<Self>) {
-        self.selection = selection;
+        self.selection.set(selection);
         cx.notify();
     }
 
@@ -823,16 +813,35 @@ impl MainView {
         }
     }
 
+    /// Deletes what is selected, as one step.
     fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(item) = self.selection {
-            let attached = match item {
-                Item::Clip(id) => self.layout.anchored_to(id).len(),
-                Item::Text(_) | Item::Sound(_) | Item::Overlay(_) | Item::Transition(_) => 0,
-            };
-            self.apply(Edit::Delete(item), window, cx);
-            if attached > 0 && self.message.is_none() && !self.busy {
-                self.deleted_with_clip = Some(attached);
+        let items = self.selection.items().to_vec();
+        // With what goes along with its clip, and each thing once.
+        let mut all: HashSet<Item> = items.iter().copied().collect();
+        for item in &items {
+            if let Item::Clip(id) = item {
+                all.extend(self.layout.anchored_to(*id));
             }
+        }
+        let attached = all.len() - items.len();
+        let (edit, said) = match self.selection.single() {
+            Some(item) => {
+                let said = match attached {
+                    0 => None,
+                    1 => Some(t!("deleted_with_one")),
+                    count => Some(t!("deleted_with_many", count = count)),
+                };
+                (Edit::Delete(item), said)
+            }
+            None if items.is_empty() => return,
+            None => {
+                let said = t!("deleted_several", count = all.len());
+                (Edit::DeleteSeveral(items), Some(said))
+            }
+        };
+        self.apply(edit, window, cx);
+        if self.message.is_none() && !self.busy {
+            self.deleted = said.map(Cow::into_owned);
         }
     }
 
@@ -845,16 +854,23 @@ impl MainView {
         }
     }
 
-    /// Keeps the selected item to be pasted. `false` if there is nothing to keep.
-    fn copy_selected(&mut self) -> bool {
-        match (self.selection, &self.editor) {
+    /// Keeps the selected item to be pasted. `false` if there is nothing to keep. Of
+    /// several items none is taken, and the user is told, so that not one of them is
+    /// copied or cut in place of all.
+    fn copy_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.selection.items().len() > 1 {
+            self.message = Some(t!("copy_only_one").into_owned());
+            cx.notify();
+            return false;
+        }
+        match (self.selection.single(), &self.editor) {
             (Some(item), Some(editor)) if !self.busy => lock(editor).copy(item),
             _ => false,
         }
     }
 
     fn cut_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.copy_selected() {
+        if self.copy_selected(cx) {
             self.delete_selected(window, cx);
         }
     }
@@ -884,7 +900,7 @@ impl MainView {
                 {
                     self.set_playhead(cut, window, cx);
                 }
-                if self.selection.is_some() {
+                if self.selection.single().is_some() {
                     self.select(second, cx);
                 }
             }
@@ -895,7 +911,7 @@ impl MainView {
 
     /// Puts a copy of the selected clip behind it and selects the copy.
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::Clip(clip)) = self.selection else {
+        let Some(Item::Clip(clip)) = self.selection.single() else {
             return;
         };
         match self.edit(window, cx, |editor| editor.apply(Edit::Duplicate { clip })) {
@@ -1167,7 +1183,7 @@ impl MainView {
         }
         // Names of clips mean nothing in another project.
         if outcome.switched {
-            self.selection = None;
+            self.selection.set(None);
             self.playhead = Duration::ZERO;
             self.remember_playhead();
             self.zoom_to_fit(cx);
@@ -1189,7 +1205,7 @@ impl MainView {
     /// Selects what was just added and puts the playhead at its start. A sound starts where
     /// the playhead is.
     fn show_added(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
-        self.selection = Some(item);
+        self.selection.set(Some(item));
         let start = match item {
             // Where its own picture has taken over.
             Item::Clip(id) => {
@@ -1293,23 +1309,11 @@ impl MainView {
 
     /// Says what went with a deleted clip, and offers to bring it back.
     fn deleted_notice(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let count = self.deleted_with_clip?;
-        let said = if count == 1 {
-            t!("deleted_with_one")
-        } else {
-            t!("deleted_with_many", count = count)
-        };
+        let said = self.deleted.clone()?;
         let undo = Button::new("undo-delete")
             .label(t!("undo").into_owned())
             .on_click(cx.listener(|this, _, window, cx| this.undo(window, cx)));
-        Some(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .child(said.into_owned())
-                .child(undo),
-        )
+        Some(div().flex().items_center().gap_3().child(said).child(undo))
     }
 
     /// The actions between the preview and the film strip, with playback in the middle.
@@ -1329,7 +1333,7 @@ impl MainView {
             .on_click(cx.listener(|this, _, window, cx| this.split(window, cx)));
         let delete = act("delete", IconName::Trash, t!("delete"))
             .tooltip(t!("delete_keys").into_owned())
-            .disabled(self.busy || self.selection.is_none())
+            .disabled(self.busy || self.selection.is_empty())
             .on_click(cx.listener(|this, _, window, cx| this.delete_selected(window, cx)));
         let playback = self.transport.as_ref().map(|transport| {
             transport.controls(
@@ -1422,7 +1426,7 @@ impl MainView {
             );
         }
         if let Some(notice) = deleted {
-            let close = close("close-deleted", |this| this.deleted_with_clip = None);
+            let close = close("close-deleted", |this| this.deleted = None);
             notices.push(row(notice.into_any_element(), Some(close)));
         }
         if let Some(message) = self.message.clone() {
@@ -1645,13 +1649,14 @@ impl Render for MainView {
             )
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Duplicate, window, cx| this.duplicate(window, cx)))
-            .on_action(cx.listener(|this, _: &CopySelected, _, _| {
-                this.copy_selected();
+            .on_action(cx.listener(|this, _: &CopySelected, _, cx| {
+                this.copy_selected(cx);
             }))
             .on_action(
                 cx.listener(|this, _: &CutSelected, window, cx| this.cut_selected(window, cx)),
             )
             .on_action(cx.listener(|this, _: &PasteCopied, window, cx| this.paste(window, cx)))
+            .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all_clips(cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {
