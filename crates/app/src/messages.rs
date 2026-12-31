@@ -70,7 +70,7 @@ pub fn picture(error: &PictureError) -> String {
 pub fn render(error: &RenderError) -> String {
     match error {
         RenderError::NoGraphics(detail) => {
-            eprintln!("graphics: {detail}");
+            editor::fault("graphics", detail);
             t!("error_graphics").into_owned()
         }
         RenderError::OutOfMemory => t!("error_graphics_memory").into_owned(),
@@ -118,7 +118,7 @@ pub fn save_state(state: SaveState) -> String {
 
 pub fn export(error: &ExportError, target: &Path) -> String {
     // The details are for the one who looks into it; the sentence says what to do.
-    eprintln!("export: {error}");
+    editor::fault("export", error);
     match error {
         ExportError::EmptyFilm => t!("error_empty_film"),
         ExportError::Missing { paths } => return missing_for_export(paths),

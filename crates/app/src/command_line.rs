@@ -25,7 +25,7 @@ pub fn export() -> Option<i32> {
     match run(arguments) {
         Ok(()) => Some(0),
         Err(error) => {
-            eprintln!("cannot export: {error}");
+            editor::fault("cannot export", error);
             Some(1)
         }
     }

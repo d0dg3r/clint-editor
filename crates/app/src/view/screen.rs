@@ -189,6 +189,6 @@ fn paint_preview(
     let Some(picture) = picture else { return };
     let fitted = ObjectFit::Contain.get_bounds(bounds, picture.size(0));
     if let Err(error) = window.paint_image(bounds, fitted, Corners::default(), picture, 0, false) {
-        eprintln!("cannot show a preview picture: {error}");
+        editor::fault("cannot show a preview picture", error);
     }
 }

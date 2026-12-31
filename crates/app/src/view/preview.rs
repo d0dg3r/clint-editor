@@ -35,7 +35,7 @@ impl Preview {
         if let Some(old) = std::mem::replace(&mut self.picture, next)
             && let Err(error) = window.drop_image(old)
         {
-            eprintln!("cannot release a preview picture: {error}");
+            editor::fault("cannot release a preview picture", error);
         }
     }
 }

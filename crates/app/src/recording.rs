@@ -84,7 +84,7 @@ where
                 let mut samples = samples.lock().unwrap_or_else(PoisonError::into_inner);
                 samples.extend(data.iter().copied().map(f32::from_sample));
             },
-            |error| eprintln!("microphone: {error}"),
+            |error| editor::fault("microphone", error),
             None,
         )
         .map_err(mic_error)

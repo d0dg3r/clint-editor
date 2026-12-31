@@ -96,6 +96,8 @@ const AV1: &[Encoder] = &[
 
 pub(super) struct Program {
     pub path: PathBuf,
+    /// The name of the video encoder.
+    pub encoder: &'static str,
     /// The arguments before the inputs that open the graphics device, if one is needed.
     pub device: Vec<&'static str>,
     /// Converts the pictures for the encoder, in BT.709 as players expect of HD.
@@ -164,6 +166,7 @@ impl Program {
         };
         Program {
             path: path.to_owned(),
+            encoder: encoder.name,
             device,
             filter,
             video,

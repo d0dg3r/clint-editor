@@ -3,8 +3,8 @@
 //! once undo is.
 
 use crate::claim::number;
-use crate::project_file;
 use crate::{Editor, ProjectError};
+use crate::{log, project_file};
 use std::path::{Path, PathBuf};
 
 const FOLDER: &str = "backups";
@@ -34,7 +34,7 @@ impl Editor {
         let written = project_file::encode(before)
             .and_then(|contents| project_file::replace(&backup, &contents));
         if let Err(error) = written {
-            eprintln!("cannot write {}: {error}", backup.display());
+            log::fault_with("cannot write", &backup, error);
         }
     }
 

@@ -321,6 +321,6 @@ fn prompt_for_files(
 }
 
 fn dialog_failed(error: impl std::fmt::Display) -> String {
-    eprintln!("file dialog: {error}");
+    editor::fault("file dialog", error);
     t!("error_dialog").into_owned()
 }

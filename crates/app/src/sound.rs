@@ -54,7 +54,7 @@ impl Output {
             let lost = lost.clone();
             move |error: cpal::Error| {
                 use cpal::ErrorKind::{DeviceNotAvailable, StreamInvalidated};
-                eprintln!("sound output: {error}");
+                editor::fault("sound output", &error);
                 if matches!(error.kind(), DeviceNotAvailable | StreamInvalidated) {
                     lost.store(true, Ordering::Relaxed);
                 }
