@@ -59,3 +59,11 @@ _Avoid_: Music (as the general term), soundtrack, audio clip
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
 _Avoid_: Parent clip
+
+**Log**:
+What Clint notes in its data folder about its faults, without anything private.
+_Avoid_: Protocol, history
+
+**Report**:
+Text about the computer and the last faults, made from the log. A person reads and copies it; it is never sent by itself.
+_Avoid_: Crash report, telemetry

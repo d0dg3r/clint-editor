@@ -3,6 +3,7 @@
 mod preset;
 mod program;
 
+use crate::log::{self, Fact};
 use crate::{CHANNELS, Film, FrameRate, PictureError, SAMPLE_RATE, Size, SoundError};
 pub use preset::{Codec, Preset};
 use program::Program;
@@ -192,6 +193,7 @@ impl ExportJob {
         // Never goes back, not even when the export starts over.
         let mut reported = 0.0;
         let mut encode = |program: &Program| {
+            log::uses(Fact::Encoder, program.encoder);
             let mut encoder = Encoder::start(program, size, rate, &sound, sound_rate, &film)?;
             for frame in 0..frames {
                 if cancel.load(Ordering::Relaxed) {
@@ -214,7 +216,7 @@ impl ExportJob {
             // The graphics card can be out of memory or busy by now. The processor is
             // slower, but does without it.
             Err(ExportError::Encoding { detail }) if program.graphics_card => {
-                eprintln!("the graphics card cannot encode: {detail}");
+                log::fault("the graphics card cannot encode", detail);
                 encode(&find(false)?)?;
             }
             result => result?,
@@ -295,7 +297,7 @@ fn remove_abandoned(parent: &Path) {
 
 fn remove(folder: &Path) {
     if let Err(error) = fs::remove_dir_all(folder) {
-        eprintln!("cannot remove {}: {error}", folder.display());
+        log::fault_with("cannot remove", folder, error);
     }
 }
 

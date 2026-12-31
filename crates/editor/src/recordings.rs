@@ -1,7 +1,7 @@
 //! Where a spoken comment's recording is kept: in the data folder while the project is a
 //! draft, and in a folder beside the project file once it has a name.
 
-use crate::{EditError, Editor, OpenError};
+use crate::{EditError, Editor, OpenError, log};
 use std::path::{Path, PathBuf};
 
 impl Editor {
@@ -55,8 +55,8 @@ impl Editor {
         if from == to || !from.is_dir() {
             return;
         }
-        if std::fs::create_dir_all(&to).is_err() {
-            eprintln!("cannot keep recordings in {}", to.display());
+        if let Err(error) = std::fs::create_dir_all(&to) {
+            log::fault_with("cannot keep recordings in", &to, error);
             return;
         }
         let Ok(entries) = std::fs::read_dir(&from) else {
@@ -68,8 +68,8 @@ impl Editor {
                 continue;
             }
             let dest = to.join(entry.file_name());
-            if move_file(&source, &dest).is_err() {
-                eprintln!("cannot move {}", source.display());
+            if let Err(error) = move_file(&source, &dest) {
+                log::fault_with("cannot move", &source, error);
                 continue;
             }
             self.moved(&source, &dest, None);

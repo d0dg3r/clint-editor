@@ -1,6 +1,6 @@
 //! Writes project files on a thread of its own, so that saving never blocks an edit.
 
-use crate::project_file;
+use crate::{log, project_file};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -112,7 +112,7 @@ fn write_all(shared: &Shared) {
             drop(queue);
             let result = project_file::replace(&path, &contents);
             if let Err(error) = &result {
-                eprintln!("cannot save {}: {error}", path.display());
+                log::fault_with("cannot save", &path, error);
             }
             queue = shared.queue();
             queue.writing = false;

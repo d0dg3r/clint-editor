@@ -15,6 +15,7 @@ gpui_kit::actions!(
         Deselect,
         TogglePlay,
         Split,
+        Duplicate,
         ZoomIn,
         ZoomOut,
         ZoomFit,
@@ -31,6 +32,7 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("space", TogglePlay, OUTSIDE_TEXT),
         KeyBinding::new("s", Split, OUTSIDE_TEXT),
+        KeyBinding::new("ctrl-d", Duplicate, OUTSIDE_TEXT),
         KeyBinding::new("delete", DeleteSelected, OUTSIDE_TEXT),
         KeyBinding::new("backspace", DeleteSelected, OUTSIDE_TEXT),
         KeyBinding::new("ctrl-z", Undo, OUTSIDE_TEXT),

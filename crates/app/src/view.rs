@@ -17,6 +17,7 @@ mod pin;
 mod preview;
 mod project;
 mod recognise;
+mod report;
 mod screen;
 mod speed;
 mod start;
@@ -46,10 +47,11 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use keys::{
-    DeleteSelected, Deselect, NextFrame, NextSecond, PreviousFrame, PreviousSecond, Redo, Split,
-    ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
+    DeleteSelected, Deselect, Duplicate, NextFrame, NextSecond, PreviousFrame, PreviousSecond,
+    Redo, Split, ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
 };
 use project::ProjectInfo;
+pub use project::data_folder;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
@@ -224,7 +226,7 @@ impl MainView {
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
             if let Some(reason) = silent_because {
-                eprintln!("sound output: {reason}");
+                editor::fault("sound output", reason);
                 sound_problem = Some(t!("error_no_sound").into_owned());
             }
             transport
@@ -832,6 +834,18 @@ impl MainView {
             Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
             Some(Err(error)) => self.message = Some(messages::edit(&error)),
             _ => {}
+        }
+    }
+
+    /// Puts a copy of the selected clip behind it and selects the copy.
+    fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Item::Clip(clip)) = self.selection else {
+            return;
+        };
+        match self.edit(window, cx, |editor| editor.apply(Edit::Duplicate { clip })) {
+            Some(Ok(copy)) => self.select(copy, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            None => {}
         }
     }
 
@@ -1560,6 +1574,7 @@ impl Render for MainView {
                 }),
             )
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
+            .on_action(cx.listener(|this, _: &Duplicate, window, cx| this.duplicate(window, cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {

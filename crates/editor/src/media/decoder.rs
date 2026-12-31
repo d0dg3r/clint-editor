@@ -2,8 +2,9 @@
 
 use super::frame::Frame;
 use crate::drivers;
+use crate::log::{self, Fact};
 use ffmpeg_sys_next as ff;
-use std::ffi::{c_char, c_int};
+use std::ffi::{CStr, c_char, c_int};
 use std::ptr::{null, null_mut};
 
 /// Which processor may decode.
@@ -119,6 +120,7 @@ impl Decoder {
                 let _one_at_a_time = drivers::lock();
                 for index in 0..KINDS.len() {
                     if let Some(decoder) = Self::on_graphics_card(parameters, index, devices) {
+                        decoder.log_use(parameters);
                         return Some(decoder);
                     }
                 }
@@ -129,7 +131,19 @@ impl Decoder {
 
     pub unsafe fn on_cpu(parameters: *const ff::AVCodecParameters) -> Option<Decoder> {
         // As many threads as FFmpeg sees fit.
-        unsafe { Self::on_cpu_with(parameters, 0) }
+        let decoder = unsafe { Self::on_cpu_with(parameters, 0) }?;
+        unsafe { decoder.log_use(parameters) };
+        Some(decoder)
+    }
+
+    unsafe fn log_use(&self, parameters: *const ff::AVCodecParameters) {
+        // Never null.
+        let codec = unsafe { CStr::from_ptr(ff::avcodec_get_name((*parameters).codec_id)) };
+        let way = self.hardware.unwrap_or("processor");
+        log::uses(
+            Fact::Decoder,
+            &format!("{} ({way})", codec.to_string_lossy()),
+        );
     }
 
     /// For a single picture, on the calling thread only.

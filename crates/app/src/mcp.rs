@@ -135,7 +135,7 @@ fn run_bridge() -> i32 {
     {
         Ok(runtime) => runtime,
         Err(error) => {
-            eprintln!("cannot start MCP: {error}");
+            editor::fault("cannot start MCP", error);
             return 1;
         }
     };
@@ -143,7 +143,7 @@ fn run_bridge() -> i32 {
         match connect().await {
             Ok(stream) => {
                 if let Err(error) = forward(stream).await {
-                    eprintln!("MCP bridge: {error}");
+                    editor::fault("MCP bridge", error);
                     1
                 } else {
                     0
@@ -162,7 +162,7 @@ async fn refuse() -> i32 {
             0
         }
         Err(error) => {
-            eprintln!("MCP bridge: {error}");
+            editor::fault("MCP bridge", error);
             1
         }
     }
@@ -188,7 +188,7 @@ fn listen(
     };
     runtime.block_on(async move {
         if let Err(error) = serve_window(editor, playhead, asks, stop, cancel, ready).await {
-            eprintln!("MCP: {error}");
+            editor::fault("MCP", error);
         }
     });
 }

@@ -522,6 +522,13 @@ impl Project {
             .chain(pins)
     }
 
+    /// Copies everything that belongs to a clip for `copy`, a copy of it.
+    fn copy_anchored(&mut self, clip: ClipId, copy: ClipId) {
+        let sounds = self.copy_sounds(clip, copy);
+        self.copy_texts(clip, copy, &sounds);
+        self.copy_overlays(clip, copy);
+    }
+
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
         self.texts.retain(|text| text.anchor.clip() != clip);
@@ -605,6 +612,21 @@ impl Project {
             anchor.follow(&split);
         }
         Some(id)
+    }
+
+    /// Puts a copy of a clip directly behind it, with copies of what is anchored to it, and
+    /// returns the copy. `None` if there is no such clip.
+    pub(crate) fn duplicate_clip(&mut self, id: ClipId) -> Option<ClipId> {
+        let index = self.index_of(id)?;
+        let copy = self.new_name();
+        let original = &mut self.main_track[index];
+        let mut clip = original.clone();
+        clip.id = copy;
+        // It leads to the clip behind, which the copy is in front of now.
+        original.transition = None;
+        self.main_track.insert(index + 1, clip);
+        self.copy_anchored(id, copy);
+        Some(copy)
     }
 
     /// Whether there is nothing in the film that could be lost.

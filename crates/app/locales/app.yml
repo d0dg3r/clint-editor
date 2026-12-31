@@ -265,6 +265,9 @@ split:
 split_keys:
   en: Split at the playhead (S)
   de: An der Abspielposition teilen (S)
+duplicate:
+  en: Duplicate
+  de: Duplizieren
 error_no_room_to_split:
   en: There is no room to split here. Move the playhead into the middle of a clip.
   de: Hier ist kein Platz zum Teilen. Setz die Abspielposition mitten in einen Clip.
@@ -625,6 +628,9 @@ mcp_want_trim:
 mcp_want_split:
   en: "Split the clip at %{time}."
   de: "Den Clip bei %{time} teilen."
+mcp_want_duplicate:
+  en: Duplicate a clip with everything attached to it.
+  de: Einen Clip mit allem duplizieren, was an ihm hängt.
 mcp_want_move_clip:
   en: Move a clip.
   de: Einen Clip verschieben.
@@ -757,6 +763,21 @@ about_ffmpeg:
 about_others:
   en: "The other Rust libraries are under these licences: %{licences}. Their source code is on crates.io."
   de: "Die übrigen Rust-Bibliotheken stehen unter diesen Lizenzen: %{licences}. Ihr Quelltext liegt auf crates.io."
+report_open:
+  en: Report a fault…
+  de: Fehlerbericht …
+report_title:
+  en: Report of faults
+  de: Fehlerbericht
+report_explanation:
+  en: "Something went wrong? Copy this report and give it to whoever helps you. It contains no file names, no paths and no words from your film. Clint does not send it anywhere."
+  de: "Etwas ist schiefgegangen? Kopiere diesen Bericht und gib ihn weiter an jemanden, der dir hilft. Er enthält keine Dateinamen, keine Ordner und keine Wörter aus deinem Film. Clint verschickt ihn nirgendwohin."
+report_copy:
+  en: Copy report
+  de: Bericht kopieren
+report_copied:
+  en: Copied
+  de: Kopiert
 zoom_in:
   en: Zoom into the film strip (Ctrl++)
   de: Filmstreifen vergrößern (Strg++)

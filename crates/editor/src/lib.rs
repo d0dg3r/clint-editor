@@ -11,6 +11,7 @@ mod frame_rate;
 mod framing;
 mod history;
 mod import;
+mod log;
 mod look;
 mod media;
 mod mix;
@@ -38,6 +39,7 @@ pub use film::{Film, PREVIEW_RATE, Pictures};
 pub use frame_rate::FrameRate;
 pub use framing::{AspectRatio, Borders};
 pub use import::Added;
+pub use log::{fault, report, start_log};
 pub use look::{Adjustments, Effect, Look};
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
@@ -146,6 +148,10 @@ pub enum Edit {
     },
     /// Cuts the clip shown at a film time in two. The second part is what the edit adds.
     Split { at: Duration },
+    /// Puts a copy of a clip directly behind it, with copies of everything attached to it.
+    /// The copy is what the edit adds. A transition behind the clip is behind the copy
+    /// afterwards.
+    Duplicate { clip: ClipId },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
     /// Gives a clip a picture effect, or takes it away.
@@ -606,6 +612,10 @@ impl Editor {
             }
             Edit::Split { at } => {
                 let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
+                Ok(Some(Item::Clip(id)))
+            }
+            Edit::Duplicate { clip } => {
+                let id = self.project.duplicate_clip(clip).ok_or(EditError::Gone)?;
                 Ok(Some(Item::Clip(id)))
             }
             Edit::MoveClip { clip, to } => {

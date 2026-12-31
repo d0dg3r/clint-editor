@@ -1,6 +1,7 @@
 //! The "About" dialog: what Clint is, whom it thanks, and the licences of what it is made of.
 //! A package also carries the full licence texts.
 
+use super::report;
 use super::start::brand_lockup;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
@@ -58,6 +59,12 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .children(parts)
             .child(t!("about_ffmpeg").into_owned())
             .child(t!("about_others", licences = OTHER_LICENCES).into_owned());
+        let report = Button::new("report-fault")
+            .label(t!("report_open").into_owned())
+            .on_click(|_, window, cx| {
+                window.close_dialog(cx);
+                report::open(window, cx);
+            });
         let close = Button::new("close-about")
             .primary()
             .label(t!("close").into_owned())
@@ -68,6 +75,13 @@ pub fn open(window: &mut Window, cx: &mut App) {
             // The button below closes it; so does the Escape key.
             .close_button(false)
             .child(content)
-            .child(div().flex().justify_end().pt_3().child(close))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .pt_3()
+                    .child(report)
+                    .child(close),
+            )
     });
 }

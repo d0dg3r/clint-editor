@@ -5,6 +5,7 @@
 
 use crate::claim::{Claim, Taken};
 use crate::history::History;
+use crate::log;
 use crate::project::Project;
 use crate::project_file::{self, ReadError};
 use crate::recent::{self, draft, is_draft};
@@ -147,7 +148,7 @@ impl Editor {
         project_file::encode(&self.project)
             .and_then(|contents| project_file::replace(&path, &contents))
             .map_err(|error| {
-                eprintln!("cannot save {}: {error}", path.display());
+                log::fault_with("cannot save", &path, error);
                 cannot_save()
             })?;
         if let Some(draft) = self.open_draft().filter(|draft| **draft != path) {
@@ -233,7 +234,7 @@ impl Editor {
         match project_file::encode(&self.project) {
             Ok(contents) => self.saver.submit(file.clone(), contents),
             Err(error) => {
-                eprintln!("cannot save {}: {error}", file.display());
+                log::fault_with("cannot save", file, error);
                 self.saver.set_failed(true);
             }
         }
@@ -279,7 +280,7 @@ impl Editor {
             .find(|kept| !kept.exists())
             .expect("there is a free number");
         if let Err(error) = std::fs::rename(&draft, &kept) {
-            eprintln!("cannot move {}: {error}", draft.display());
+            log::fault_with("cannot move", &draft, error);
             self.nothing_opened();
             return Err(ProjectError::Unreadable { path: draft });
         }
@@ -386,7 +387,7 @@ impl Editor {
             },
         };
         if let Err(error) = result {
-            eprintln!("cannot write {}: {error}", note.display());
+            log::fault_with("cannot write", &note, error);
         }
     }
 

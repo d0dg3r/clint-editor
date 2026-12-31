@@ -13,6 +13,7 @@ mod measure;
 mod messages;
 mod recording;
 mod sound;
+mod system;
 mod theme;
 mod transport;
 mod view;
@@ -22,6 +23,11 @@ use gpui_kit::*;
 rust_i18n::i18n!("locales", fallback = "en");
 
 fn main() {
+    // First of all, so that no fault is missed.
+    if let Some(data_folder) = view::data_folder() {
+        editor::start_log(&data_folder, &system::name());
+    }
+
     if let Some(code) = command_line::export() {
         std::process::exit(code);
     }
@@ -53,7 +59,7 @@ fn main() {
             cx.new(|cx| view::Screen::new(window, cx))
         });
         if let Err(error) = opened {
-            eprintln!("cannot open the window: {error}");
+            editor::fault("cannot open the window", error);
             cx.quit();
         }
         cx.on_window_closed(|cx, _| cx.quit()).detach();

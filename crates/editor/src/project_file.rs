@@ -85,7 +85,7 @@ pub(crate) fn replace(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(folder) = folder
         && let Err(error) = File::open(folder).and_then(|folder| folder.sync_all())
     {
-        eprintln!("cannot sync {}: {error}", folder.display());
+        crate::log::fault_with("cannot sync", folder, error);
     }
     Ok(())
 }
