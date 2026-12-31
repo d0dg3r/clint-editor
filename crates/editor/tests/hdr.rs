@@ -113,7 +113,15 @@ fn tagged_in_the_container_only(source: &Path, target: &Path, more: &str) {
     let status = common::tool("ffmpeg")
         .arg("-i")
         .arg(source)
-        .args(["-c", "copy", "-bsf:v", &strip, "-movflags", "+write_colr", "-y"])
+        .args([
+            "-c",
+            "copy",
+            "-bsf:v",
+            &strip,
+            "-movflags",
+            "+write_colr",
+            "-y",
+        ])
         .arg(target)
         .status()
         .expect("cannot run ffmpeg");

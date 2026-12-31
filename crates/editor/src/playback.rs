@@ -100,6 +100,9 @@ struct State {
     composing_still: bool,
     still: Option<Shown>,
 
+    /// The number of the last picture of playback handed out since the last jump.
+    handed: Option<u64>,
+
     /// Composed pictures for playback, in order of their frame numbers.
     ahead: VecDeque<(u64, Result<Picture, PictureError>)>,
     next_frame: u64,
@@ -138,6 +141,13 @@ impl State {
         let heard = self.pulled as i64 - count as i64 - samples(latency) + samples(at.elapsed());
         let heard = heard.clamp(sample_of(self.position) as i64, self.pulled as i64);
         time_of(heard as u64)
+    }
+
+    /// The film time of the picture that is shown: during playback, the one handed out
+    /// last, which the clock may have run past.
+    fn shown_time(&self) -> Duration {
+        let handed = self.handed.filter(|_| self.playing);
+        handed.map_or(self.position, Film::frame_time)
     }
 
     /// Goes on with a film that only sounds different: what was mixed ahead is mixed anew.
@@ -185,6 +195,7 @@ impl State {
         self.mixed_to = sample;
         self.pulled = sample;
         self.last_pull = None;
+        self.handed = None;
         self.next_frame = Film::frame_of(self.position);
         self.uncounted = self.next_frame;
         self.last_shown = None;
@@ -229,6 +240,7 @@ impl Player {
                 wanted: None,
                 composing_still: false,
                 still: None,
+                handed: None,
                 ahead: VecDeque::new(),
                 next_frame: 0,
                 mixed: VecDeque::new(),
@@ -295,7 +307,7 @@ impl Player {
                 return false;
             }
             state.position = if film.same_project(&state.film) {
-                state.clock().min(film.length())
+                state.shown_time().min(film.length())
             } else {
                 Duration::ZERO
             };
@@ -384,16 +396,27 @@ impl Player {
         }
     }
 
+    /// Stops on the picture that is shown, so that a cut made here is a cut there.
     pub fn pause(&mut self) {
         self.change(|state| {
             state.stop_at_end();
             if state.playing {
-                // On a picture of the preview, so that a cut made here is a cut at what
-                // is shown: a 60 source has another picture before the next one.
-                state.position = Film::frame_time(Film::frame_of(state.clock()));
+                state.position = state.shown_time();
+                // None since the last jump: the one on screen is from elsewhere.
+                if state.handed.is_none() {
+                    state.wanted = Some(state.still_at(false, true));
+                }
                 state.stop_playing();
             }
         });
+    }
+
+    /// Where the playhead stands for what is seen: while playing, the film time of the
+    /// picture that is shown, which is where a pause stops and an edit cuts.
+    pub fn shown_time(&self) -> Duration {
+        let mut state = self.shared.lock();
+        state.stop_at_end();
+        state.shown_time()
     }
 
     /// Moves the playhead, for a click or the end of a drag. While playing, playback goes
@@ -458,6 +481,7 @@ impl Player {
                 statistics.longest_gap = statistics.longest_gap.max(now - last);
             }
             state.uncounted = frame + 1;
+            state.handed = Some(frame);
             state.last_shown = Some(now);
             Some(Shown {
                 time: Film::frame_time(frame),

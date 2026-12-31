@@ -35,8 +35,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, Film, FrameRate, Item, Layout, PREVIEW_RATE, Preset,
-    ProjectError, RecentProject, SaveState, SaveStatus, SoundId,
+    Codec, Edit, Editor, ExportJob, FrameRate, Item, Layout, PREVIEW_RATE, Preset, ProjectError,
+    RecentProject, SaveState, SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -560,9 +560,14 @@ impl MainView {
         let Some(transport) = &mut self.transport else {
             return;
         };
+        let was_playing = transport.player.is_playing();
         // Saving, for one, changes nothing to see, and playback goes on.
         if transport.set_film(film) {
             transport.dragging = None;
+            // The change paused: the playhead is where the player stopped.
+            if was_playing {
+                self.playhead = transport.player.position();
+            }
             self.set_playhead(self.playhead, window, cx);
         }
         cx.notify();
@@ -820,11 +825,10 @@ impl MainView {
         if self.layout.clips.is_empty() {
             return;
         }
-        // While the film plays, the playhead runs between the pictures: cut at what is shown.
-        let at = if self.is_playing() {
-            Film::frame_time(Film::frame_of(self.playhead))
-        } else {
-            self.playhead
+        // While the film plays, the playhead runs on past the picture: cut at what is shown.
+        let at = match &self.transport {
+            Some(transport) if transport.player.is_playing() => transport.player.shown_time(),
+            _ => self.playhead,
         };
         match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
             Some(Ok(second)) if self.selection.is_some() => self.select(second, cx),
