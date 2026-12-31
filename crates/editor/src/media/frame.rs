@@ -93,6 +93,13 @@ pub struct Colours {
     pub full_range: bool,
 }
 
+/// The curve an HDR picture is coded with (ITU-R BT.2100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Curve {
+    Hlg,
+    Pq,
+}
+
 /// One plane of a picture. Rows are `stride` bytes apart.
 pub struct Plane<'a> {
     pub data: &'a [u8],
@@ -157,17 +164,37 @@ impl Frame {
         }
     }
 
-    /// Converts to yuv420p, or yuva420p to keep transparency, unless the renderer can take the layout as it is.
+    /// `None` for a picture in the ordinary range, also for one that says nothing.
+    pub fn curve(&self) -> Option<Curve> {
+        use ff::AVColorTransferCharacteristic::*;
+        match unsafe { (*self.0).color_trc } {
+            AVCOL_TRC_ARIB_STD_B67 => Some(Curve::Hlg),
+            AVCOL_TRC_SMPTE2084 => Some(Curve::Pq),
+            _ => None,
+        }
+    }
+
+    /// Converts to yuv420p, or yuva420p to keep transparency, unless the renderer can take
+    /// the layout as it is. HDR pictures keep 10 bits: the renderer applies their curve.
     pub fn into_renderable(self) -> Option<Frame> {
         use ff::AVPixelFormat::*;
-        let direct = [
-            AV_PIX_FMT_YUV420P,
-            AV_PIX_FMT_YUVJ420P,
-            AV_PIX_FMT_NV12,
-            AV_PIX_FMT_YUVA420P,
-        ]
-        .iter()
-        .any(|&format| format as i32 == self.format());
+        let layouts: &[ff::AVPixelFormat] = if self.curve().is_some() {
+            &[
+                AV_PIX_FMT_YUV420P10LE,
+                AV_PIX_FMT_YUVA420P10LE,
+                AV_PIX_FMT_P010LE,
+                AV_PIX_FMT_P012LE,
+                AV_PIX_FMT_P016LE,
+            ]
+        } else {
+            &[
+                AV_PIX_FMT_YUV420P,
+                AV_PIX_FMT_YUVJ420P,
+                AV_PIX_FMT_NV12,
+                AV_PIX_FMT_YUVA420P,
+            ]
+        };
+        let direct = layouts.iter().any(|&format| format as i32 == self.format());
         // Negative strides (bottom-up pictures) are straightened by the conversion too.
         if direct && unsafe { (*self.0).linesize[0] } > 0 {
             return Some(self);
@@ -216,7 +243,8 @@ impl Frame {
         }
     }
 
-    /// A yuv420p or yuva420p copy in the given size, and in other primary colours if asked for.
+    /// A yuv420p or yuva420p copy in the given size, and in other primary colours if asked
+    /// for. An HDR picture stays in 10 bits.
     fn converted(
         &self,
         width: u32,
@@ -230,18 +258,23 @@ impl Frame {
             if ff::av_frame_copy_props(out, self.0) < 0 {
                 return None;
             }
-            (*out).format = if self.has_alpha() {
-                AV_PIX_FMT_YUVA420P as i32
-            } else {
-                AV_PIX_FMT_YUV420P as i32
-            };
+            (*out).format = match (self.curve().is_some(), self.has_alpha()) {
+                (false, false) => AV_PIX_FMT_YUV420P,
+                (false, true) => AV_PIX_FMT_YUVA420P,
+                (true, false) => AV_PIX_FMT_YUV420P10LE,
+                (true, true) => AV_PIX_FMT_YUVA420P10LE,
+            } as i32;
             (*out).width = width as i32;
             (*out).height = height as i32;
             if let Some(primaries) = primaries {
                 (*out).color_primaries = primaries;
             }
             if (*out).colorspace == ff::AVColorSpace::AVCOL_SPC_RGB {
-                (*out).colorspace = ff::AVColorSpace::AVCOL_SPC_BT709;
+                (*out).colorspace = if self.curve().is_some() {
+                    ff::AVColorSpace::AVCOL_SPC_BT2020_NCL
+                } else {
+                    ff::AVColorSpace::AVCOL_SPC_BT709
+                };
                 (*out).color_range = ff::AVColorRange::AVCOL_RANGE_MPEG;
             }
             let mut scaler = ff::sws_alloc_context();
@@ -272,6 +305,8 @@ impl Frame {
             AVCOL_SPC_BT709 => (0.2126, 0.0722),
             AVCOL_SPC_BT470BG | AVCOL_SPC_SMPTE170M => (0.299, 0.114),
             AVCOL_SPC_BT2020_NCL | AVCOL_SPC_BT2020_CL => (0.2627, 0.0593),
+            // BT.2100 codes HDR with BT.2020 only.
+            _ if self.curve().is_some() => (0.2627, 0.0593),
             // Untagged: HD is usually BT.709, smaller pictures BT.601.
             _ if self.size().1 >= 720 => (0.2126, 0.0722),
             _ => (0.299, 0.114),
@@ -281,27 +316,49 @@ impl Frame {
         Colours { kr, kb, full_range }
     }
 
-    /// Whether the two colour channels share one plane (NV12).
+    /// Whether the two colour channels share one plane (NV12, P010).
     pub fn interleaved_chroma(&self) -> bool {
-        self.format() == ff::AVPixelFormat::AV_PIX_FMT_NV12 as i32
+        use ff::AVPixelFormat::*;
+        self.format() == AV_PIX_FMT_NV12 as i32 || self.high_bits_first()
     }
 
-    /// Y, U, V for yuv420p, and A for yuva420p; Y, UV for NV12. Only for a renderable frame.
+    /// P010 and its like keep their bits at the upper end of two bytes.
+    fn high_bits_first(&self) -> bool {
+        use ff::AVPixelFormat::*;
+        [AV_PIX_FMT_P010LE, AV_PIX_FMT_P012LE, AV_PIX_FMT_P016LE]
+            .iter()
+            .any(|&format| format as i32 == self.format())
+    }
+
+    /// What the two bytes of a sample of an HDR picture are to be multiplied with to give
+    /// its value in 10 bits.
+    pub fn ten_bit_factor(&self) -> f32 {
+        if self.high_bits_first() {
+            1.0 / 64.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Y, U, V for yuv420p, and A for yuva420p; Y, UV for NV12 and P010. Only for a
+    /// renderable frame. In HDR pictures a sample takes two bytes.
     pub fn planes(&self) -> Vec<Plane<'_>> {
         let (width, height) = self.size();
         let half = (width.div_ceil(2), height.div_ceil(2));
         let full = ((width, height), 1);
         let layout: &[((u32, u32), u32)] = if self.interleaved_chroma() {
             &[full, (half, 2)]
-        } else if self.format() == ff::AVPixelFormat::AV_PIX_FMT_YUVA420P as i32 {
+        } else if self.has_alpha() {
             &[full, (half, 1), (half, 1), full]
         } else {
             &[full, (half, 1), (half, 1)]
         };
+        let bytes_per_sample = if self.curve().is_some() { 2 } else { 1 };
         layout
             .iter()
             .enumerate()
-            .map(|(i, &((width, height), bytes_per_texel))| unsafe {
+            .map(|(i, &((width, height), samples))| unsafe {
+                let bytes_per_texel = samples * bytes_per_sample;
                 let stride = (*self.0).linesize[i] as u32;
                 // The last row need not be padded to the full stride.
                 let length = (stride * (height - 1) + width * bytes_per_texel) as usize;
