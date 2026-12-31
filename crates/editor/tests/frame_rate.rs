@@ -80,7 +80,7 @@ fn undo_and_redo_take_the_frame_rate_along() {
 
     // A film without a video has no first one yet.
     let video = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(video))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(video)])).unwrap();
     editor.apply(Edit::AddMedia(clip(&dir, 30))).unwrap();
     assert_eq!(editor.layout().frame_rate, FrameRate::Thirty);
 }
@@ -132,7 +132,7 @@ fn a_project_from_before_stays_at_30() {
     let mut again = Editor::new().unwrap();
     again.open(&project).unwrap();
     let video = again.layout().clips[1].id;
-    again.apply(Edit::Delete(Item::Clip(video))).unwrap();
+    again.apply(Edit::Delete(vec![Item::Clip(video)])).unwrap();
     again.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
     assert_eq!(again.layout().frame_rate, FrameRate::Thirty);
 }
@@ -148,7 +148,7 @@ fn a_project_from_before_with_only_a_sound_stays_at_30() {
     let at = Duration::ZERO;
     editor.apply(Edit::AddSound { path: tone, at }).unwrap();
     let video = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(video))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(video)])).unwrap();
 
     let mut reopened = reopened_as_from_before(editor, &project);
     reopened.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();
@@ -162,7 +162,7 @@ fn an_empty_project_from_before_may_still_choose() {
     let project = dir.join("film.clint");
     let mut editor = film_of(&dir, 30);
     let video = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(video))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(video)])).unwrap();
 
     let mut reopened = reopened_as_from_before(editor, &project);
     reopened.apply(Edit::AddMedia(clip(&dir, 60))).unwrap();

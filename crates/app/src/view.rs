@@ -849,21 +849,16 @@ impl MainView {
             }
         }
         let attached = all.len() - items.len();
-        let (edit, said) = match self.selection.single() {
-            Some(item) => {
-                let said = match attached {
-                    0 => None,
-                    1 => Some(t!("deleted_with_one")),
-                    count => Some(t!("deleted_with_many", count = count)),
-                };
-                (Edit::Delete(item), said)
-            }
+        let said = match self.selection.single() {
+            Some(_) => match attached {
+                0 => None,
+                1 => Some(t!("deleted_with_one")),
+                count => Some(t!("deleted_with_many", count = count)),
+            },
             None if items.is_empty() => return,
-            None => {
-                let said = t!("deleted_several", count = all.len());
-                (Edit::DeleteSeveral(items), Some(said))
-            }
+            None => Some(t!("deleted_several", count = all.len())),
         };
+        let edit = Edit::Delete(items);
         self.apply(edit, window, cx);
         if self.message.is_none() && !self.busy {
             self.deleted = said.map(Cow::into_owned);
@@ -879,26 +874,29 @@ impl MainView {
         }
     }
 
-    /// Keeps what is selected to be pasted: one thing, or several clips with what is
-    /// attached to them. `false` if there is nothing to keep, and for several things that
-    /// are not clips, of which none is taken.
-    fn copy_selected(&mut self, cx: &mut Context<Self>) -> bool {
-        let single = self.selection.single();
-        let clips = if single.is_none() && !self.selection.is_empty() {
-            match self.selected_clips(cx) {
-                Some(clips) => clips,
-                None => return false,
+    /// What copying and duplicating act on: the thing selected, or the clips that several
+    /// selected things stand for. `None` without a selection, and if several hold something
+    /// that is not a clip, of which none is then taken.
+    fn selection_to_act_on(&mut self, cx: &mut Context<Self>) -> Option<Vec<Item>> {
+        match self.selection.single() {
+            Some(item) => Some(vec![item]),
+            None if self.selection.is_empty() => None,
+            None => {
+                let clips = self.selected_clips(cx)?;
+                Some(clips.into_iter().map(Item::Clip).collect())
             }
-        } else {
-            Vec::new()
+        }
+    }
+
+    /// Keeps what is selected to be pasted. `false` if there is nothing to keep.
+    fn copy_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(items) = self.selection_to_act_on(cx) else {
+            return false;
         };
         let Some(editor) = self.editor.as_ref().filter(|_| !self.busy) else {
             return false;
         };
-        match single {
-            Some(item) => lock(editor).copy(item),
-            None => lock(editor).copy_clips(&clips),
-        }
+        lock(editor).copy(&items)
     }
 
     fn cut_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -947,16 +945,18 @@ impl MainView {
 
     /// Puts copies of the selected clips behind the last of them and selects the copies.
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let clips = match self.selection.single() {
-            Some(Item::Clip(clip)) => vec![clip],
-            None if !self.selection.is_empty() => match self.selected_clips(cx) {
-                Some(clips) => clips,
-                None => return,
-            },
-            _ => return,
+        let Some(items) = self.selection_to_act_on(cx) else {
+            return;
+        };
+        let clips = items.iter().map(|&item| match item {
+            Item::Clip(clip) => Some(clip),
+            _ => None,
+        });
+        let Some(clips) = clips.collect() else {
+            return;
         };
         let before = self.layout.clips.iter().map(|clip| clip.id).collect();
-        let edit = Edit::DuplicateSeveral(clips);
+        let edit = Edit::Duplicate { clips };
         match self.edit(window, cx, |editor| editor.apply(edit)) {
             Some(Ok(_)) => self.select_new_clips(&before, cx),
             Some(Err(error)) => self.message = Some(messages::edit(&error)),

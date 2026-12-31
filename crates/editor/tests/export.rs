@@ -488,7 +488,7 @@ fn edits_made_while_a_film_is_exported_do_not_change_it() {
     let (mut editor, target) = red_film_over_an_old_one("edited_meanwhile");
     let job = editor.export(&target).with_ffmpeg(ffmpeg());
     let clip = editor.layout().clips[0].id;
-    editor.apply(Edit::Delete(Item::Clip(clip))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
 
     job.run(&AtomicBool::new(false), |_| {}).unwrap();
 

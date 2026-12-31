@@ -66,7 +66,7 @@ fn a_transition_overlaps_two_clips_and_shortens_the_film() {
     );
 
     let clip = first;
-    let removed = Edit::Delete(Item::Transition(clip));
+    let removed = Edit::Delete(vec![Item::Transition(clip)]);
     editor.apply(removed).unwrap();
     assert_eq!(editor.layout().length, ms(9500));
     assert!(editor.undo());
@@ -109,15 +109,25 @@ fn the_last_clip_has_none_after_reordering_and_deleting() {
     fade(&mut editor, second, ms(1000));
 
     let to = 2;
-    editor.apply(Edit::MoveClip { clip: second, to }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![second],
+            to,
+        })
+        .unwrap();
     assert_eq!(placed(&editor.layout()), [(0, 1000), (3000, 0), (5000, 0)]);
     // Moving it back does not bring it back.
     let to = 1;
-    editor.apply(Edit::MoveClip { clip: second, to }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![second],
+            to,
+        })
+        .unwrap();
     assert_eq!(placed(&editor.layout()), [(0, 1000), (3000, 0), (7000, 0)]);
 
     fade(&mut editor, second, ms(1000));
-    editor.apply(Edit::Delete(Item::Clip(third))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(third)])).unwrap();
     assert_eq!(placed(&editor.layout()), [(0, 1000), (3000, 0)]);
     card(&mut editor, ms(2000));
     assert_eq!(placed(&editor.layout()), [(0, 1000), (3000, 0), (7000, 0)]);

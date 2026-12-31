@@ -144,9 +144,14 @@ fn sounds_keep_their_film_time_when_clips_change() {
     let beep = tone(&dir.join("beep.wav"), 1, 1000, 0.4);
     add_sound(&mut editor, beep, 2.5);
 
-    editor.apply(Edit::MoveClip { clip: first, to: 1 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 1,
+        })
+        .unwrap();
     assert_eq!(editor.layout().sounds[0].start, secs(2.5));
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     assert_eq!(editor.layout().sounds[0].start, secs(2.5));
 }
 
@@ -234,7 +239,7 @@ fn one_drag_is_one_undo_step_and_a_deleted_sound_comes_back() {
     editor.undo();
     assert_eq!(editor.layout().sounds[0].start, Duration::ZERO);
 
-    editor.apply(Edit::Delete(Item::Sound(id))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Sound(id)])).unwrap();
     assert!(editor.layout().sounds.is_empty());
     editor.undo();
     assert_eq!(editor.layout().sounds[0].id, id);

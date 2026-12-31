@@ -58,7 +58,7 @@ fn four_cards() -> (Editor, [ClipId; 4]) {
 
 fn move_several(editor: &mut Editor, clips: &[ClipId], to: usize) {
     let clips = clips.to_vec();
-    editor.apply(Edit::MoveSeveral { clips, to }).unwrap();
+    editor.apply(Edit::MoveClips { clips, to }).unwrap();
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn what_is_attached_moves_with_the_clips_and_one_undo_takes_it_back() {
 #[test]
 fn a_move_that_changes_nothing_is_no_step() {
     let (mut editor, [a, b, c, d]) = four_cards();
-    editor.apply(Edit::Delete(Item::Clip(d))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(d)])).unwrap();
     assert!(editor.undo());
 
     move_several(&mut editor, &[c, b], 1);
@@ -118,10 +118,10 @@ fn a_move_that_changes_nothing_is_no_step() {
 #[test]
 fn nothing_moves_if_one_of_the_clips_is_gone() {
     let (mut editor, [a, b, c, d]) = four_cards();
-    editor.apply(Edit::Delete(Item::Clip(d))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(d)])).unwrap();
 
     let clips = vec![c, d];
-    let moved = editor.apply(Edit::MoveSeveral { clips, to: 0 });
+    let moved = editor.apply(Edit::MoveClips { clips, to: 0 });
 
     assert!(matches!(moved, Err(EditError::Gone)));
     assert_eq!(order(&editor), [a, b, c]);

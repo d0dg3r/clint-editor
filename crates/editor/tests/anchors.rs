@@ -86,15 +86,20 @@ fn texts_move_with_their_anchor_clip() {
     text(&mut editor, ms(4000), "Hello");
 
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
     assert_eq!(placed(&editor), [(second, 1000)]);
 
     // Also when a clip before it gets longer or shorter.
-    editor.apply(Edit::MoveClip { clip: first, to: 0 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 0,
+        })
+        .unwrap();
     editor
         .apply(Edit::SetLength {
             clip: first,
@@ -138,8 +143,8 @@ fn splitting_sends_each_text_to_the_half_with_its_point() {
     );
     // It belongs to that half: the half takes it along.
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
@@ -198,7 +203,12 @@ fn a_moved_text_belongs_to_the_clip_it_now_starts_over() {
         .unwrap();
     assert_eq!(placed(&editor), [(second, 3500)]);
 
-    editor.apply(Edit::MoveClip { clip: first, to: 1 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![first],
+            to: 1,
+        })
+        .unwrap();
     assert_eq!(placed(&editor), [(second, 500)]);
 }
 
@@ -212,7 +222,9 @@ fn a_deleted_clip_takes_its_texts_along_and_undo_brings_them_back() {
     assert_eq!(before.anchored_to(second).len(), 2);
     assert_eq!(before.anchored_to(first), [Item::Text(kept)]);
 
-    editor.apply(Edit::Delete(Item::Clip(second))).unwrap();
+    editor
+        .apply(Edit::Delete(vec![Item::Clip(second)]))
+        .unwrap();
     assert_eq!(placed(&editor), [(first, 500)]);
 
     assert!(editor.undo());
@@ -237,10 +249,10 @@ fn a_text_can_be_changed_and_deleted() {
         .unwrap();
     assert_eq!(editor.layout().texts[0].text, changed);
 
-    editor.apply(Edit::Delete(Item::Text(id))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Text(id)])).unwrap();
     assert!(editor.layout().texts.is_empty());
     assert_eq!(
-        editor.apply(Edit::Delete(Item::Text(id))),
+        editor.apply(Edit::Delete(vec![Item::Text(id)])),
         Err(EditError::Gone)
     );
 }

@@ -218,7 +218,7 @@ fn a_sound_added_or_pasted_at_the_start_of_a_clip_belongs_to_it() {
     // Where a playhead that snapped there stands.
     let at = card_start(&editor);
     let added = sound(&mut editor, tone(&dir), at);
-    assert!(editor.copy(Item::Sound(added)));
+    assert!(editor.copy(&[Item::Sound(added)]));
     let Some(Item::Sound(pasted)) = editor.apply(Edit::Paste { at }).unwrap() else {
         panic!("no sound was pasted");
     };

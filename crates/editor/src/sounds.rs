@@ -202,11 +202,7 @@ impl Project {
             let pin = sound.pin.filter(|pin| pin.clip() == from)?;
             let id = SoundId(self.new_number());
             copies.push((sound.id, id));
-            Some(Sound {
-                id,
-                pin: Some(pin.in_copy(to)),
-                ..sound.clone()
-            })
+            Some(sound.renamed(id, Some(pin.in_copy(to)), sound.start))
         });
         self.sounds = sounds;
         copies

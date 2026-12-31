@@ -287,10 +287,9 @@ impl Project {
     pub(crate) fn copy_overlays(&mut self, from: ClipId, to: ClipId) {
         let mut overlays = std::mem::take(&mut self.overlays);
         with_copies(&mut overlays, |overlay| {
-            (overlay.anchor.clip() == from).then(|| StoredOverlay {
-                id: OverlayId(self.new_number()),
-                anchor: overlay.anchor.in_copy(to),
-                ..overlay.clone()
+            (overlay.anchor.clip() == from).then(|| {
+                let id = OverlayId(self.new_number());
+                overlay.renamed(id, overlay.anchor.in_copy(to))
             })
         });
         self.overlays = overlays;

@@ -140,8 +140,8 @@ fn overlays_follow_the_anchor_rules() {
     let id = overlay(&mut editor, &logo, 4000);
 
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
@@ -161,15 +161,15 @@ fn overlays_follow_the_anchor_rules() {
 
     let before = editor.layout();
     assert_eq!(before.anchored_to(first), [Item::Overlay(id)]);
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     assert!(editor.layout().overlays.is_empty());
     assert!(editor.undo());
     assert_eq!(editor.layout().overlays, before.overlays);
 
-    editor.apply(Edit::Delete(Item::Overlay(id))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Overlay(id)])).unwrap();
     assert!(editor.layout().overlays.is_empty());
     assert_eq!(
-        editor.apply(Edit::Delete(Item::Overlay(id))),
+        editor.apply(Edit::Delete(vec![Item::Overlay(id)])),
         Err(EditError::Gone)
     );
 }

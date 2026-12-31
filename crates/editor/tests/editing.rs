@@ -119,7 +119,7 @@ fn deleting_a_clip_closes_the_gap() {
     let mut editor = Editor::new().unwrap();
     let [_, two, _] = three_clips(&mut editor, "delete");
 
-    editor.apply(Edit::Delete(Item::Clip(two))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(two)])).unwrap();
 
     assert_eq!(
         track(&editor),
@@ -132,13 +132,21 @@ fn a_moved_clip_takes_its_new_place_and_the_others_close_up() {
     let mut editor = Editor::new().unwrap();
     let [one, _, three] = three_clips(&mut editor, "move");
 
-    let to_front = Edit::MoveClip { clip: three, to: 0 };
+    let to_front = Edit::MoveClips {
+        clips: vec![three],
+        to: 0,
+    };
     editor.apply(to_front).unwrap();
     let order = [("three", 0, 3), ("one", 3, 1), ("two", 4, 2)];
     assert_eq!(track(&editor), expected(&order, 6));
 
     // The index is the one the clip has afterwards; too large means the end.
-    editor.apply(Edit::MoveClip { clip: one, to: 9 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 9,
+        })
+        .unwrap();
     let order = [("three", 0, 3), ("two", 3, 2), ("one", 5, 1)];
     assert_eq!(track(&editor), expected(&order, 6));
 }
@@ -147,10 +155,13 @@ fn a_moved_clip_takes_its_new_place_and_the_others_close_up() {
 fn a_clip_that_is_no_longer_there_cannot_be_changed() {
     let mut editor = Editor::new().unwrap();
     let [one, _, _] = three_clips(&mut editor, "gone");
-    editor.apply(Edit::Delete(Item::Clip(one))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(one)])).unwrap();
 
-    let again = editor.apply(Edit::Delete(Item::Clip(one)));
-    let moved = editor.apply(Edit::MoveClip { clip: one, to: 0 });
+    let again = editor.apply(Edit::Delete(vec![Item::Clip(one)]));
+    let moved = editor.apply(Edit::MoveClips {
+        clips: vec![one],
+        to: 0,
+    });
 
     assert_eq!(again, Err(EditError::Gone));
     assert_eq!(moved, Err(EditError::Gone));
@@ -168,8 +179,13 @@ fn undo_and_redo_go_through_every_change() {
     editor.apply(Edit::AddMedia(one)).unwrap();
     editor.apply(Edit::AddMedia(two)).unwrap();
     let id = added(&mut editor, Edit::AddMedia(three));
-    editor.apply(Edit::MoveClip { clip: id, to: 0 }).unwrap();
-    editor.apply(Edit::Delete(Item::Clip(id))).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![id],
+            to: 0,
+        })
+        .unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(id)])).unwrap();
 
     let states = [
         expected(&[], 0),
@@ -196,14 +212,24 @@ fn undo_and_redo_go_through_every_change() {
 fn a_new_change_ends_redo_but_one_that_changes_nothing_is_no_step() {
     let mut editor = Editor::new().unwrap();
     let [one, two, _] = three_clips(&mut editor, "no_step");
-    editor.apply(Edit::Delete(Item::Clip(two))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(two)])).unwrap();
     editor.undo();
 
     // Dropped where it was: nothing to undo, and redo stays.
-    editor.apply(Edit::MoveClip { clip: one, to: 0 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 0,
+        })
+        .unwrap();
     assert!(editor.can_redo());
 
-    editor.apply(Edit::MoveClip { clip: one, to: 1 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 1,
+        })
+        .unwrap();
     assert!(!editor.can_redo());
     editor.undo();
     assert_eq!(track(&editor).0[0].0, "one");
@@ -213,7 +239,7 @@ fn a_new_change_ends_redo_but_one_that_changes_nothing_is_no_step() {
 fn a_restored_clip_keeps_its_name_and_picture_and_new_clips_get_other_names() {
     let mut editor = Editor::new().unwrap();
     let [_, two, three] = three_clips(&mut editor, "restored");
-    editor.apply(Edit::Delete(Item::Clip(two))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(two)])).unwrap();
     editor.undo();
 
     assert_eq!(editor.layout().clips[1].id, two);
@@ -233,7 +259,12 @@ fn the_changes_of_one_gesture_are_undone_at_once() {
     let [one, _, _] = three_clips(&mut editor, "gesture");
     let drag = |editor: &mut Editor, to| {
         editor.begin_step();
-        editor.apply(Edit::MoveClip { clip: one, to }).unwrap();
+        editor
+            .apply(Edit::MoveClips {
+                clips: vec![one],
+                to,
+            })
+            .unwrap();
     };
 
     drag(&mut editor, 1);
@@ -251,12 +282,22 @@ fn the_changes_of_one_gesture_are_undone_at_once() {
 fn a_gesture_that_ends_where_it_began_is_no_step() {
     let mut editor = Editor::new().unwrap();
     let [one, two, _] = three_clips(&mut editor, "there_and_back");
-    editor.apply(Edit::Delete(Item::Clip(two))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(two)])).unwrap();
     editor.undo();
 
     editor.begin_step();
-    editor.apply(Edit::MoveClip { clip: one, to: 1 }).unwrap();
-    editor.apply(Edit::MoveClip { clip: one, to: 0 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 1,
+        })
+        .unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 0,
+        })
+        .unwrap();
     editor.end_step();
 
     assert!(editor.can_redo(), "nothing changed, so redo stays");
@@ -270,8 +311,18 @@ fn undo_in_the_middle_of_a_gesture_takes_it_back_whole() {
     let [one, _, _] = three_clips(&mut editor, "interrupted");
 
     editor.begin_step();
-    editor.apply(Edit::MoveClip { clip: one, to: 1 }).unwrap();
-    editor.apply(Edit::MoveClip { clip: one, to: 2 }).unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 1,
+        })
+        .unwrap();
+    editor
+        .apply(Edit::MoveClips {
+            clips: vec![one],
+            to: 2,
+        })
+        .unwrap();
     assert!(editor.can_undo());
     editor.undo();
 

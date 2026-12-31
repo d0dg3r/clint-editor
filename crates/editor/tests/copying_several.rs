@@ -74,7 +74,9 @@ fn three_cards() -> (Editor, [ClipId; 3]) {
 }
 
 fn duplicate(editor: &mut Editor, clips: &[ClipId]) {
-    let edit = Edit::DuplicateSeveral(clips.to_vec());
+    let edit = Edit::Duplicate {
+        clips: clips.to_vec(),
+    };
     editor.apply(edit).unwrap();
 }
 
@@ -114,9 +116,9 @@ fn duplicates_lead_on_as_their_originals_and_the_last_takes_over_the_transition_
 #[test]
 fn nothing_is_duplicated_if_one_of_the_clips_is_gone() {
     let (mut editor, [a, b, c]) = three_cards();
-    editor.apply(Edit::Delete(Item::Clip(c))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(c)])).unwrap();
 
-    let duplicated = editor.apply(Edit::DuplicateSeveral(vec![a, c]));
+    let duplicated = editor.apply(Edit::Duplicate { clips: vec![a, c] });
 
     assert!(matches!(duplicated, Err(EditError::Gone)));
     assert_eq!(order(&editor), [a, b]);
@@ -125,8 +127,8 @@ fn nothing_is_duplicated_if_one_of_the_clips_is_gone() {
 #[test]
 fn several_clips_are_pasted_together_behind_the_clip_at_the_playhead() {
     let (mut editor, [a, b, c]) = three_cards();
-    assert!(editor.copy_clips(&[c, a]));
-    editor.apply(Edit::Delete(Item::Clip(c))).unwrap();
+    assert!(editor.copy(&[Item::Clip(c), Item::Clip(a)]));
+    editor.apply(Edit::Delete(vec![Item::Clip(c)])).unwrap();
 
     let pasted = editor.apply(Edit::Paste { at: ms(500) }).unwrap();
 
@@ -147,7 +149,7 @@ fn clips_pasted_at_the_end_have_no_transition_behind_the_last() {
     let (mut editor, [a, b, _]) = three_cards();
     lead(&mut editor, a);
     lead(&mut editor, b);
-    assert!(editor.copy_clips(&[a, b]));
+    assert!(editor.copy(&[Item::Clip(a), Item::Clip(b)]));
 
     editor.apply(Edit::Paste { at: ms(60_000) }).unwrap();
 
@@ -157,11 +159,11 @@ fn clips_pasted_at_the_end_have_no_transition_behind_the_last() {
 #[test]
 fn what_is_not_in_the_film_is_not_copied_and_leaves_what_was_copied() {
     let (mut editor, [a, b, c]) = three_cards();
-    assert!(editor.copy_clips(&[a]));
-    editor.apply(Edit::Delete(Item::Clip(c))).unwrap();
+    assert!(editor.copy(&[Item::Clip(a)]));
+    editor.apply(Edit::Delete(vec![Item::Clip(c)])).unwrap();
 
-    assert!(!editor.copy_clips(&[b, c]));
-    assert!(!editor.copy_clips(&[]));
+    assert!(!editor.copy(&[Item::Clip(b), Item::Clip(c)]));
+    assert!(!editor.copy(&[]));
     editor.apply(Edit::Paste { at: ms(60_000) }).unwrap();
 
     assert_eq!(words(&editor.layout()), [["one"], ["two"], ["one"]]);
@@ -170,10 +172,10 @@ fn what_is_not_in_the_film_is_not_copied_and_leaves_what_was_copied() {
 #[test]
 fn copying_several_to_a_film_time_leaves_what_was_copied() {
     let (mut editor, [a, b, c]) = three_cards();
-    assert!(editor.copy(Item::Clip(b)));
+    assert!(editor.copy(&[Item::Clip(b)]));
 
-    let edit = Edit::CopySeveralTo {
-        clips: vec![a, c],
+    let edit = Edit::CopyTo {
+        items: vec![Item::Clip(a), Item::Clip(c)],
         at: ms(60_000),
     };
     editor.apply(edit).unwrap();
@@ -198,7 +200,7 @@ fn several_videos_pasted_into_an_empty_film_give_it_its_shape_and_frame_rate() {
     let clips = videos.map(|path| added(&mut editor, Edit::AddMedia(path)));
     let layout = editor.layout();
     let film = (layout.aspect_ratio, layout.frame_rate);
-    assert!(editor.copy_clips(&clips));
+    assert!(editor.copy(&clips.map(Item::Clip)));
     editor.new_project().unwrap();
 
     editor.apply(Edit::Paste { at: ms(0) }).unwrap();
@@ -271,7 +273,7 @@ mod comments {
     fn pasted_comments_keep_their_texts_on_other_pasted_clips() {
         let dir = common::folder("paste_several_comment");
         let (mut editor, clips) = commented(&dir);
-        assert!(editor.copy_clips(&clips));
+        assert!(editor.copy(&clips.map(Item::Clip)));
 
         editor.apply(Edit::Paste { at: ms(60_000) }).unwrap();
 

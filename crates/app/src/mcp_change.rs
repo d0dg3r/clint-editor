@@ -12,6 +12,7 @@ use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
 use serde::Deserialize;
 use std::collections::HashSet;
+use std::hash::Hash;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -220,18 +221,10 @@ pub fn edit_of(
         "lower_overlay" => Ok(Edit::LowerOverlay {
             overlay: overlay_id(layout, need(request.overlay, "overlay")?)?,
         }),
-        "delete" => match &request.items {
-            None => Ok(Edit::Delete(item(layout, request)?)),
-            Some(items) if items.is_empty() => {
-                Err(t!("mcp_change_missing", name = "items").into_owned())
-            }
-            Some(items) => {
-                let items = items
-                    .iter()
-                    .map(|named| named_item(layout, Some(&named.item), named.id));
-                Ok(Edit::DeleteSeveral(items.collect::<Result<_, _>>()?))
-            }
-        },
+        "delete" => Ok(Edit::Delete(match &request.items {
+            None => vec![item(layout, request)?],
+            Some(items) => named_items(layout, items)?,
+        })),
         "trim" => Ok(Edit::Trim {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             edge: edge(request)?,
@@ -239,45 +232,38 @@ pub fn edit_of(
         }),
         "split" => Ok(Edit::Split { at: at(request)? }),
         "copy" => {
-            let item = match &request.items {
-                None => item(layout, request)?,
-                Some(items) => match clips_named(layout, items, "only_clips_together")?[..] {
-                    [clip] => Item::Clip(clip),
-                    ref clips => {
-                        return Ok(Edit::CopySeveralTo {
-                            clips: clips.to_vec(),
-                            at: at(request)?,
-                        });
-                    }
-                },
+            let items = match &request.items {
+                None => vec![item(layout, request)?],
+                Some(items) => clips_named(layout, items)?
+                    .ok_or_else(|| t!("only_clips_together").into_owned())?
+                    .into_iter()
+                    .map(Item::Clip)
+                    .collect(),
             };
-            match item {
-                Item::Transition(_) => Err(t!("mcp_change_unknown").into_owned()),
-                item => Ok(Edit::CopyTo {
-                    item,
+            match items[..] {
+                [Item::Transition(_)] => Err(t!("mcp_change_unknown").into_owned()),
+                _ => Ok(Edit::CopyTo {
+                    items,
                     at: at(request)?,
                 }),
             }
         }
-        "duplicate" => Ok(match &request.items {
-            None => Edit::Duplicate {
-                clip: clip_id(layout, need(request.clip, "clip")?)?,
-            },
-            Some(items) => match clips_named(layout, items, "only_clips_together")?[..] {
-                [clip] => Edit::Duplicate { clip },
-                ref clips => Edit::DuplicateSeveral(clips.to_vec()),
+        "duplicate" => Ok(Edit::Duplicate {
+            clips: match &request.items {
+                None => vec![clip_id(layout, need(request.clip, "clip")?)?],
+                Some(items) => clips_named(layout, items)?
+                    .ok_or_else(|| t!("only_clips_together").into_owned())?,
             },
         }),
         "move_clip" => {
             let clips = match &request.items {
                 None => vec![clip_id(layout, need(request.clip, "clip")?)?],
-                Some(items) => clips_named(layout, items, "move_only_clips")?,
+                Some(items) => {
+                    clips_named(layout, items)?.ok_or_else(|| t!("move_only_clips").into_owned())?
+                }
             };
             let to = need(request.index, "index")?;
-            Ok(match clips[..] {
-                [clip] => Edit::MoveClip { clip, to },
-                _ => Edit::MoveSeveral { clips, to },
-            })
+            Ok(Edit::MoveClips { clips, to })
         }
         "set_levels" => Ok(Edit::SetLevels {
             item: item(layout, request)?,
@@ -406,32 +392,36 @@ pub fn describe(edit: &Edit) -> String {
         Edit::MoveOverlay { to, .. } => t!("mcp_want_move_overlay", time = clock(*to)),
         Edit::RaiseOverlay { .. } => t!("mcp_want_raise_overlay"),
         Edit::LowerOverlay { .. } => t!("mcp_want_lower_overlay"),
-        Edit::Delete(item) => t!("mcp_want_delete", what = item_name(*item)),
-        Edit::DeleteSeveral(items) => {
-            let count = items.iter().collect::<HashSet<_>>().len();
-            t!("mcp_want_delete_several", count = count)
-        }
+        Edit::Delete(items) => match items[..] {
+            [item, ..] if named_once(items) == 1 => {
+                t!("mcp_want_delete", what = item_name(item))
+            }
+            _ => t!("mcp_want_delete_several", count = named_once(items)),
+        },
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
-        Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
-        Edit::DuplicateSeveral(clips) => {
-            t!("mcp_want_duplicate_clips", count = named_once(clips))
-        }
+        Edit::Duplicate { clips } => match named_once(clips) {
+            1 => t!("mcp_want_duplicate"),
+            count => t!("mcp_want_duplicate_clips", count = count),
+        },
         Edit::Paste { at } => t!("mcp_want_paste", time = clock(*at)),
-        Edit::CopySeveralTo { clips, at } => t!(
-            "mcp_want_copy_clips",
-            count = named_once(clips),
-            time = clock(*at)
-        ),
-        Edit::CopyTo {
-            item: Item::Clip(_),
-            at,
-        } => t!("mcp_want_copy_clip", time = clock(*at)),
-        Edit::CopyTo { item, at } => {
-            t!("mcp_want_copy", what = item_name(*item), time = clock(*at))
-        }
-        Edit::MoveClip { .. } => t!("mcp_want_move_clip"),
-        Edit::MoveSeveral { clips, .. } => t!("mcp_want_move_clips", count = named_once(clips)),
+        Edit::CopyTo { items, at } => match items[..] {
+            [Item::Clip(_), ..] if named_once(items) == 1 => {
+                t!("mcp_want_copy_clip", time = clock(*at))
+            }
+            [item, ..] if named_once(items) == 1 => {
+                t!("mcp_want_copy", what = item_name(item), time = clock(*at))
+            }
+            _ => t!(
+                "mcp_want_copy_clips",
+                count = named_once(items),
+                time = clock(*at)
+            ),
+        },
+        Edit::MoveClips { clips, .. } => match named_once(clips) {
+            1 => t!("mcp_want_move_clip"),
+            count => t!("mcp_want_move_clips", count = count),
+        },
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),
         Edit::SetAdjustments { .. } => t!("mcp_want_adjustments"),
@@ -467,8 +457,9 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> Strin
     describe(edit)
 }
 
-fn named_once(clips: &[ClipId]) -> usize {
-    clips.iter().collect::<HashSet<_>>().len()
+/// How many different things are named.
+fn named_once<T: Eq + Hash>(named: &[T]) -> usize {
+    named.iter().collect::<HashSet<_>>().len()
 }
 
 fn item_name(item: Item) -> String {
@@ -542,18 +533,20 @@ fn overlay_id(layout: &Layout, number: u64) -> Result<OverlayId, String> {
         .ok_or_else(gone)
 }
 
-/// The clips that `items` stand for. `refusal` says why nothing is done if they hold
-/// anything else.
-fn clips_named(layout: &Layout, items: &[Named], refusal: &str) -> Result<Vec<ClipId>, String> {
+/// The things that `items` name.
+fn named_items(layout: &Layout, items: &[Named]) -> Result<Vec<Item>, String> {
     if items.is_empty() {
         return Err(t!("mcp_change_missing", name = "items").into_owned());
     }
-    let items = items
+    items
         .iter()
         .map(|named| named_item(layout, Some(&named.item), named.id))
-        .collect::<Result<Vec<_>, _>>()?;
-    let clips = layout.clips_carrying(&items);
-    clips.ok_or_else(|| t!(refusal).into_owned())
+        .collect()
+}
+
+/// The clips that `items` stand for, `None` if they hold anything else.
+fn clips_named(layout: &Layout, items: &[Named]) -> Result<Option<Vec<ClipId>>, String> {
+    Ok(layout.clips_carrying(&named_items(layout, items)?))
 }
 
 fn item(layout: &Layout, request: &ChangeRequest) -> Result<Item, String> {

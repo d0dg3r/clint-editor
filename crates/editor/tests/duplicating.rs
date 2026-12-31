@@ -23,7 +23,7 @@ fn tone(path: PathBuf, seconds: u32) -> PathBuf {
 }
 
 fn duplicate(editor: &mut Editor, clip: ClipId) -> ClipId {
-    added(editor, Edit::Duplicate { clip })
+    added(editor, Edit::Duplicate { clips: vec![clip] })
 }
 
 fn order(editor: &Editor) -> Vec<ClipId> {
@@ -199,7 +199,7 @@ fn a_clip_and_its_copy_are_changed_and_deleted_apart() {
     assert_eq!(written(&layout, first), [("Hello".into(), 1000)]);
     assert_eq!(layout.clip(first).unwrap().length, ms(3000));
 
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     let layout = editor.layout();
     assert_eq!(order(&editor), [copy, second]);
     assert_eq!(written(&layout, copy), [("Changed".into(), 1000)]);
@@ -272,9 +272,9 @@ fn a_copy_is_kept_when_the_project_is_opened() {
 #[test]
 fn a_clip_that_is_gone_cannot_be_duplicated() {
     let (mut editor, first, second) = two_cards();
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
-    let refused = editor.apply(Edit::Duplicate { clip: first });
+    let refused = editor.apply(Edit::Duplicate { clips: vec![first] });
 
     assert_eq!(refused, Err(EditError::Gone));
     assert_eq!(order(&editor), [second]);

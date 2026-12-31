@@ -123,7 +123,7 @@ fn a_clip_cannot_be_trimmed_beyond_its_source_or_down_to_nothing() {
 #[test]
 fn a_clip_that_is_no_longer_there_cannot_be_trimmed() {
     let (mut editor, first, _) = film("trim_gone");
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
     let result = editor.apply(trim(first, Edge::End, ms(500)));
 

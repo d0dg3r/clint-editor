@@ -97,6 +97,14 @@ impl StoredText {
         self.id
     }
 
+    /// The sound a copy of these words is taken from, among `sounds`, originals with their
+    /// copies. `None` if it was not copied, so that recognising it again leaves them alone.
+    pub(crate) fn sound_among(&self, sounds: &[(SoundId, SoundId)]) -> Option<SoundId> {
+        let sound = self.from_sound?;
+        let copied = sounds.iter().find(|(original, _)| *original == sound);
+        copied.map(|(_, copy)| *copy)
+    }
+
     /// A copy under another name, belonging to `anchor`.
     pub(crate) fn renamed(
         &self,
@@ -222,14 +230,10 @@ impl Project {
     pub(crate) fn copy_texts(&mut self, from: ClipId, to: ClipId, sounds: &[(SoundId, SoundId)]) {
         let mut texts = std::mem::take(&mut self.texts);
         with_copies(&mut texts, |text| {
-            (text.anchor.clip() == from).then(|| StoredText {
-                id: TextId(self.new_number()),
-                anchor: text.anchor.in_copy(to),
-                text: text.text.clone(),
-                from_sound: text.from_sound.and_then(|sound| {
-                    let copied = sounds.iter().find(|(original, _)| *original == sound);
-                    copied.map(|(_, copy)| *copy)
-                }),
+            (text.anchor.clip() == from).then(|| {
+                let id = TextId(self.new_number());
+                let from_sound = text.sound_among(sounds);
+                text.renamed(id, text.anchor.in_copy(to), from_sound)
             })
         });
         self.texts = texts;

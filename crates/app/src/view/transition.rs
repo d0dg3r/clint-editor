@@ -97,7 +97,7 @@ impl MainView {
                 .label(t!("transition_remove").into_owned())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     let item = Item::Transition(clip);
-                    this.apply(Edit::Delete(item), window, cx);
+                    this.apply(Edit::Delete(vec![item]), window, cx);
                 }));
             sections.push(Section {
                 title: t!("length").into_owned(),

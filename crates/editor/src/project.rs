@@ -365,7 +365,6 @@ impl Layout {
         self.overlays.iter().find(|overlay| overlay.id == id)
     }
 
-    /// What belongs to a clip, and is deleted with it.
     /// The clips that `items` stand for, in the order of the film, if they stand for
     /// clips: every one of them is a clip, or goes with one that is among them, as what is
     /// attached to it and the transition behind it do. `None` if anything else is among
@@ -382,6 +381,7 @@ impl Layout {
         (!clips.is_empty() && items.iter().all(carried)).then_some(clips)
     }
 
+    /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
         let texts = self.texts.iter().filter(|text| text.clip == clip);
         let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
@@ -663,33 +663,39 @@ impl Project {
         copies.first().map(|&(_, copy)| copy)
     }
 
-    /// A project of nothing but `item` and what is attached to it, for `paste`. `None` for
-    /// a transition and for what is not there.
-    pub(crate) fn copy_of(&self, item: Item) -> Option<Project> {
+    /// A project of nothing but `items` and what is attached to them, for `paste`: clips,
+    /// or one text, overlay or sound. `None` for anything else and for what is not there.
+    pub(crate) fn copy_of(&self, items: &[Item]) -> Option<Project> {
         let mut copied = Project::default();
-        match item {
-            Item::Clip(id) => return self.copy_of_clips(&[id]),
-            Item::Text(id) => {
+        match *items {
+            [Item::Text(id)] => {
                 let text = self.texts.iter().find(|text| text.id() == id)?;
                 copied.texts.push(text.clone());
             }
-            Item::Overlay(id) => {
+            [Item::Overlay(id)] => {
                 let overlay = self.overlays.iter().find(|overlay| overlay.id() == id)?;
                 copied.overlays.push(overlay.clone());
             }
-            Item::Sound(id) => {
+            [Item::Sound(id)] => {
                 let sound = self.sounds.iter().find(|sound| sound.id() == id)?;
                 copied.sounds.push(sound.clone());
             }
-            Item::Transition(_) => return None,
+            _ => {
+                let clip = |item: &Item| match *item {
+                    Item::Clip(id) => Some(id),
+                    _ => None,
+                };
+                let clips: Option<Vec<ClipId>> = items.iter().map(clip).collect();
+                return self.copy_of_clips(&clips?);
+            }
         }
         self.note_comments(&mut copied);
         Some(copied)
     }
 
-    /// Like `copy_of`, for clips, which keep the order of the film. `None` without clips
-    /// and if one of them is not there.
-    pub(crate) fn copy_of_clips(&self, ids: &[ClipId]) -> Option<Project> {
+    /// `copy_of` for clips, which keep the order of the film. `None` without clips and if
+    /// one of them is not there.
+    fn copy_of_clips(&self, ids: &[ClipId]) -> Option<Project> {
         let ids = self.in_film_order(ids)?;
         if ids.is_empty() {
             return None;
@@ -796,10 +802,7 @@ impl Project {
         for text in &copied.texts {
             let id = TextId(self.new_number());
             // Words taken from a sound that came along belong to its copy.
-            let from_sound = text.from_sound.and_then(|sound| {
-                let copy = sounds.iter().find(|(original, _)| *original == sound);
-                copy.map(|(_, copy)| *copy)
-            });
+            let from_sound = text.sound_among(&sounds);
             let copy = text.renamed(id, anchored(text.anchor), from_sound);
             self.texts.push(copy);
             added = Some(Item::Text(id));
@@ -896,15 +899,6 @@ impl Project {
             .map(|kind| matches!(kind, ClipKind::Photo { .. }))
             .next();
         clip.or_else(|| self.overlay_is_photo(source))
-    }
-
-    /// Moves a clip so that it has the index `to`. `None` if there is no such clip.
-    pub(crate) fn move_clip(&mut self, id: ClipId, to: usize) -> Option<()> {
-        let index = self.index_of(id)?;
-        let clip = self.main_track.remove(index);
-        self.main_track.insert(to.min(self.main_track.len()), clip);
-        self.end_without_transition();
-        Some(())
     }
 
     /// Moves clips so that they stand together, in their order, with `to` others before

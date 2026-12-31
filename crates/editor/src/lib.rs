@@ -139,11 +139,10 @@ pub enum Edit {
     RaiseOverlay { overlay: OverlayId },
     /// Puts an overlay behind the previous one that shares time with it.
     LowerOverlay { overlay: OverlayId },
-    /// Removes something from the film. Clips behind a deleted clip close up.
-    Delete(Item),
-    /// Removes several things at once, as one step. What goes with a deleted clip, or is
-    /// named twice, may be named as well. If one of them is not in the film, none is removed.
-    DeleteSeveral(Vec<Item>),
+    /// Removes things from the film, as one step. Clips behind a deleted clip close up.
+    /// What goes with a deleted clip, or is named twice, may be named as well. If one of
+    /// them is not in the film, none is removed.
+    Delete(Vec<Item>),
     /// Shortens or lengthens a clip at one end: `to` is the point in its content, a time from
     /// the start of its source, where that end lies afterwards. It stays within the source
     /// and leaves a clip that can still be seen.
@@ -154,29 +153,22 @@ pub enum Edit {
     },
     /// Cuts the clip shown at a film time in two. The second part is what the edit adds.
     Split { at: Duration },
-    /// Puts a copy of a clip directly behind it, with copies of everything attached to it.
-    /// The copy is what the edit adds. A transition behind the clip is behind the copy
-    /// afterwards.
-    Duplicate { clip: ClipId },
-    /// Puts copies of several clips behind the last of them, in their order, with copies of
+    /// Puts copies of clips behind the last of them, in their order, with copies of
     /// everything attached to them. A clip may be named twice. If one of them is not in the
-    /// film, nothing changes. Returns the first copy.
-    DuplicateSeveral(Vec<ClipId>),
+    /// film, nothing changes. The first copy is what the edit adds. A transition behind the
+    /// last clip is behind the last copy afterwards.
+    Duplicate { clips: Vec<ClipId> },
     /// Puts what `Editor::copy` took last into the film at a film time, as something new: a
     /// clip behind the one shown then, with what was attached to it, anything else from
     /// that time on. Without anything copied the film stays as it is.
     Paste { at: Duration },
     /// Copies something and pastes it at a film time in one step, as `Paste` would, and
-    /// leaves what was copied before alone.
-    CopyTo { item: Item, at: Duration },
-    /// `CopyTo` for several clips, which `Paste` then keeps together.
-    CopySeveralTo { clips: Vec<ClipId>, at: Duration },
-    /// Gives a clip another place on the main track: the index it has afterwards.
-    MoveClip { clip: ClipId, to: usize },
-    /// Moves several clips so that they stand together, in the order they had. `to` is the
-    /// index the first of them has afterwards, which is the number of other clips before
-    /// them. A clip may be named twice. If one of them is not in the film, none moves.
-    MoveSeveral { clips: Vec<ClipId>, to: usize },
+    /// leaves what was copied before alone. `items` are what `Editor::copy` takes.
+    CopyTo { items: Vec<Item>, at: Duration },
+    /// Moves clips so that they stand together, in the order they had. `to` is the index
+    /// the first of them has afterwards, which is the number of other clips before them. A
+    /// clip may be named twice. If one of them is not in the film, none moves.
+    MoveClips { clips: Vec<ClipId>, to: usize },
     /// Gives a clip a picture effect, or takes it away.
     SetEffect {
         clip: ClipId,
@@ -420,23 +412,12 @@ impl Editor {
         Ok(added)
     }
 
-    /// Keeps something of the film for `Edit::Paste`, as it is now: nothing that happens
-    /// to the film afterwards changes it. `false`, and what was kept before stays, for a
-    /// transition or for what is not in the film.
-    pub fn copy(&mut self, item: Item) -> bool {
-        let copied = self.project.copy_of(item);
-        let done = copied.is_some();
-        if done {
-            self.copied = copied;
-        }
-        done
-    }
-
-    /// `copy` for several clips at once, which keep the order of the film. A clip may be
-    /// named twice. `false`, and what was kept before stays, without clips and if one of
-    /// them is not in the film.
-    pub fn copy_clips(&mut self, clips: &[ClipId]) -> bool {
-        let copied = self.project.copy_of_clips(clips);
+    /// Keeps things of the film for `Edit::Paste`, as they are now: nothing that happens
+    /// to the film afterwards changes them. They are several clips, which keep the order of
+    /// the film and may be named twice, or one text, sound or overlay. `false`, and what
+    /// was kept before stays, for anything else and if one of them is not in the film.
+    pub fn copy(&mut self, items: &[Item]) -> bool {
+        let copied = self.project.copy_of(items);
         let done = copied.is_some();
         if done {
             self.copied = copied;
@@ -520,12 +501,8 @@ impl Editor {
                 self.project.set_speed(clip, speed).ok_or(EditError::Gone)?;
                 Ok(None)
             }
-            Edit::DeleteSeveral(items) => {
-                self.delete_several(items)?;
-                Ok(None)
-            }
-            Edit::Delete(Item::Clip(clip)) => {
-                self.project.delete_clip(clip).ok_or(EditError::Gone)?;
+            Edit::Delete(items) => {
+                self.delete(items)?;
                 Ok(None)
             }
             Edit::AddText { at, text } => {
@@ -538,10 +515,6 @@ impl Editor {
             }
             Edit::MoveText { text, to } => {
                 self.project.move_text(text, to).ok_or(EditError::Gone)?;
-                Ok(None)
-            }
-            Edit::Delete(Item::Text(text)) => {
-                self.project.delete_text(text).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::AddOverlay { path, at } => {
@@ -588,12 +561,6 @@ impl Editor {
                     .ok_or(EditError::Gone)?;
                 Ok(None)
             }
-            Edit::Delete(Item::Overlay(overlay)) => {
-                self.project
-                    .delete_overlay(overlay)
-                    .ok_or(EditError::Gone)?;
-                Ok(None)
-            }
             Edit::AddSound { path, at } => {
                 let (path, length) = self.import_sound(&path)?;
                 let id = self.project.add_sound(path, length, at);
@@ -622,20 +589,12 @@ impl Editor {
                 }
                 Ok(None)
             }
-            Edit::Delete(Item::Sound(sound)) => {
-                self.project.delete_sound(sound).ok_or(EditError::Gone)?;
-                Ok(None)
-            }
             Edit::SetTransition { clip, transition } => {
                 self.project.set_transition(clip, transition)?;
                 Ok(None)
             }
             Edit::SetTransitionKind { clip, kind } => {
                 self.project.set_transition_kind(clip, kind)?;
-                Ok(None)
-            }
-            Edit::Delete(Item::Transition(clip)) => {
-                self.project.set_transition(clip, None)?;
                 Ok(None)
             }
             Edit::PinSound { sound, pinned } => {
@@ -668,31 +627,19 @@ impl Editor {
                 let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
                 Ok(Some(Item::Clip(id)))
             }
-            Edit::Duplicate { clip } => {
-                let id = self.project.duplicate_clips(&[clip]);
-                Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
-            }
-            Edit::DuplicateSeveral(clips) => {
+            Edit::Duplicate { clips } => {
                 let id = self.project.duplicate_clips(&clips);
                 Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
-            }
-            Edit::CopySeveralTo { clips, at } => {
-                let copied = self.project.copy_of_clips(&clips);
-                self.paste(copied.ok_or(EditError::Gone)?, at)
             }
             Edit::Paste { at } => match self.copied.clone() {
                 Some(copied) => self.paste(copied, at),
                 None => Ok(None),
             },
-            Edit::CopyTo { item, at } => {
-                let copied = self.project.copy_of(item).ok_or(EditError::Gone)?;
-                self.paste(copied, at)
+            Edit::CopyTo { items, at } => {
+                let copied = self.project.copy_of(&items);
+                self.paste(copied.ok_or(EditError::Gone)?, at)
             }
-            Edit::MoveClip { clip, to } => {
-                self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
-                Ok(None)
-            }
-            Edit::MoveSeveral { clips, to } => {
+            Edit::MoveClips { clips, to } => {
                 self.project.move_clips(&clips, to).ok_or(EditError::Gone)?;
                 Ok(None)
             }
@@ -731,19 +678,30 @@ impl Editor {
         Ok(Some(added))
     }
 
-    fn delete_several(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
+    fn delete(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
         // What goes with a clip has to go before it, or it would be gone already.
         items.sort_by_key(|item| matches!(item, Item::Clip(_)));
         let mut seen = HashSet::new();
         items.retain(|item| seen.insert(*item));
         let before = self.project.clone();
         for item in items {
-            if let Err(error) = self.carry_out(Edit::Delete(item)) {
+            if let Err(error) = self.delete_one(item) {
                 self.project = before;
                 return Err(error);
             }
         }
         Ok(())
+    }
+
+    fn delete_one(&mut self, item: Item) -> Result<(), EditError> {
+        match item {
+            Item::Clip(clip) => self.project.delete_clip(clip),
+            Item::Text(text) => self.project.delete_text(text),
+            Item::Overlay(overlay) => self.project.delete_overlay(overlay),
+            Item::Sound(sound) => self.project.delete_sound(sound),
+            Item::Transition(clip) => return self.project.set_transition(clip, None),
+        }
+        .ok_or(EditError::Gone)
     }
 
     /// Makes a clip of a file, which `place` puts on the main track.

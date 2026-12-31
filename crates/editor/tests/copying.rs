@@ -23,7 +23,7 @@ fn tone(path: PathBuf, seconds: u32) -> PathBuf {
 }
 
 fn copy(editor: &mut Editor, item: Item) {
-    assert!(editor.copy(item), "{item:?} was not copied");
+    assert!(editor.copy(&[item]), "{item:?} was not copied");
 }
 
 fn paste(editor: &mut Editor, at: u64) -> Item {
@@ -136,7 +136,7 @@ fn what_was_copied_stays_as_it_was_when_the_original_is_changed_or_deleted() {
     let mut to = editor.layout().text(text).unwrap().text.clone();
     to.words = "Changed".into();
     editor.apply(Edit::SetText { text, to }).unwrap();
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
     paste(&mut editor, 1000);
 
@@ -230,7 +230,7 @@ fn a_copied_clip_can_be_pasted_again_after_the_original_is_deleted() {
     let dir = common::folder("copy_clip_deleted");
     let (mut editor, first, second) = furnished(&dir);
     copy(&mut editor, Item::Clip(first));
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
     paste(&mut editor, 0);
     let Item::Clip(again) = paste(&mut editor, 10_000) else {
@@ -277,8 +277,8 @@ fn a_text_an_overlay_and_a_pinned_sound_need_a_clip() {
     assert_eq!(items.len(), 3);
     for item in items {
         copy(&mut editor, item);
-        editor.apply(Edit::Delete(Item::Clip(second))).ok();
-        editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+        editor.apply(Edit::Delete(vec![Item::Clip(second)])).ok();
+        editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
         let before = editor.layout();
 
         let refused = editor.apply(Edit::Paste { at: ms(0) });
@@ -322,7 +322,7 @@ fn a_transition_cannot_be_copied_and_leaves_what_was_copied() {
         .unwrap();
     copy(&mut editor, Item::Text(text));
 
-    assert!(!editor.copy(Item::Transition(first)));
+    assert!(!editor.copy(&[Item::Transition(first)]));
 
     assert!(matches!(paste(&mut editor, 4000), Item::Text(_)));
 }
@@ -344,7 +344,7 @@ fn copying_is_no_step_and_cutting_and_pasting_are_one_each() {
     let (mut editor, first, second) = furnished(&dir);
     // Cutting is copying and deleting.
     copy(&mut editor, Item::Clip(first));
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
     paste(&mut editor, 2000);
     assert_eq!(order(&editor).len(), 2);
 
@@ -384,7 +384,7 @@ fn something_is_copied_to_a_time_without_touching_what_was_copied() {
     copy(&mut editor, Item::Text(kept));
 
     let edit = Edit::CopyTo {
-        item: Item::Text(other),
+        items: vec![Item::Text(other)],
         at: ms(4000),
     };
     editor.apply(edit).unwrap().expect("a text");
@@ -397,11 +397,11 @@ fn something_is_copied_to_a_time_without_touching_what_was_copied() {
 #[test]
 fn something_that_is_gone_cannot_be_copied() {
     let (mut editor, first, _) = two_cards();
-    editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+    editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
-    assert!(!editor.copy(Item::Clip(first)));
+    assert!(!editor.copy(&[Item::Clip(first)]));
     let edit = Edit::CopyTo {
-        item: Item::Clip(first),
+        items: vec![Item::Clip(first)],
         at: ms(0),
     };
     assert_eq!(editor.apply(edit), Err(EditError::Gone));
@@ -574,7 +574,7 @@ mod comments {
         let (mut editor, first, _) = two_cards();
         comment(&mut editor, &dir);
         copy(&mut editor, Item::Clip(first));
-        editor.apply(Edit::Delete(Item::Clip(first))).unwrap();
+        editor.apply(Edit::Delete(vec![Item::Clip(first)])).unwrap();
 
         paste(&mut editor, 0);
 
@@ -634,7 +634,9 @@ mod comments {
             .unwrap();
         let sound = comment(&mut editor, &dir);
         copy(&mut editor, Item::Sound(sound));
-        editor.apply(Edit::Delete(Item::Sound(sound))).unwrap();
+        editor
+            .apply(Edit::Delete(vec![Item::Sound(sound)]))
+            .unwrap();
         editor.save_as(&dir.join("film.clint")).unwrap();
 
         paste(&mut editor, 0);

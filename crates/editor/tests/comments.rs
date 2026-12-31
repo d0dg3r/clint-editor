@@ -252,8 +252,8 @@ fn a_comment_moves_with_its_clip() {
     comment(&mut editor, &file, 4000);
 
     editor
-        .apply(Edit::MoveClip {
-            clip: second,
+        .apply(Edit::MoveClips {
+            clips: vec![second],
             to: 0,
         })
         .unwrap();
@@ -309,7 +309,9 @@ fn a_comment_is_deleted_with_its_clip() {
     let file = tone(dir.join("spoken.wav"), 1);
     comment(&mut editor, &file, 4000);
 
-    editor.apply(Edit::Delete(Item::Clip(second))).unwrap();
+    editor
+        .apply(Edit::Delete(vec![Item::Clip(second)]))
+        .unwrap();
     assert!(editor.layout().sounds.is_empty());
 }
 

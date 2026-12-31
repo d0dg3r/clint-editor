@@ -547,10 +547,9 @@ impl MainView {
                     if !this.selection.contains(Item::Clip(dragged.id)) {
                         this.selection.set(Some(Item::Clip(dragged.id)));
                     }
-                    let to = landing.index;
-                    let edit = match moving[..] {
-                        [clip] => editor::Edit::MoveClip { clip, to },
-                        _ => editor::Edit::MoveSeveral { clips: moving, to },
+                    let edit = editor::Edit::MoveClips {
+                        clips: moving,
+                        to: landing.index,
                     };
                     this.apply(edit, window, cx);
                 }

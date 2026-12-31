@@ -45,7 +45,7 @@ fn three_cards() -> (Editor, [ClipId; 3], [Item; 3]) {
 fn several_clips_are_deleted_with_what_is_attached_and_one_undo_brings_all_back() {
     let (mut editor, [first, second, third], _) = three_cards();
 
-    let edit = Edit::DeleteSeveral(vec![Item::Clip(first), Item::Clip(third)]);
+    let edit = Edit::Delete(vec![Item::Clip(first), Item::Clip(third)]);
     editor.apply(edit).unwrap();
 
     assert_eq!(clips(&editor), [second]);
@@ -69,7 +69,7 @@ fn what_is_named_with_its_clip_or_twice_is_deleted_once() {
     editor.apply(edit).unwrap();
 
     // The clip comes before the things that go with it.
-    let edit = Edit::DeleteSeveral(vec![
+    let edit = Edit::Delete(vec![
         Item::Clip(first),
         one,
         Item::Transition(first),
@@ -93,7 +93,7 @@ fn a_transition_is_deleted_along_with_other_things_and_the_clips_stay() {
     };
     editor.apply(edit).unwrap();
 
-    let edit = Edit::DeleteSeveral(vec![Item::Transition(first), two]);
+    let edit = Edit::Delete(vec![Item::Transition(first), two]);
     editor.apply(edit).unwrap();
 
     assert_eq!(clips(&editor), [first, second, third]);
@@ -104,9 +104,9 @@ fn a_transition_is_deleted_along_with_other_things_and_the_clips_stay() {
 #[test]
 fn nothing_is_deleted_if_one_of_the_things_is_gone() {
     let (mut editor, [first, second, third], [_, two, _]) = three_cards();
-    editor.apply(Edit::Delete(two)).unwrap();
+    editor.apply(Edit::Delete(vec![two])).unwrap();
 
-    let edit = Edit::DeleteSeveral(vec![Item::Clip(first), two]);
+    let edit = Edit::Delete(vec![Item::Clip(first), two]);
     assert_eq!(editor.apply(edit), Err(EditError::Gone));
 
     assert_eq!(clips(&editor), [first, second, third]);
@@ -124,7 +124,7 @@ fn what_was_deleted_stays_deleted_in_the_saved_project() {
         let first = card(&mut editor, 0);
         let second = card(&mut editor, 3000);
         let third = card(&mut editor, 6000);
-        let edit = Edit::DeleteSeveral(vec![Item::Clip(first), Item::Clip(third)]);
+        let edit = Edit::Delete(vec![Item::Clip(first), Item::Clip(third)]);
         editor.apply(edit).unwrap();
         editor.finish_saving().unwrap();
         second
