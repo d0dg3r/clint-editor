@@ -897,6 +897,8 @@ impl MainView {
         let edit = Edit::Delete(items);
         self.apply(edit, window, cx);
         if self.message.is_none() && !self.busy {
+            // The cut of a deleted transition is not left selected.
+            self.select(None, cx);
             self.deleted = said.map(Cow::into_owned);
         }
     }
