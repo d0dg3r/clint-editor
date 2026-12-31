@@ -4,20 +4,7 @@
 mod common;
 
 use common::{added, ms, two_cards};
-use editor::{ClipId, Edit, EditError, Editor, Item, Layout, SoundId, Text, TitleCard, Transition};
-use std::path::{Path, PathBuf};
-
-/// A tone of `seconds`.
-fn tone(path: PathBuf, seconds: u32) -> PathBuf {
-    let source = format!("sine=frequency=500:duration={seconds}");
-    let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
-        .arg(&path)
-        .status()
-        .unwrap();
-    assert!(status.success(), "ffmpeg failed for {path:?}");
-    path
-}
+use editor::{ClipId, Edit, EditError, Editor, Item, Layout, Text, TitleCard, Transition};
 
 fn order(editor: &Editor) -> Vec<ClipId> {
     editor.layout().clips.iter().map(|clip| clip.id).collect()
@@ -241,6 +228,20 @@ fn the_first_video_that_opens_gives_an_empty_film_its_frame_rate() {
 mod comments {
     use super::*;
     use common::started;
+    use editor::SoundId;
+    use std::path::{Path, PathBuf};
+
+    /// A tone of `seconds`.
+    fn tone(path: PathBuf, seconds: u32) -> PathBuf {
+        let source = format!("sine=frequency=500:duration={seconds}");
+        let status = common::tool("ffmpeg")
+            .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "ffmpeg failed for {path:?}");
+        path
+    }
 
     fn recognise(editor: &mut Editor, sound: SoundId) {
         editor.apply(Edit::RecogniseComment { sound }).unwrap();
