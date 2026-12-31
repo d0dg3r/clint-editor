@@ -155,7 +155,7 @@ impl Cache {
                     && let Some(picture) = picture.take()
                     && let Err(error) = window.drop_image(picture)
                 {
-                    eprintln!("cannot release a thumbnail: {error}");
+                    editor::fault("cannot release a thumbnail", error);
                 }
                 keep
             });
@@ -181,7 +181,7 @@ impl Cache {
                 Subject::Card(card) => lock(&maker).title_card(card, size),
             };
             let picture = picture
-                .map_err(|error| eprintln!("thumbnail: {error}"))
+                .map_err(|error| editor::fault("thumbnail", error))
                 .ok()
                 .and_then(render_image);
             (key, picture)

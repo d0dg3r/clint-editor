@@ -9,6 +9,7 @@ mod shrink;
 pub mod tempo;
 pub mod video;
 
+use crate::log;
 use std::path::Path;
 
 /// An opened file.
@@ -78,7 +79,8 @@ pub fn opens(path: &Path) -> bool {
     Input::open(path).is_some()
 }
 
-/// FFmpeg reports progress and file details on standard error; keep only its errors.
+/// FFmpeg reports progress and file details; keep only its errors, on the console and in the log.
 pub fn quiet_logging() {
     unsafe { ffmpeg_sys_next::av_log_set_level(ffmpeg_sys_next::AV_LOG_ERROR) }
+    log::log_ffmpeg();
 }

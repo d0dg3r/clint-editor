@@ -3,8 +3,8 @@
 
 use crate::claim::{Claim, Taken};
 use crate::project::ClipKind;
-use crate::project_file;
 use crate::{Editor, ProjectError};
+use crate::{log, project_file};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -63,7 +63,7 @@ pub(crate) fn note(data_folder: &Path, project: &Path) {
         .map_err(Into::into)
         .and_then(|contents| project_file::replace(&note, &contents));
     if let Err(error) = written {
-        eprintln!("cannot write {}: {error}", note.display());
+        log::fault_with("cannot write", &note, error);
     }
 }
 
@@ -127,7 +127,7 @@ impl Editor {
         // Held until the file is gone, so that no one opens it meanwhile.
         let _claim = Claim::take(folder, path, None).map_err(|Taken| in_use)?;
         std::fs::remove_file(path).map_err(|error| {
-            eprintln!("cannot delete {}: {error}", path.display());
+            log::fault_with("cannot delete", path, error);
             cannot_delete()
         })
     }

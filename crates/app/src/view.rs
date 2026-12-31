@@ -17,6 +17,7 @@ mod pin;
 mod preview;
 mod project;
 mod recognise;
+mod report;
 mod screen;
 mod speed;
 mod start;
@@ -50,6 +51,7 @@ use keys::{
     ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
 };
 use project::ProjectInfo;
+pub use project::data_folder;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
@@ -227,7 +229,7 @@ impl MainView {
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
             if let Some(reason) = silent_because {
-                eprintln!("sound output: {reason}");
+                editor::fault("sound output", reason);
                 sound_problem = Some(t!("error_no_sound").into_owned());
             }
             transport

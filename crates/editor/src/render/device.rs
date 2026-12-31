@@ -3,6 +3,7 @@
 
 use super::{RenderError, backdrop, pipeline, transition};
 use crate::drivers;
+use crate::log::{self, Fact};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,7 +57,7 @@ impl Device {
         device.on_uncaptured_error(Arc::new({
             let lost = lost.clone();
             move |error: wgpu::Error| {
-                eprintln!("graphics: {error}");
+                log::fault("graphics", error);
                 lost.store(true, Ordering::Relaxed);
             }
         }));
@@ -169,6 +170,12 @@ fn open_device(backends: wgpu::Backends) -> Result<(wgpu::Device, wgpu::Queue), 
         ..Default::default()
     }))
     .map_err(|e| e.to_string())?;
+    let card = adapter.get_info();
+    let driver = [card.driver, card.driver_info].join(" ");
+    log::uses(
+        Fact::GraphicsCard,
+        &format!("{} ({}, {})", card.name, card.backend, driver.trim()),
+    );
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         // Source videos may be larger than the default limit for textures. Nothing else
         // is raised: asking for all an adapter offers fails on some drivers.

@@ -27,7 +27,7 @@ pub fn choose_target(
         match chosen.await {
             Ok(Ok(path)) => path.map(|path| Ok(with_mp4(path))),
             Ok(Err(error)) => {
-                eprintln!("file dialog: {error}");
+                editor::fault("file dialog", error);
                 Some(Err(t!("error_dialog").into_owned()))
             }
             Err(_) => None,

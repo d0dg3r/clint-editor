@@ -320,7 +320,7 @@ impl MainView {
         self.look.subject = Some(subject.clone());
         for picture in self.look.previews.drain(..).flatten() {
             if let Err(error) = window.drop_image(picture) {
-                eprintln!("cannot release an effect preview: {error}");
+                editor::fault("cannot release an effect preview", error);
             }
         }
         let wanted = subject.clone();
@@ -337,7 +337,7 @@ impl MainView {
                 .collect();
             lock(&maker)
                 .pictures(&wanted.source, wanted.time, wanted.rotation, &looks, size)
-                .map_err(|error| eprintln!("effect preview: {error}"))
+                .map_err(|error| editor::fault("effect preview", error))
                 .map(|pictures| pictures.into_iter().map(render_image).collect())
                 .unwrap_or_default()
         });

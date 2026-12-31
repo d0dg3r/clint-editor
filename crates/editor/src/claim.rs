@@ -2,6 +2,7 @@
 //! of the operating system on a file for it in the data folder. The system gives the lock
 //! up when the app ends, however it ends.
 
+use crate::log;
 use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -46,7 +47,7 @@ impl Claim {
             })),
             Err(TryLockError::WouldBlock) => Err(Taken),
             Err(TryLockError::Error(error)) => {
-                eprintln!("cannot lock {}: {error}", lock.display());
+                log::fault_with("cannot lock", &lock, error);
                 Ok(None)
             }
         }
