@@ -374,7 +374,7 @@ fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
     let [unnamed] = files_in(&data).try_into().unwrap();
     let contents = std::fs::read_to_string(&unnamed)
         .unwrap()
-        .replace("\"version\": 3", "\"version\": 7");
+        .replace("\"version\": 4", "\"version\": 7");
     std::fs::write(&unnamed, &contents).unwrap();
 
     let mut editor = Editor::new().unwrap();
