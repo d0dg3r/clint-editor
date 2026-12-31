@@ -31,18 +31,30 @@ pub struct DragClip {
 }
 
 /// What follows the mouse while a clip is dragged. It lives as long as the drag.
-pub struct Ghost(String);
+pub struct Ghost {
+    name: String,
+    /// The clips the drag stands for.
+    pub clips: Vec<ClipId>,
+    /// Where in the clip it was taken, from its top left.
+    held_at: Point<Pixels>,
+}
 
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let label = div()
             .px_2()
             .py_1()
             .rounded_md()
             .bg(cx.theme().primary)
             .text_color(cx.theme().primary_foreground)
             .text_sm()
-            .child(self.0.clone())
+            .child(self.name.clone());
+        // This is laid where the clip would be, so the label is moved on to the mouse.
+        let beside = px(8.);
+        div()
+            .pl(self.held_at.x + beside)
+            .pt(self.held_at.y + beside)
+            .child(label)
     }
 }
 
@@ -261,8 +273,12 @@ impl MainView {
                     moving,
                     name: dragged_name,
                 },
-                move |dragged, _, _, cx| {
-                    let ghost = cx.new(|_| Ghost(dragged.name.clone()));
+                move |dragged, held_at, _, cx| {
+                    let ghost = cx.new(|_| Ghost {
+                        name: dragged.name.clone(),
+                        clips: dragged.moving.clone().unwrap_or_else(|| vec![dragged.id]),
+                        held_at,
+                    });
                     let held = ghost.downgrade();
                     view.update(cx, |this, _| this.strip.ghost = Some(held))
                         .ok();

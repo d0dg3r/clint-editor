@@ -17,7 +17,7 @@ mod waveforms;
 
 use super::selection::extending;
 use super::{MARGIN, MainView};
-use editor::{ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
+use editor::{ClipId, ClipKind, Item, PlacedClip, Thumbnails, Waveforms};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -94,10 +94,10 @@ impl Strip {
         }
     }
 
-    /// Whether clips are being dragged.
-    pub(in crate::view) fn drags_clips(&self, cx: &App) -> bool {
-        let ghost = self.ghost.as_ref().and_then(WeakEntity::upgrade);
-        cx.has_active_drag() && ghost.is_some()
+    /// The clips that are being dragged, if any are.
+    pub(in crate::view) fn dragged_clips(&self, cx: &App) -> Option<Vec<ClipId>> {
+        let ghost = self.ghost.as_ref().and_then(WeakEntity::upgrade)?;
+        cx.has_active_drag().then(|| ghost.read(cx).clips.clone())
     }
 
     /// Lets go of dragged clips: they stay where they are.

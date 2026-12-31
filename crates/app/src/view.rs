@@ -615,6 +615,12 @@ impl MainView {
         self.strip.hold_thumbnails(self.look.dragging);
         self.watch_saving(cx);
         self.leave_gone_items();
+        // A drag of clips ends with them.
+        let gone = |clips: Vec<ClipId>| clips.iter().any(|&id| self.layout.clip(id).is_none());
+        if self.strip.dragged_clips(cx).is_some_and(gone) {
+            cx.stop_active_drag(window);
+            self.strip.leave_clips();
+        }
         let Some(transport) = &mut self.transport else {
             return;
         };
@@ -1771,7 +1777,7 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {
                 // Dragged clips are only let go of: they stay, and stay selected.
-                if this.strip.drags_clips(cx) {
+                if this.strip.dragged_clips(cx).is_some() {
                     cx.stop_active_drag(window);
                     this.strip.leave_clips();
                     cx.notify();
