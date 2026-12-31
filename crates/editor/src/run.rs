@@ -82,7 +82,10 @@ fn note(folder: &Path, crashes: u32) -> std::io::Result<Run> {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let nanos = since.unwrap_or_default().as_nanos();
     let path = folder.join(format!("{}-{nanos}.{EXTENSION}", std::process::id()));
-    let mut file = File::options().append(true).create_new(true).open(&path)?;
+    // Windows locks no file that can only be appended to.
+    let mut options = File::options();
+    options.read(true).append(true).create_new(true);
+    let mut file = options.open(&path)?;
     // Without a lock every run would look like a crash to the next one.
     if let Err(error) = file.try_lock() {
         drop(file);
