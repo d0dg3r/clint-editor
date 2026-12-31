@@ -134,7 +134,6 @@ impl MainView {
                         lanes: 0,
                     });
                     this.select(Some(Item::Overlay(id)), cx);
-                    this.show_selected_overlay(window, cx);
                 }),
             )
             .on_click(|_, _, cx| cx.stop_propagation())
@@ -177,9 +176,17 @@ impl MainView {
         } else {
             held.start.saturating_sub(time)
         };
+        let Some(length) = self.selected_overlay().map(|o| o.settings.length) else {
+            return;
+        };
+        let latest = self.latest_anchored();
+        let item = Some(Item::Overlay(held.id));
+        let to = self.snap(item, to, length, latest, scale, window);
         if self.selected_overlay().is_some_and(|o| o.start != to) {
             let overlay = held.id;
             self.adjust(Edit::MoveOverlay { overlay, to }, window, cx);
         }
+        let ends = self.selected_overlay().map(|o| [o.start, o.end()]);
+        self.check_snap(ends.as_ref().map_or(&[], |ends| ends), cx);
     }
 }

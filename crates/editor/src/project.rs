@@ -864,6 +864,12 @@ pub(crate) fn microsecond(time: Duration) -> Duration {
     Duration::from_micros(time.as_micros() as u64)
 }
 
+/// The first whole microsecond that is not before a film time. A clip may start between
+/// two: what is placed at its start must not land in the clip before.
+pub(crate) fn microsecond_from(time: Duration) -> Duration {
+    microsecond(time + Duration::from_nanos(999))
+}
+
 /// A length of time as a whole number of microseconds, the finest FFmpeg tells.
 pub(crate) mod microseconds {
     use serde::{Deserialize as _, Deserializer, Serializer};

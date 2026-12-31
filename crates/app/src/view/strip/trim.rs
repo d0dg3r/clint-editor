@@ -51,6 +51,8 @@ pub struct Trimming {
     pressed_at: Pixels,
     from: Duration,
     shown: Duration,
+    /// For a sound, the film time of the end that is held, or of its start.
+    film: Duration,
     /// How the mouse's way is read as time, where the handle is.
     reach: Scale,
     /// The scale of the film strip, held still so that the clips do not move under the mouse.
@@ -147,7 +149,16 @@ impl MainView {
         }
         self.end_trim(window, cx);
         self.end_adjusting(window, cx);
+        let sound = match held.item {
+            Item::Sound(id) => self.layout.sound(id),
+            _ => None,
+        };
+        let film = sound.map_or(Duration::ZERO, |sound| match held.edge {
+            Some(Edge::End) => sound.end(),
+            _ => sound.start,
+        });
         self.strip.trimming = Some(Trimming {
+            film,
             item: held.item,
             edge: held.edge,
             pressed_at: event.position.x,
@@ -161,7 +172,7 @@ impl MainView {
     }
 
     /// The change that the mouse, now at `mouse`, asks for.
-    fn dragged(&self, held: Trimming, mouse: Pixels, window: &Window) -> Option<Edit> {
+    fn dragged(&mut self, held: Trimming, mouse: Pixels, window: &Window) -> Option<Edit> {
         let way = mouse - held.pressed_at;
         let time = held.reach.time(way.abs());
         let moved = |from: Duration, time: Duration, later: bool| {
@@ -191,14 +202,27 @@ impl MainView {
                 })
             }
             (Item::Sound(sound), Some(edge)) => {
-                let to = moved(held.from, time, later);
+                let at = moved(held.film, time, later);
+                let (end, latest) = (Duration::ZERO, Duration::MAX);
+                let at = self.snap(Some(held.item), at, end, latest, held.strip, window);
+                // As far in the source as the end has gone in the film.
+                let to = (held.from + at).saturating_sub(held.film);
                 Some(Edit::TrimSound { sound, edge, to })
             }
             (Item::Sound(sound), None) => {
                 // It does not leave the window, where it could not be taken again.
                 let width = window.viewport_size().width - MARGIN * 2.;
                 let seen = self.strip.viewport.scroll + width;
-                let to = moved(held.from, time, later).min(held.strip.time(seen - HANDLE * 2.));
+                let placed = self.layout.sound(sound)?;
+                let (length, pinned) = (placed.length, placed.clip.is_some());
+                let latest = if pinned {
+                    self.latest_anchored()
+                } else {
+                    Duration::MAX
+                };
+                let to = moved(held.from, time, later);
+                let to = self.snap(Some(held.item), to, length, latest, held.strip, window);
+                let to = to.min(held.strip.time(seen - HANDLE * 2.));
                 Some(Edit::MoveSound { sound, to })
             }
             // Clips are moved by dropping them.
@@ -244,6 +268,14 @@ impl MainView {
         }
         self.message = None;
         self.film_changed(window, cx);
+        if let Item::Sound(id) = held.item {
+            let ends = self.layout.sound(id).map(|sound| match held.edge {
+                Some(Edge::Start) => vec![sound.start],
+                Some(Edge::End) => vec![sound.end()],
+                None => vec![sound.start, sound.end()],
+            });
+            self.check_snap(&ends.unwrap_or_default(), cx);
+        }
         // Also where the end could not be moved any further. A sound changes no picture,
         // and playback goes on.
         if matches!(held.item, Item::Clip(_)) {
@@ -256,12 +288,13 @@ impl MainView {
     }
 
     /// The mouse was released.
-    pub(super) fn end_trim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::view) fn end_trim(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(held) = self.strip.trimming.take()
             && held.moved
         {
             self.edit(window, cx, Editor::end_step);
         }
+        self.strip.snapped = None;
         cx.notify();
     }
 }

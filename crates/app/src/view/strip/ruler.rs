@@ -58,11 +58,12 @@ impl MainView {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     // The strip starts where the window's content does.
                     let x = event.position.x - crate::view::MARGIN;
                     let time = scale.time(x + this.strip.viewport.scroll);
-                    this.scrub_to(time, cx);
+                    this.strip.on_ruler = true;
+                    this.scrub_ruler(time, scale, window, cx);
                 }),
             )
             // Keep the selection: a click here must not count as a click beside the clips.

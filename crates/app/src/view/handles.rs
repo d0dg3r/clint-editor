@@ -295,10 +295,25 @@ impl MainView {
     /// The mouse was released: what was dragged on the preview or in a lane is one step.
     pub(super) fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let on_picture = self.handles.held.take().is_some();
+        let snapped = self.strip.end_snapping();
         let text = self.strip.release_text();
         let overlay = self.strip.release_overlay();
         if on_picture || text || overlay {
             self.end_adjusting(window, cx);
+        }
+        // What was held in a lane is shown now, unless it was put at the playhead, which
+        // stays where it is then.
+        if text || overlay {
+            if !self.is_playing() {
+                self.set_playhead(self.playhead, window, cx);
+            }
+            if snapped != Some(self.playhead) {
+                self.show_selected_text(window, cx);
+                self.show_selected_overlay(window, cx);
+            }
+        }
+        if snapped.is_some() {
+            cx.notify();
         }
     }
 }

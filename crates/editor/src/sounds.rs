@@ -4,7 +4,8 @@
 use crate::EditError;
 use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
-    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microseconds,
+    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microsecond_from,
+    microseconds,
 };
 use serde::{Deserialize, Serialize};
 use std::ops::Range;
@@ -231,11 +232,11 @@ impl Project {
     pub(crate) fn move_sound(&mut self, id: SoundId, to: Duration) -> Option<()> {
         let layout = self.layout();
         let placed = layout.sound(id)?;
-        let to = microsecond(to);
         // Anchoring it where it is would forget a point that is trimmed away.
         if to == placed.start {
             return Some(());
         }
+        let to = microsecond_from(to);
         let sound = self.sound_mut(id)?;
         if placed.clip.is_some() {
             sound.pin = Anchor::at(&layout, to);
@@ -251,7 +252,11 @@ impl Project {
         let layout = self.layout();
         let placed = layout.sound(id)?;
         let sound = self.sound_mut(id)?;
-        let to = microsecond(to);
+        // The start of the sound moves along: not before the time asked for.
+        let to = match edge {
+            Edge::Start => microsecond_from(to),
+            Edge::End => microsecond(to),
+        };
         let content = sound.content();
         match edge {
             Edge::Start => {

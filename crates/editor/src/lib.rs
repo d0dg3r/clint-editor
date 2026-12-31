@@ -25,6 +25,7 @@ mod recordings;
 mod render;
 mod run;
 mod saver;
+mod snap;
 mod sounds;
 mod speed;
 mod text;

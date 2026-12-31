@@ -349,13 +349,38 @@ impl MainView {
         self.message = result.err().map(|error| messages::edit(&error));
         self.film_changed(window, cx);
         // What is being changed should be seen.
-        self.show_selected_text(window, cx);
-        self.show_selected_overlay(window, cx);
+        if self.strip.holds_in_lane() {
+            // Only in the preview: the playhead stays, to be snapped to.
+            self.preview_held();
+        } else {
+            self.show_selected_text(window, cx);
+            self.show_selected_overlay(window, cx);
+        }
         if let Some((clip, _)) = self.selected_card() {
             let (start, end) = (clip.start, clip.start + clip.length);
             if self.playhead < start || self.playhead >= end {
                 self.set_playhead(start, window, cx);
             }
+        }
+    }
+
+    /// Shows the text or overlay held in its lane, where the playhead is not on it.
+    fn preview_held(&mut self) {
+        let text = self.selected_text().map(|text| {
+            let fade = text.text.fade_in;
+            (text.start..text.end(), fade.min(text.text.length / 2))
+        });
+        let overlay = self.selected_overlay().map(|overlay| {
+            let fade = overlay.settings.fade_in;
+            let half = overlay.settings.length / 2;
+            (overlay.start..overlay.end(), fade.min(half))
+        });
+        if let Some((shown, appeared)) = text.or(overlay)
+            && !shown.contains(&self.playhead)
+            && !self.is_playing()
+            && let Some(transport) = &mut self.transport
+        {
+            transport.player.show(shown.start + appeared);
         }
     }
 
@@ -1618,12 +1643,21 @@ impl Render for MainView {
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))
             .on_action(cx.listener(|this, _: &Deselect, window, cx| {
+                // Escape also lets go of what the mouse holds.
+                let held = this.strip.holds_in_lane();
+                if held {
+                    this.select(None, cx);
+                }
+                this.release_held(window, cx);
+                this.end_trim(window, cx);
+                this.end_scrub(&MouseUpEvent::default(), window, cx);
                 if this.recording.is_some() {
                     this.toggle_recording(window, cx);
                 } else {
                     this.select(None, cx);
                 }
             }))
+            .on_modifiers_changed(cx.listener(|this, _, window, cx| this.snap_again(window, cx)))
             .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))

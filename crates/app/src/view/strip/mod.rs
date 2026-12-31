@@ -6,6 +6,7 @@ mod main_track;
 mod overlay_lanes;
 mod ruler;
 mod seams;
+mod snap;
 mod sound_lanes;
 mod text_lane;
 mod thumbnails;
@@ -55,6 +56,10 @@ pub struct Strip {
     held_text: Option<HeldText>,
     /// The overlay held in its lane.
     held_overlay: Option<HeldOverlay>,
+    /// The playhead is held on the ruler.
+    on_ruler: bool,
+    /// The film time that what is dragged has snapped to.
+    snapped: Option<Duration>,
     viewport: Viewport,
     /// The playhead at the last drawing: the strip follows it when it moves.
     seen_playhead: Duration,
@@ -73,6 +78,8 @@ impl Strip {
             trimming: None,
             held_text: None,
             held_overlay: None,
+            on_ruler: false,
+            snapped: None,
             viewport: Viewport::default(),
             seen_playhead: Duration::ZERO,
             thumb_held: px(0.),
@@ -454,6 +461,7 @@ impl MainView {
         let seams = self.seams(scale, cx);
         let main_track = self.main_track(scale, width, window, cx);
         let sound_lanes = self.sound_lanes(scale, width, window, cx);
+        let snap_line = self.snap_line(scale, cx);
         let playhead = self
             .places
             .playhead(move |time| Some(scale.x(time) - scroll));
@@ -470,7 +478,8 @@ impl MainView {
             .children(overlay_lanes)
             .children(seams)
             .child(main_track)
-            .children(sound_lanes);
+            .children(sound_lanes)
+            .children(snap_line);
         div()
             .id("strip")
             .w_full()
@@ -483,10 +492,13 @@ impl MainView {
             // A click beside the clips ends the selection.
             .on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))
             .on_drag_move(
-                cx.listener(move |this, event: &DragMoveEvent<Scrub>, _, cx| {
-                    let x = event.event.position.x - event.bounds.left();
-                    let time = scale.time(x + this.strip.viewport.scroll);
-                    this.scrub_to(time, cx);
+                cx.listener(move |this, event: &DragMoveEvent<Scrub>, window, cx| {
+                    // Escape may have let go of it.
+                    if this.strip.on_ruler {
+                        let x = event.event.position.x - event.bounds.left();
+                        let time = scale.time(x + this.strip.viewport.scroll);
+                        this.scrub_ruler(time, scale, window, cx);
+                    }
                 }),
             )
             .on_drag_move(
