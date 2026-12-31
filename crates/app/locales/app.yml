@@ -637,6 +637,15 @@ mcp_want_split:
 mcp_want_duplicate:
   en: Duplicate a clip with everything attached to it.
   de: Einen Clip mit allem duplizieren, was an ihm hängt.
+mcp_want_paste:
+  en: Paste what was copied at %{time}.
+  de: Das Kopierte bei %{time} einfügen.
+mcp_want_copy:
+  en: "Copy something to %{time}: %{what}."
+  de: "Etwas nach %{time} kopieren: %{what}."
+mcp_want_copy_clip:
+  en: Put a copy of a clip, with everything attached to it, behind the clip at %{time}.
+  de: Eine Kopie eines Clips mit allem, was an ihm hängt, hinter den Clip bei %{time} setzen.
 mcp_want_move_clip:
   en: Move a clip.
   de: Einen Clip verschieben.

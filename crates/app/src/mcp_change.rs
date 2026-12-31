@@ -18,7 +18,9 @@ use std::time::Duration;
 #[derive(Debug, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct ChangeRequest {
-    /// What to do, such as `add_text`, `delete`, `duplicate` or `split`.
+    /// What to do, such as `add_text`, `delete`, `duplicate` or `split`. `copy` takes
+    /// `item`, `id` and `at_ms`: a new copy of that clip behind the one shown then, of
+    /// anything else from then on.
     pub kind: String,
     pub path: Option<String>,
     pub at_ms: Option<u64>,
@@ -210,6 +212,13 @@ pub fn edit_of(
             to: to_time(request)?,
         }),
         "split" => Ok(Edit::Split { at: at(request)? }),
+        "copy" => match item(layout, request)? {
+            Item::Transition(_) => Err(t!("mcp_change_unknown").into_owned()),
+            item => Ok(Edit::CopyTo {
+                item,
+                at: at(request)?,
+            }),
+        },
         "duplicate" => Ok(Edit::Duplicate {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
         }),
@@ -348,6 +357,14 @@ pub fn describe(edit: &Edit) -> String {
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
         Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
+        Edit::Paste { at } => t!("mcp_want_paste", time = clock(*at)),
+        Edit::CopyTo {
+            item: Item::Clip(_),
+            at,
+        } => t!("mcp_want_copy_clip", time = clock(*at)),
+        Edit::CopyTo { item, at } => {
+            t!("mcp_want_copy", what = item_name(*item), time = clock(*at))
+        }
         Edit::MoveClip { .. } => t!("mcp_want_move_clip"),
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),

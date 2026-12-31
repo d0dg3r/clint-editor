@@ -92,6 +92,27 @@ pub(crate) struct StoredText {
     pub(crate) from_sound: Option<SoundId>,
 }
 
+impl StoredText {
+    pub(crate) fn id(&self) -> TextId {
+        self.id
+    }
+
+    /// A copy under another name, belonging to `anchor`.
+    pub(crate) fn renamed(
+        &self,
+        id: TextId,
+        anchor: Anchor,
+        from_sound: Option<SoundId>,
+    ) -> StoredText {
+        StoredText {
+            id,
+            anchor,
+            text: self.text.clone(),
+            from_sound,
+        }
+    }
+}
+
 /// A text where it lies in the film.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedText {
