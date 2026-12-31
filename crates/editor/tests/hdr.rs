@@ -277,9 +277,17 @@ fn hdr_and_ordinary_videos_mix() {
     common::video(&ordinary, (640, 360), 30, common::H264, |_, _, _| BLUE);
     let grey = [0.18; 3];
     // Half transparent, in the one codec here that keeps 10 bits and alpha.
-    let prores = ["-c:v", "ffv1", "-pix_fmt", "yuva420p10le"];
+    let ffv1_with_alpha = ["-c:v", "ffv1", "-pix_fmt", "yuva420p10le"];
     let half = ",format=yuva420p10le,geq=lum=p(X\\,Y):cb=p(X\\,Y):cr=p(X\\,Y):a=512";
-    video_through(&hdr, Curve::Hlg, half, &prores, (640, 360), 30, &[grey]);
+    video_through(
+        &hdr,
+        Curve::Hlg,
+        half,
+        &ffv1_with_alpha,
+        (640, 360),
+        30,
+        &[grey],
+    );
     let alone = editor_with(&ordinary, Decoding::Auto)
         .picture_at(ms(500), PREVIEW)
         .unwrap();

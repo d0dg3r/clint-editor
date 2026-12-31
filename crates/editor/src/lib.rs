@@ -426,28 +426,11 @@ impl Editor {
 
     fn carry_out(&mut self, edit: Edit) -> Result<Option<Item>, EditError> {
         match edit {
-            Edit::AddMedia(path) => {
-                let Imported {
-                    kind,
-                    length,
-                    shape,
-                    video_rate,
-                } = self.import(&path)?;
-                let id = self.project.append_clip(kind, length);
-                self.note_source(id, shape, video_rate);
-                Ok(Some(Item::Clip(id)))
-            }
-            Edit::InsertMedia { path, playhead } => {
-                let Imported {
-                    kind,
-                    length,
-                    shape,
-                    video_rate,
-                } = self.import(&path)?;
-                let id = self.project.insert_after(playhead, kind, length);
-                self.note_source(id, shape, video_rate);
-                Ok(Some(Item::Clip(id)))
-            }
+            Edit::AddMedia(path) => self.add_clip(&path, Project::append_clip),
+            Edit::InsertMedia { path, playhead } => self
+                .add_clip(&path, |project, kind, length| {
+                    project.insert_after(playhead, kind, length)
+                }),
             Edit::InsertTitleCard { playhead, card } => {
                 let kind = ClipKind::TitleCard(card);
                 let id = self.project.insert_after(playhead, kind, TITLE_CARD);
@@ -645,12 +628,24 @@ impl Editor {
         }
     }
 
-    /// What the source of a new clip says about the film.
-    fn note_source(&mut self, id: ClipId, shape: Size, video_rate: Option<f64>) {
+    /// Makes a clip of a file, which `place` puts on the main track.
+    fn add_clip(
+        &mut self,
+        path: &Path,
+        place: impl FnOnce(&mut Project, ClipKind, Duration) -> ClipId,
+    ) -> Result<Option<Item>, EditError> {
+        let Imported {
+            kind,
+            length,
+            shape,
+            video_rate,
+        } = self.import(path)?;
+        let id = place(&mut self.project, kind, length);
         self.project.set_shape(id, shape);
         if let Some(pictures) = video_rate {
             self.project.select_frame_rate_if_first_video(id, pictures);
         }
+        Ok(Some(Item::Clip(id)))
     }
 
     /// Opens a file to be added.

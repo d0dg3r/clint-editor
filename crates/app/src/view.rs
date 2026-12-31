@@ -35,8 +35,8 @@ use crate::sound::Output;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
-    Codec, Edit, Editor, ExportJob, FrameRate, Item, Layout, PREVIEW_RATE, Preset, ProjectError,
-    RecentProject, SaveState, SaveStatus, SoundId,
+    Edit, Editor, ExportJob, Item, Layout, PREVIEW_RATE, ProjectError, RecentProject, SaveState,
+    SaveStatus, SoundId,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -166,9 +166,7 @@ enum Action {
     SaveAs(PathBuf),
     Export {
         target: PathBuf,
-        preset: Preset,
-        codec: Codec,
-        frame_rate: FrameRate,
+        chosen: export_dialog::Chosen,
     },
     Relocate {
         from: PathBuf,
@@ -1064,11 +1062,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let &export_dialog::Chosen {
-            preset,
-            codec,
-            frame_rate,
-        } = chosen;
+        let chosen = *chosen;
         let name = self.project.name.clone();
         let target = export::choose_target(
             &name.unwrap_or_else(|| t!("suggested_name").into_owned()),
@@ -1077,12 +1071,7 @@ impl MainView {
         self.perform(
             async move {
                 let target = target.await.transpose()?;
-                Ok(target.map(|target| Action::Export {
-                    target,
-                    preset,
-                    codec,
-                    frame_rate,
-                }))
+                Ok(target.map(|target| Action::Export { target, chosen }))
             },
             window,
             cx,
@@ -1491,17 +1480,12 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
             .map(|()| outcome.found = true)
             .map_err(|error| messages::project(&error)),
         // Only copies the film: it is written without holding the editor.
-        Action::Export {
-            target,
-            preset,
-            codec,
-            frame_rate,
-        } => {
+        Action::Export { target, chosen } => {
             let job = editor
                 .export(&target)
-                .with_preset(preset)
-                .with_codec(codec)
-                .with_frame_rate(frame_rate);
+                .with_preset(chosen.preset)
+                .with_codec(chosen.codec)
+                .with_frame_rate(chosen.frame_rate);
             outcome.export = Some((job, target));
             Ok(())
         }

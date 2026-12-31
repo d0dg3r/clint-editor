@@ -372,29 +372,11 @@ fn a_transition_changes_60_times_a_second_in_a_60_film() {
 
     export(&editor, &target);
 
-    let output = common::tool("ffmpeg")
-        .arg("-i")
-        .arg(&target)
-        .args(["-fps_mode", "passthrough"])
-        .args([
-            "-vf",
-            "crop=2:2:640:360,scale=in_color_matrix=bt709:in_range=tv",
-        ])
-        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
-        .output()
-        .unwrap();
-    let (pictures, _) = output.stdout.as_chunks::<12>();
-    let red: Vec<u8> = pictures.iter().map(|picture| picture[0]).collect();
     // Half a second of each, of which the longest possible 0.25 s are both: pictures 15
     // to 29 of 45.
-    assert_eq!(red.len(), 45);
-    let changing = &red[15..30];
-    assert!(
-        changing
-            .windows(2)
-            .all(|pair| pair[0] > pair[1].saturating_add(2)),
-        "{changing:?}"
-    );
+    let pictures = decoded(&target);
+    assert_eq!(pictures.len(), 45);
+    assert_fading(&pictures[15..30]);
 }
 
 /// Two seconds of counting pictures at `rate` with a tone from the second one on, then
@@ -492,8 +474,8 @@ fn a_60_film_can_be_exported_with_30_pictures_a_second() {
 
 #[test]
 fn a_60_film_is_expected_to_be_half_as_large_again() {
-    let second = Duration::from_secs(100);
-    let size = |rate| Preset::FullHd.estimated_bytes(Codec::H264, AspectRatio::Wide, rate, second);
+    let length = Duration::from_secs(100);
+    let size = |rate| Preset::FullHd.estimated_bytes(Codec::H264, AspectRatio::Wide, rate, length);
 
     // 12 and 18 million bits of picture a second, with 192,000 of sound.
     assert_eq!(size(FrameRate::Thirty), 152_400_000);
