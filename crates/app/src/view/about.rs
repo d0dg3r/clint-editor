@@ -8,6 +8,9 @@ use gpui_kit::component::{ActiveTheme as _, WindowExt as _};
 use gpui_kit::*;
 use rust_i18n::t;
 
+/// The version of the package, with what a pre-release or nightly build adds to it.
+pub const VERSION: &str = env!("CLINT_PACKAGE_VERSION");
+
 /// What the app is made of and under which licence. Names and licences are not translated.
 const PARTS: [(&str, &str); 7] = [
     ("FFmpeg", "LGPL 3.0"),
@@ -50,7 +53,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
                     .flex_none()
                     .object_fit(ObjectFit::Contain),
             )
-            .child(t!("about_version", version = env!("CARGO_PKG_VERSION")).into_owned())
+            .child(t!("about_version", version = VERSION).into_owned())
             .child("MIT License · Copyright (c) 2026 Joachim Mild")
             .child(heading(t!("about_thanks").into_owned()))
             .child(t!("about_gerbera").into_owned())

@@ -1,5 +1,6 @@
 //! Lets the program find the FFmpeg it was linked against, as in `crates/editor/build.rs`
-//! (link arguments only apply to the package that states them), and embeds the application
+//! (link arguments only apply to the package that states them), tells it the version of its
+//! package, and embeds the application
 //! icon, product name and version on Windows. Shipped packages will need a path relative to the program instead.
 
 use std::path::{Path, PathBuf};
@@ -11,6 +12,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CLINT_VERSION");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../../assets/icons/clint.ico");
+
+    println!("cargo:rustc-env=CLINT_PACKAGE_VERSION={}", version());
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "linux"

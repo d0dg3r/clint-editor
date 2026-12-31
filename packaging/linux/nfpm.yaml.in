@@ -31,6 +31,8 @@ overrides:
       # The export runs this program (ADR 0003).
       - ffmpeg
     recommends:
+      # Downloads the speech model and looks for new versions.
+      - curl
       - mesa-vulkan-drivers
       - libegl1
       - va-driver-all
@@ -49,6 +51,8 @@ overrides:
       # Without one of the fonts it knows, the window does not open.
       - dejavu-sans-fonts
     recommends:
+      # Downloads the speech model and looks for new versions.
+      - curl
       - mesa-vulkan-drivers
       - libva.so.2()(64bit)
       - xdg-desktop-portal
