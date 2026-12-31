@@ -17,6 +17,9 @@ work=$(mktemp -d "$HOME/clint-flatpak-test.XXXX")
 trap 'rm -r "$work"' EXIT
 root=$(flatpak info --user --show-location "$APP_ID")
 test -x "$root/files/lib/$PACKAGE/whisper-cli"
+# Without these two, the speech model cannot be downloaded.
+flatpak info --user --show-permissions "$APP_ID" | grep -q '^shared=.*network'
+flatpak run --user --command=curl "$APP_ID" --version >/dev/null
 "$root/files/lib/$PACKAGE/whisper-cli" -h >/dev/null 2>&1
 if find "$root/files" -name 'ggml*.bin' | grep -q .; then exit 1; fi
 grep -q 'Copyright (c) 2023-2026 The ggml authors' "$root/files/share/doc/$PACKAGE/WHISPER-LICENSE.txt"
