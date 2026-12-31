@@ -21,7 +21,8 @@ use std::time::Duration;
 pub struct ChangeRequest {
     /// What to do, such as `add_text`, `delete`, `duplicate` or `split`. `copy` takes
     /// `item`, `id` and `at_ms`: a new copy of that clip behind the one shown then, of
-    /// anything else from then on.
+    /// anything else from then on. `copy`, `duplicate` and `move_clip` take `items`
+    /// instead, to act on several clips at once.
     pub kind: String,
     pub path: Option<String>,
     pub at_ms: Option<u64>,
@@ -34,7 +35,10 @@ pub struct ChangeRequest {
     pub overlay: Option<u64>,
     pub item: Option<String>,
     pub id: Option<u64>,
-    /// For `delete`: several things at once, instead of `item` and `id`.
+    /// For `delete`: several things at once, instead of `item` and `id`. For `copy`,
+    /// `duplicate` and `move_clip`: several clips, which keep their order; what is
+    /// attached to them may be named as well. `index` of `move_clip` is the one the first
+    /// of them has afterwards.
     pub items: Option<Vec<Named>>,
     pub edge: Option<String>,
     pub index: Option<usize>,
@@ -234,20 +238,47 @@ pub fn edit_of(
             to: to_time(request)?,
         }),
         "split" => Ok(Edit::Split { at: at(request)? }),
-        "copy" => match item(layout, request)? {
-            Item::Transition(_) => Err(t!("mcp_change_unknown").into_owned()),
-            item => Ok(Edit::CopyTo {
-                item,
-                at: at(request)?,
-            }),
-        },
-        "duplicate" => Ok(Edit::Duplicate {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
+        "copy" => {
+            let item = match &request.items {
+                None => item(layout, request)?,
+                Some(items) => match clips_named(layout, items, "only_clips_together")?[..] {
+                    [clip] => Item::Clip(clip),
+                    ref clips => {
+                        return Ok(Edit::CopySeveralTo {
+                            clips: clips.to_vec(),
+                            at: at(request)?,
+                        });
+                    }
+                },
+            };
+            match item {
+                Item::Transition(_) => Err(t!("mcp_change_unknown").into_owned()),
+                item => Ok(Edit::CopyTo {
+                    item,
+                    at: at(request)?,
+                }),
+            }
+        }
+        "duplicate" => Ok(match &request.items {
+            None => Edit::Duplicate {
+                clip: clip_id(layout, need(request.clip, "clip")?)?,
+            },
+            Some(items) => match clips_named(layout, items, "only_clips_together")?[..] {
+                [clip] => Edit::Duplicate { clip },
+                ref clips => Edit::DuplicateSeveral(clips.to_vec()),
+            },
         }),
-        "move_clip" => Ok(Edit::MoveClip {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
-            to: need(request.index, "index")?,
-        }),
+        "move_clip" => {
+            let clips = match &request.items {
+                None => vec![clip_id(layout, need(request.clip, "clip")?)?],
+                Some(items) => clips_named(layout, items, "move_only_clips")?,
+            };
+            let to = need(request.index, "index")?;
+            Ok(match clips[..] {
+                [clip] => Edit::MoveClip { clip, to },
+                _ => Edit::MoveSeveral { clips, to },
+            })
+        }
         "set_levels" => Ok(Edit::SetLevels {
             item: item(layout, request)?,
             levels: Levels {
@@ -383,7 +414,15 @@ pub fn describe(edit: &Edit) -> String {
         Edit::Trim { .. } => t!("mcp_want_trim"),
         Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
         Edit::Duplicate { .. } => t!("mcp_want_duplicate"),
+        Edit::DuplicateSeveral(clips) => {
+            t!("mcp_want_duplicate_clips", count = named_once(clips))
+        }
         Edit::Paste { at } => t!("mcp_want_paste", time = clock(*at)),
+        Edit::CopySeveralTo { clips, at } => t!(
+            "mcp_want_copy_clips",
+            count = named_once(clips),
+            time = clock(*at)
+        ),
         Edit::CopyTo {
             item: Item::Clip(_),
             at,
@@ -392,6 +431,7 @@ pub fn describe(edit: &Edit) -> String {
             t!("mcp_want_copy", what = item_name(*item), time = clock(*at))
         }
         Edit::MoveClip { .. } => t!("mcp_want_move_clip"),
+        Edit::MoveSeveral { clips, .. } => t!("mcp_want_move_clips", count = named_once(clips)),
         Edit::SetLevels { .. } => t!("mcp_want_levels"),
         Edit::SetEffect { .. } => t!("mcp_want_effect"),
         Edit::SetAdjustments { .. } => t!("mcp_want_adjustments"),
@@ -425,6 +465,10 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, playhead: Duration) -> Strin
         }
     }
     describe(edit)
+}
+
+fn named_once(clips: &[ClipId]) -> usize {
+    clips.iter().collect::<HashSet<_>>().len()
 }
 
 fn item_name(item: Item) -> String {
@@ -496,6 +540,20 @@ fn overlay_id(layout: &Layout, number: u64) -> Result<OverlayId, String> {
         .find(|overlay| overlay.id.number() == number)
         .map(|overlay| overlay.id)
         .ok_or_else(gone)
+}
+
+/// The clips that `items` stand for. `refusal` says why nothing is done if they hold
+/// anything else.
+fn clips_named(layout: &Layout, items: &[Named], refusal: &str) -> Result<Vec<ClipId>, String> {
+    if items.is_empty() {
+        return Err(t!("mcp_change_missing", name = "items").into_owned());
+    }
+    let items = items
+        .iter()
+        .map(|named| named_item(layout, Some(&named.item), named.id))
+        .collect::<Result<Vec<_>, _>>()?;
+    let clips = layout.clips_carrying(&items);
+    clips.ok_or_else(|| t!(refusal).into_owned())
 }
 
 fn item(layout: &Layout, request: &ChangeRequest) -> Result<Item, String> {

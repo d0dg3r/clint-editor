@@ -24,6 +24,9 @@ fn height(window: &Window) -> Pixels {
 /// A clip being dragged to another place.
 pub struct DragClip {
     pub id: ClipId,
+    /// What moves: this clip, or all the selected ones if it is one of them. `None` if the
+    /// selection holds something that cannot move with them.
+    pub moving: Option<Vec<ClipId>>,
     name: String,
 }
 
@@ -53,10 +56,11 @@ pub struct Landing {
 }
 
 impl Landing {
-    /// Behind all the other clips whose middle lies left of the mouse.
-    pub fn at(layout: &Layout, dragged: ClipId, mouse: Duration) -> Option<Landing> {
-        let now = layout.clips.iter().position(|clip| clip.id == dragged)?;
-        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| c.id != dragged).collect();
+    /// Behind all the clips that stay whose middle lies left of the mouse.
+    pub fn at(layout: &Layout, moving: &[ClipId], mouse: Duration) -> Option<Landing> {
+        let moves = |clip: &PlacedClip| moving.contains(&clip.id);
+        let first = layout.clips.iter().position(moves)?;
+        let others: Vec<&PlacedClip> = layout.clips.iter().filter(|c| !moves(c)).collect();
         let index = others
             .iter()
             .filter(|clip| clip.start + clip.length / 2 < mouse)
@@ -66,8 +70,11 @@ impl Landing {
             let i = layout.clips.iter().position(|clip| clip.id == id)?;
             Some(layout.clips[i].start + incoming(layout, i) / 2)
         };
-        let mark = if index == now {
-            seam(dragged)?
+        // Together already, and staying where they are.
+        let together = (layout.clips.get(first..first + moving.len()))
+            .is_some_and(|block| block.iter().all(moves));
+        let mark = if together && index == first {
+            seam(layout.clips[first].id)?
         } else {
             (others.get(index).and_then(|clip| seam(clip.id))).unwrap_or(layout.length)
         };
@@ -167,6 +174,17 @@ impl MainView {
             .rounded_md()
             .border_color(cx.theme().primary)
             .border_3();
+        // A selected clip takes the other selected ones along. Kept with the drag, so that
+        // what moves stays the same if the selection ends under way.
+        let moving = if selected && !alone {
+            self.layout.clips_carrying(self.selection.items())
+        } else {
+            Some(vec![id])
+        };
+        let dragged_name = match &moving {
+            Some(clips) if clips.len() > 1 => t!("clips_count", count = clips.len()).into_owned(),
+            _ => name.clone(),
+        };
         // The handles are there on the selected clip and on the one under the mouse.
         let group = SharedString::from(format!("clip-{}", id.number()));
         let place = Place {
@@ -209,7 +227,10 @@ impl MainView {
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    this.select(Some(Item::Clip(id)), cx);
+                    // On a selected clip the menu is for the whole selection.
+                    if !this.selection.contains(Item::Clip(id)) {
+                        this.select(Some(Item::Clip(id)), cx);
+                    }
                     // The menu's action goes to what has the focus.
                     window.focus(&this.focus, cx);
                     NativeMenu::new()
@@ -217,9 +238,14 @@ impl MainView {
                         .show(event.position, window, cx);
                 }),
             )
-            .on_drag(DragClip { id, name }, |dragged, _, _, cx| {
-                cx.new(|_| Ghost(dragged.name.clone()))
-            })
+            .on_drag(
+                DragClip {
+                    id,
+                    moving,
+                    name: dragged_name,
+                },
+                |dragged, _, _, cx| cx.new(|_| Ghost(dragged.name.clone())),
+            )
             .into_any_element()
     }
 }

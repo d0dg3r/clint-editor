@@ -271,9 +271,15 @@ split:
 split_keys:
   en: Split at the playhead (S)
   de: An der Abspielposition teilen (S)
-copy_only_one:
-  en: Only one thing at a time can be copied or cut. Nothing was taken.
-  de: Kopieren und Ausschneiden geht nur mit einer Sache auf einmal. Es wurde nichts übernommen.
+only_clips_together:
+  en: Only clips can be copied, cut or duplicated together. Nothing was done.
+  de: Mehrere Dinge auf einmal kopieren, ausschneiden oder duplizieren geht nur mit Clips. Es wurde nichts getan.
+move_only_clips:
+  en: Only clips can be moved together. Nothing was moved.
+  de: Zusammen verschieben lassen sich nur Clips. Es wurde nichts verschoben.
+clips_count:
+  en: "%{count} clips"
+  de: "%{count} Clips"
 duplicate:
   en: Duplicate
   de: Duplizieren
@@ -652,6 +658,9 @@ mcp_want_split:
 mcp_want_duplicate:
   en: Duplicate a clip with everything attached to it.
   de: Einen Clip mit allem duplizieren, was an ihm hängt.
+mcp_want_duplicate_clips:
+  en: "Duplicate %{count} clips with everything attached to them."
+  de: "%{count} Clips mit allem duplizieren, was an ihnen hängt."
 mcp_want_paste:
   en: Paste what was copied at %{time}.
   de: Das Kopierte bei %{time} einfügen.
@@ -661,6 +670,12 @@ mcp_want_copy:
 mcp_want_copy_clip:
   en: Put a copy of a clip, with everything attached to it, behind the clip at %{time}.
   de: Eine Kopie eines Clips mit allem, was an ihm hängt, hinter den Clip bei %{time} setzen.
+mcp_want_copy_clips:
+  en: "Put copies of %{count} clips, with everything attached to them, behind the clip at %{time}."
+  de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, hinter den Clip bei %{time} setzen."
+mcp_want_move_clips:
+  en: "Move %{count} clips together, with everything attached to them."
+  de: "%{count} Clips zusammen verschieben, mit allem, was an ihnen hängt."
 mcp_want_move_clip:
   en: Move a clip.
   de: Einen Clip verschieben.
@@ -725,8 +740,8 @@ mcp_tool_read_project:
   en: Read the clips, sounds, texts and the playhead of the open project. Does not change the film.
   de: Die Clips, Töne, Texte und die Abspielposition des offenen Projekts lesen. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.

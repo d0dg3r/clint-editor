@@ -5,6 +5,8 @@
 use super::MainView;
 use editor::{ClipId, Item};
 use gpui_kit::*;
+use rust_i18n::t;
+use std::collections::HashSet;
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -39,6 +41,12 @@ impl Selection {
     pub(super) fn set(&mut self, item: Option<Item>) {
         self.items = item.into_iter().collect();
         self.clicked = item;
+    }
+
+    /// Selects these clips and nothing else.
+    pub(super) fn set_clips(&mut self, clips: &[ClipId]) {
+        self.items = clips.iter().map(|&clip| Item::Clip(clip)).collect();
+        self.clicked = self.items.first().copied();
     }
 
     fn toggle(&mut self, item: Item) {
@@ -140,6 +148,28 @@ impl MainView {
             }
         }
         cx.notify();
+    }
+
+    /// The clips that several selected things stand for. If something else is among them,
+    /// the user is told and `None` returned, so that nothing is done with only a part.
+    pub(super) fn selected_clips(&mut self, cx: &mut Context<Self>) -> Option<Vec<ClipId>> {
+        let clips = self.layout.clips_carrying(self.selection.items());
+        if clips.is_none() {
+            self.message = Some(t!("only_clips_together").into_owned());
+            cx.notify();
+        }
+        clips
+    }
+
+    /// Selects the clips that were not there `before`, if there are any.
+    pub(super) fn select_new_clips(&mut self, before: &HashSet<ClipId>, cx: &mut Context<Self>) {
+        let new: Vec<ClipId> = (self.layout.clips.iter().map(|c| c.id))
+            .filter(|id| !before.contains(id))
+            .collect();
+        if !new.is_empty() {
+            self.selection.set_clips(&new);
+            cx.notify();
+        }
     }
 
     pub(super) fn select_all_clips(&mut self, cx: &mut Context<Self>) {

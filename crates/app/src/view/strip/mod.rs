@@ -517,14 +517,12 @@ impl MainView {
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<DragClip>, _, cx| {
                     let inside = event.bounds.contains(&event.event.position);
-                    let dragged = event.drag(cx).id;
-                    this.strip.landing = inside
-                        .then(|| {
-                            let x = event.event.position.x - event.bounds.left();
-                            let time = scale.time(x + this.strip.viewport.scroll);
-                            Landing::at(&this.layout, dragged, time)
-                        })
-                        .flatten();
+                    let moving = event.drag(cx).moving.clone();
+                    this.strip.landing = moving.filter(|_| inside).and_then(|moving| {
+                        let x = event.event.position.x - event.bounds.left();
+                        let time = scale.time(x + this.strip.viewport.scroll);
+                        Landing::at(&this.layout, &moving, time)
+                    });
                     cx.notify();
                 }),
             )
@@ -539,17 +537,22 @@ impl MainView {
                 },
             ))
             .on_drop(cx.listener(|this, dragged: &DragClip, window, cx| {
+                let Some(moving) = dragged.moving.clone() else {
+                    this.message = Some(t!("move_only_clips").into_owned());
+                    cx.notify();
+                    return;
+                };
                 if let Some(landing) = this.strip.landing.take() {
-                    this.selection.set(Some(Item::Clip(dragged.id)));
+                    // A drag of a selected clip keeps the selection.
+                    if !this.selection.contains(Item::Clip(dragged.id)) {
+                        this.selection.set(Some(Item::Clip(dragged.id)));
+                    }
                     let to = landing.index;
-                    this.apply(
-                        editor::Edit::MoveClip {
-                            clip: dragged.id,
-                            to,
-                        },
-                        window,
-                        cx,
-                    );
+                    let edit = match moving[..] {
+                        [clip] => editor::Edit::MoveClip { clip, to },
+                        _ => editor::Edit::MoveSeveral { clips: moving, to },
+                    };
+                    this.apply(edit, window, cx);
                 }
             }))
             .relative()

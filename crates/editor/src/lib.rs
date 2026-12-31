@@ -158,6 +158,10 @@ pub enum Edit {
     /// The copy is what the edit adds. A transition behind the clip is behind the copy
     /// afterwards.
     Duplicate { clip: ClipId },
+    /// Puts copies of several clips behind the last of them, in their order, with copies of
+    /// everything attached to them. A clip may be named twice. If one of them is not in the
+    /// film, nothing changes. Returns the first copy.
+    DuplicateSeveral(Vec<ClipId>),
     /// Puts what `Editor::copy` took last into the film at a film time, as something new: a
     /// clip behind the one shown then, with what was attached to it, anything else from
     /// that time on. Without anything copied the film stays as it is.
@@ -165,8 +169,14 @@ pub enum Edit {
     /// Copies something and pastes it at a film time in one step, as `Paste` would, and
     /// leaves what was copied before alone.
     CopyTo { item: Item, at: Duration },
+    /// `CopyTo` for several clips, which `Paste` then keeps together.
+    CopySeveralTo { clips: Vec<ClipId>, at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
+    /// Moves several clips so that they stand together, in the order they had. `to` is the
+    /// index the first of them has afterwards, which is the number of other clips before
+    /// them. A clip may be named twice. If one of them is not in the film, none moves.
+    MoveSeveral { clips: Vec<ClipId>, to: usize },
     /// Gives a clip a picture effect, or takes it away.
     SetEffect {
         clip: ClipId,
@@ -422,6 +432,18 @@ impl Editor {
         done
     }
 
+    /// `copy` for several clips at once, which keep the order of the film. A clip may be
+    /// named twice. `false`, and what was kept before stays, without clips and if one of
+    /// them is not in the film.
+    pub fn copy_clips(&mut self, clips: &[ClipId]) -> bool {
+        let copied = self.project.copy_of_clips(clips);
+        let done = copied.is_some();
+        if done {
+            self.copied = copied;
+        }
+        done
+    }
+
     /// All edits until `end_step` are undone as one: use it for one movement of the mouse,
     /// such as dragging a slider. Calling it again within the step changes nothing.
     pub fn begin_step(&mut self) {
@@ -647,8 +669,16 @@ impl Editor {
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Duplicate { clip } => {
-                let id = self.project.duplicate_clip(clip).ok_or(EditError::Gone)?;
-                Ok(Some(Item::Clip(id)))
+                let id = self.project.duplicate_clips(&[clip]);
+                Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
+            }
+            Edit::DuplicateSeveral(clips) => {
+                let id = self.project.duplicate_clips(&clips);
+                Ok(Some(Item::Clip(id.ok_or(EditError::Gone)?)))
+            }
+            Edit::CopySeveralTo { clips, at } => {
+                let copied = self.project.copy_of_clips(&clips);
+                self.paste(copied.ok_or(EditError::Gone)?, at)
             }
             Edit::Paste { at } => match self.copied.clone() {
                 Some(copied) => self.paste(copied, at),
@@ -660,6 +690,10 @@ impl Editor {
             }
             Edit::MoveClip { clip, to } => {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::MoveSeveral { clips, to } => {
+                self.project.move_clips(&clips, to).ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::SetEffect { clip, effect } => {
@@ -686,18 +720,12 @@ impl Editor {
                 copied.relocate_sounds(&recording, &kept);
             }
         }
-        // Asked before the clip is there: does it come with the film's first video?
-        let video_rate = match copied.first_clip() {
-            Some(ClipKind::Video { source }) => {
-                let video = self.open_video(source).ok();
-                video.map(|video| video.pictures_per_second())
-            }
-            _ => None,
-        };
-        let added = self.project.paste(&copied, at)?;
-        if let (Item::Clip(id), Some(pictures)) = (added, video_rate) {
-            self.project.select_frame_rate_if_first_video(id, pictures);
-        }
+        // For the frame rate, if it comes with the film's first video.
+        let video_rate = copied.first_video().and_then(|source| {
+            let video = self.open_video(source).ok();
+            video.map(|video| video.pictures_per_second())
+        });
+        let added = self.project.paste(&copied, at, video_rate)?;
         // The originals may be new to this project.
         self.find_sources();
         Ok(Some(added))

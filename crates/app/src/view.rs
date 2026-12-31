@@ -879,18 +879,25 @@ impl MainView {
         }
     }
 
-    /// Keeps the selected item to be pasted. `false` if there is nothing to keep. Of
-    /// several items none is taken, and the user is told, so that not one of them is
-    /// copied or cut in place of all.
+    /// Keeps what is selected to be pasted: one thing, or several clips with what is
+    /// attached to them. `false` if there is nothing to keep, and for several things that
+    /// are not clips, of which none is taken.
     fn copy_selected(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.selection.items().len() > 1 {
-            self.message = Some(t!("copy_only_one").into_owned());
-            cx.notify();
+        let single = self.selection.single();
+        let clips = if single.is_none() && !self.selection.is_empty() {
+            match self.selected_clips(cx) {
+                Some(clips) => clips,
+                None => return false,
+            }
+        } else {
+            Vec::new()
+        };
+        let Some(editor) = self.editor.as_ref().filter(|_| !self.busy) else {
             return false;
-        }
-        match (self.selection.single(), &self.editor) {
-            (Some(item), Some(editor)) if !self.busy => lock(editor).copy(item),
-            _ => false,
+        };
+        match single {
+            Some(item) => lock(editor).copy(item),
+            None => lock(editor).copy_clips(&clips),
         }
     }
 
@@ -903,8 +910,12 @@ impl MainView {
     /// Pastes what was copied and selects it, as something just added.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let at = self.seen_time();
+        let before = self.layout.clips.iter().map(|clip| clip.id).collect();
         match self.edit(window, cx, |editor| editor.apply(Edit::Paste { at })) {
-            Some(Ok(Some(item))) => self.show_added(item, window, cx),
+            Some(Ok(Some(item))) => {
+                self.show_added(item, window, cx);
+                self.select_new_clips(&before, cx);
+            }
             Some(Err(error)) => self.message = Some(messages::edit(&error)),
             _ => {}
         }
@@ -934,13 +945,20 @@ impl MainView {
         }
     }
 
-    /// Puts a copy of the selected clip behind it and selects the copy.
+    /// Puts copies of the selected clips behind the last of them and selects the copies.
     fn duplicate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Item::Clip(clip)) = self.selection.single() else {
-            return;
+        let clips = match self.selection.single() {
+            Some(Item::Clip(clip)) => vec![clip],
+            None if !self.selection.is_empty() => match self.selected_clips(cx) {
+                Some(clips) => clips,
+                None => return,
+            },
+            _ => return,
         };
-        match self.edit(window, cx, |editor| editor.apply(Edit::Duplicate { clip })) {
-            Some(Ok(copy)) => self.select(copy, cx),
+        let before = self.layout.clips.iter().map(|clip| clip.id).collect();
+        let edit = Edit::DuplicateSeveral(clips);
+        match self.edit(window, cx, |editor| editor.apply(edit)) {
+            Some(Ok(_)) => self.select_new_clips(&before, cx),
             Some(Err(error)) => self.message = Some(messages::edit(&error)),
             None => {}
         }
