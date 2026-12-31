@@ -190,6 +190,33 @@ fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
     );
 }
 
+/// So that a cut made there is a cut at the picture that is shown, also in a 60 film
+/// whose source has a second picture in between.
+#[test]
+fn a_pause_leaves_the_playhead_on_a_picture_of_the_preview() {
+    let dir = common::folder("pause_on_a_picture");
+    let file = dir.join("at_60.mp4");
+    common::video_at(&file, 60, (64, 36), 120, common::H264, |_, _, _| {
+        common::RED
+    });
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(file)).unwrap();
+    let mut player = Player::new(editor.film(), SMALL);
+
+    // Several times: by chance one pause may fall right onto a picture.
+    for _ in 0..3 {
+        player.play();
+        let before = player.position();
+        listen(&mut player, |player| {
+            player.position() >= before + Duration::from_millis(110)
+        });
+        player.pause();
+
+        let position = player.position();
+        assert_eq!(position, Film::frame_time(Film::frame_of(position)));
+    }
+}
+
 #[test]
 fn a_click_shows_the_key_picture_at_once_and_then_the_exact_one() {
     let (_editor, film) = two_clips("click");

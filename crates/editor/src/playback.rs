@@ -388,7 +388,9 @@ impl Player {
         self.change(|state| {
             state.stop_at_end();
             if state.playing {
-                state.position = state.clock();
+                // On a picture of the preview, so that a cut made here is a cut at what
+                // is shown: a 60 source has another picture before the next one.
+                state.position = Film::frame_time(Film::frame_of(state.clock()));
                 state.stop_playing();
             }
         });

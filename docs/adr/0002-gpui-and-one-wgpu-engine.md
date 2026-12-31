@@ -14,4 +14,6 @@ Those power-saver drops had two causes ([#47](https://github.com/d0dg3r/clint-ed
 
 GPUI accepts finished GPU images directly only on macOS. On Linux and Windows every preview frame goes through main memory. That takes about 15 ms per 1080p frame on the notebook, of the 33 ms available, so the preview must lower its resolution automatically on weak machines.
 
+A film has 30 or 60 pictures per second, but the preview shows 30, also of a 60 film ([#69](https://github.com/d0dg3r/clint-editor/issues/69)): at about 15 ms to bring one 1080p picture to the window, 60 of them would leave no time within the 16.7 ms each has. The export composes every picture of the film with the same engine, so a 30 fps preview matches it in every picture it shows.
+
 GPUI keeps every image it has shown until `drop_image` is called, so each replaced preview frame must be dropped.
