@@ -493,6 +493,10 @@ impl MainView {
                     this.wheel_strip(event, content, window, cx);
                 }),
             )
+            // Whatever is clicked here, the keys are the film's again, not a text field's.
+            .capture_any_mouse_down(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+            }))
             // A click beside the clips ends the selection.
             .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
                 // A Ctrl+click that missed takes nothing away.

@@ -49,8 +49,9 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use keys::{
-    DeleteSelected, Deselect, Duplicate, NextFrame, NextSecond, PreviousFrame, PreviousSecond,
-    Redo, SelectAllClips, Split, ToEnd, ToStart, TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
+    CopySelected, CutSelected, DeleteSelected, Deselect, Duplicate, NextFrame, NextSecond,
+    PasteCopied, PreviousFrame, PreviousSecond, Redo, SelectAllClips, Split, ToEnd, ToStart,
+    TogglePlay, Undo, ZoomFit, ZoomIn, ZoomOut,
 };
 use project::ProjectInfo;
 pub use project::data_folder;
@@ -869,16 +870,52 @@ impl MainView {
         }
     }
 
+    /// The film time an edit "at the playhead" means. While the film plays, the playhead
+    /// runs on past the picture: it is what is shown.
+    fn seen_time(&self) -> Duration {
+        match &self.transport {
+            Some(transport) if transport.player.is_playing() => transport.player.shown_time(),
+            _ => self.playhead,
+        }
+    }
+
+    /// Keeps the selected item to be pasted. `false` if there is nothing to keep. Of
+    /// several items none is taken, and the user is told, so that not one of them is
+    /// copied or cut in place of all.
+    fn copy_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.selection.items().len() > 1 {
+            self.message = Some(t!("copy_only_one").into_owned());
+            cx.notify();
+            return false;
+        }
+        match (self.selection.single(), &self.editor) {
+            (Some(item), Some(editor)) if !self.busy => lock(editor).copy(item),
+            _ => false,
+        }
+    }
+
+    fn cut_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.copy_selected(cx) {
+            self.delete_selected(window, cx);
+        }
+    }
+
+    /// Pastes what was copied and selects it, as something just added.
+    fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.seen_time();
+        match self.edit(window, cx, |editor| editor.apply(Edit::Paste { at })) {
+            Some(Ok(Some(item))) => self.show_added(item, window, cx),
+            Some(Err(error)) => self.message = Some(messages::edit(&error)),
+            _ => {}
+        }
+    }
+
     /// Cuts the clip at the playhead in two. With a clip selected, the second part is then.
     fn split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.layout.clips.is_empty() {
             return;
         }
-        // While the film plays, the playhead runs on past the picture: cut at what is shown.
-        let at = match &self.transport {
-            Some(transport) if transport.player.is_playing() => transport.player.shown_time(),
-            _ => self.playhead,
-        };
+        let at = self.seen_time();
         match self.edit(window, cx, |editor| editor.apply(Edit::Split { at })) {
             Some(Ok(second)) => {
                 // Too short a part shortens the transition into it, which moves the cut.
@@ -1637,6 +1674,13 @@ impl Render for MainView {
             )
             .on_action(cx.listener(|this, _: &Split, window, cx| this.split(window, cx)))
             .on_action(cx.listener(|this, _: &Duplicate, window, cx| this.duplicate(window, cx)))
+            .on_action(cx.listener(|this, _: &CopySelected, _, cx| {
+                this.copy_selected(cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &CutSelected, window, cx| this.cut_selected(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &PasteCopied, window, cx| this.paste(window, cx)))
             .on_action(cx.listener(|this, _: &SelectAllClips, _, cx| this.select_all_clips(cx)))
             .on_action(cx.listener(|this, _: &Undo, window, cx| this.undo(window, cx)))
             .on_action(cx.listener(|this, _: &Redo, window, cx| this.redo(window, cx)))

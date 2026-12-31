@@ -82,6 +82,20 @@ pub(crate) struct Sound {
 }
 
 impl Sound {
+    pub(crate) fn id(&self) -> SoundId {
+        self.id
+    }
+
+    /// A copy under another name. `start` counts while `pin` is `None`.
+    pub(crate) fn renamed(&self, id: SoundId, pin: Option<Anchor>, start: Duration) -> Sound {
+        Sound {
+            id,
+            pin,
+            start,
+            ..self.clone()
+        }
+    }
+
     fn content(&self) -> Range<Duration> {
         // Whatever the file says, the part lies within the source.
         let from = self.from.min(self.source_length);
@@ -155,7 +169,7 @@ impl Project {
             id,
             source,
             source_length: length,
-            start: microsecond(at),
+            start: microsecond_from(at),
             from: Duration::ZERO,
             to: length,
             levels: Levels::default(),
@@ -314,6 +328,12 @@ impl Project {
         let index = self.sounds.iter().position(|sound| sound.id == id)?;
         self.sounds.remove(index);
         Some(())
+    }
+
+    /// Where the recordings of the spoken comments are.
+    pub(crate) fn comment_sources(&self) -> Vec<PathBuf> {
+        let comments = self.sounds.iter().filter(|sound| sound.comment);
+        comments.map(|sound| sound.source.clone()).collect()
     }
 
     pub(crate) fn sound_sources(&self) -> impl Iterator<Item = &Path> {

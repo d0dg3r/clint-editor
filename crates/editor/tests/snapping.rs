@@ -210,3 +210,25 @@ fn a_text_or_overlay_moved_to_the_start_of_a_clip_belongs_to_it() {
     assert_eq!((layout.texts[0].clip, layout.texts[0].start), (card, to));
     assert_eq!(layout.overlays[0].clip, card);
 }
+
+#[test]
+fn a_sound_added_or_pasted_at_the_start_of_a_clip_belongs_to_it() {
+    let dir = common::folder("snap_added_sound");
+    let (mut editor, _, card) = sped_video_and_card(&dir);
+    // Where a playhead that snapped there stands.
+    let at = card_start(&editor);
+    let added = sound(&mut editor, tone(&dir), at);
+    assert!(editor.copy(Item::Sound(added)));
+    let Some(Item::Sound(pasted)) = editor.apply(Edit::Paste { at }).unwrap() else {
+        panic!("no sound was pasted");
+    };
+
+    for id in [added, pasted] {
+        let pin = Edit::PinSound {
+            sound: id,
+            pinned: true,
+        };
+        editor.apply(pin).unwrap();
+        assert_eq!(editor.layout().sound(id).unwrap().clip, Some(card));
+    }
+}

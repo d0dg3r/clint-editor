@@ -129,6 +129,19 @@ pub(crate) struct StoredOverlay {
 }
 
 impl StoredOverlay {
+    pub(crate) fn id(&self) -> OverlayId {
+        self.id
+    }
+
+    /// A copy under another name, belonging to `anchor`.
+    pub(crate) fn renamed(&self, id: OverlayId, anchor: Anchor) -> StoredOverlay {
+        StoredOverlay {
+            id,
+            anchor,
+            ..self.clone()
+        }
+    }
+
     fn video_length(&self) -> Option<Duration> {
         (!self.photo).then_some(self.source_length)
     }

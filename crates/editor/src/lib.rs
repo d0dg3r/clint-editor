@@ -158,6 +158,13 @@ pub enum Edit {
     /// The copy is what the edit adds. A transition behind the clip is behind the copy
     /// afterwards.
     Duplicate { clip: ClipId },
+    /// Puts what `Editor::copy` took last into the film at a film time, as something new: a
+    /// clip behind the one shown then, with what was attached to it, anything else from
+    /// that time on. Without anything copied the film stays as it is.
+    Paste { at: Duration },
+    /// Copies something and pastes it at a film time in one step, as `Paste` would, and
+    /// leaves what was copied before alone.
+    CopyTo { item: Item, at: Duration },
     /// Gives a clip another place on the main track: the index it has afterwards.
     MoveClip { clip: ClipId, to: usize },
     /// Gives a clip a picture effect, or takes it away.
@@ -305,6 +312,8 @@ fn silent(path: &Path, length: Duration) -> bool {
 /// A film being edited.
 pub struct Editor {
     project: Project,
+    /// What `copy` took last, on its own: it outlives the originals and their project.
+    copied: Option<Project>,
     history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
@@ -366,6 +375,7 @@ impl Editor {
         };
         Ok(Editor {
             project: Project::default(),
+            copied: None,
             history: History::default(),
             file: None,
             data_folder: None,
@@ -398,6 +408,18 @@ impl Editor {
         }
         self.changed();
         Ok(added)
+    }
+
+    /// Keeps something of the film for `Edit::Paste`, as it is now: nothing that happens
+    /// to the film afterwards changes it. `false`, and what was kept before stays, for a
+    /// transition or for what is not in the film.
+    pub fn copy(&mut self, item: Item) -> bool {
+        let copied = self.project.copy_of(item);
+        let done = copied.is_some();
+        if done {
+            self.copied = copied;
+        }
+        done
     }
 
     /// All edits until `end_step` are undone as one: use it for one movement of the mouse,
@@ -628,6 +650,14 @@ impl Editor {
                 let id = self.project.duplicate_clip(clip).ok_or(EditError::Gone)?;
                 Ok(Some(Item::Clip(id)))
             }
+            Edit::Paste { at } => match self.copied.clone() {
+                Some(copied) => self.paste(copied, at),
+                None => Ok(None),
+            },
+            Edit::CopyTo { item, at } => {
+                let copied = self.project.copy_of(item).ok_or(EditError::Gone)?;
+                self.paste(copied, at)
+            }
             Edit::MoveClip { clip, to } => {
                 self.project.move_clip(clip, to).ok_or(EditError::Gone)?;
                 Ok(None)
@@ -646,6 +676,31 @@ impl Editor {
                 Ok(None)
             }
         }
+    }
+
+    fn paste(&mut self, mut copied: Project, at: Duration) -> Result<Option<Item>, EditError> {
+        // A recording may come from another project, whose folder this one is not to
+        // depend on. One that cannot be copied stays where it is.
+        for recording in copied.comment_sources() {
+            if let Ok(kept) = self.keep_recording(recording.clone()) {
+                copied.relocate_sounds(&recording, &kept);
+            }
+        }
+        // Asked before the clip is there: does it come with the film's first video?
+        let video_rate = match copied.first_clip() {
+            Some(ClipKind::Video { source }) => {
+                let video = self.open_video(source).ok();
+                video.map(|video| video.pictures_per_second())
+            }
+            _ => None,
+        };
+        let added = self.project.paste(&copied, at)?;
+        if let (Item::Clip(id), Some(pictures)) = (added, video_rate) {
+            self.project.select_frame_rate_if_first_video(id, pictures);
+        }
+        // The originals may be new to this project.
+        self.find_sources();
+        Ok(Some(added))
     }
 
     fn delete_several(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
@@ -792,6 +847,9 @@ impl Editor {
         });
         self.project.relocate(from, to, shape);
         self.history.relocate(from, to, shape);
+        if let Some(copied) = &mut self.copied {
+            copied.relocate(from, to, shape);
+        }
     }
 
     fn relocate(&mut self, from: &Path, to: &Path) -> Result<(), EditError> {

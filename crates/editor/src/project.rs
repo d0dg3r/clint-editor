@@ -629,6 +629,118 @@ impl Project {
         Some(copy)
     }
 
+    /// A project of nothing but `item` and what is attached to it, for `paste`. `None` for
+    /// a transition and for what is not there.
+    pub(crate) fn copy_of(&self, item: Item) -> Option<Project> {
+        let mut copied = Project::default();
+        match item {
+            Item::Clip(id) => {
+                let clip = self.main_track[self.index_of(id)?].clone();
+                copied.main_track.push(clip);
+                let texts = self.texts.iter().filter(|text| text.anchor.clip() == id);
+                copied.texts.extend(texts.cloned());
+                let overlays = self.overlays.iter().filter(|o| o.anchor.clip() == id);
+                copied.overlays.extend(overlays.cloned());
+                let pinned = |pin: Anchor| pin.clip() == id;
+                let sounds = self.sounds.iter().filter(|s| s.pin.is_some_and(pinned));
+                copied.sounds.extend(sounds.cloned());
+            }
+            Item::Text(id) => {
+                let text = self.texts.iter().find(|text| text.id() == id)?;
+                copied.texts.push(text.clone());
+            }
+            Item::Overlay(id) => {
+                let overlay = self.overlays.iter().find(|overlay| overlay.id() == id)?;
+                copied.overlays.push(overlay.clone());
+            }
+            Item::Sound(id) => {
+                let sound = self.sounds.iter().find(|sound| sound.id() == id)?;
+                copied.sounds.push(sound.clone());
+            }
+            Item::Transition(_) => return None,
+        }
+        // Older files say that of a comment only in its texts, which may stay behind.
+        for sound in &mut copied.sounds {
+            sound.comment |= self.is_comment(sound.id());
+        }
+        Some(copied)
+    }
+
+    /// Puts what `copy_of` took into the film as something new: a clip behind the one at
+    /// the film time `at` with what was attached to it, anything else from `at` on. Returns
+    /// the clip, or what else it was. Nothing changes if it needs a clip and there is none.
+    pub(crate) fn paste(&mut self, copied: &Project, at: Duration) -> Result<Item, EditError> {
+        if let Some(original) = copied.main_track.first() {
+            let id = self.insert_after(at, original.kind.clone(), original.length);
+            let index = self.index_of(id).expect("just inserted");
+            self.main_track[index] = Clip {
+                id,
+                ..original.clone()
+            };
+            self.end_without_transition();
+            if let Some(shape) = original.shape.filter(|_| original.kind.source().is_some()) {
+                self.set_shape(id, shape);
+            }
+            self.add_copies(copied, |anchor| anchor.in_copy(id), at);
+            return Ok(Item::Clip(id));
+        }
+        // What is not a clip is alone, and gets an anchor of its own if it had one.
+        let layout = self.layout();
+        let pinned = copied.sounds.iter().any(|sound| sound.pin.is_some());
+        let anchor = if !copied.texts.is_empty() || !copied.overlays.is_empty() {
+            Some(Anchor::seen_at(&layout, at).ok_or(EditError::NoClip)?)
+        } else if pinned {
+            // As when pinning: past the end there is no clip it could start over.
+            if at >= layout.length {
+                return Err(EditError::NoClip);
+            }
+            Anchor::at(&layout, at)
+        } else {
+            None
+        };
+        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at);
+        added.ok_or(EditError::Gone)
+    }
+
+    /// Adds the texts, overlays and sounds of `copied` under new names, each anchored where
+    /// `anchored` puts its old anchor. A sound that is not pinned starts at `at`. Returns
+    /// one of them.
+    fn add_copies(
+        &mut self,
+        copied: &Project,
+        anchored: impl Fn(Anchor) -> Anchor,
+        at: Duration,
+    ) -> Option<Item> {
+        let mut added = None;
+        let mut sounds = Vec::new();
+        for sound in &copied.sounds {
+            let id = SoundId(self.new_number());
+            let pin = sound.pin.map(&anchored);
+            let copy = sound.renamed(id, pin, microsecond_from(at));
+            self.sounds.push(copy);
+            sounds.push((sound.id(), id));
+            added = Some(Item::Sound(id));
+        }
+        for text in &copied.texts {
+            let id = TextId(self.new_number());
+            // Words taken from a sound that came along belong to its copy.
+            let from_sound = text.from_sound.and_then(|sound| {
+                let copy = sounds.iter().find(|(original, _)| *original == sound);
+                copy.map(|(_, copy)| *copy)
+            });
+            let copy = text.renamed(id, anchored(text.anchor), from_sound);
+            self.texts.push(copy);
+            added = Some(Item::Text(id));
+        }
+        for overlay in &copied.overlays {
+            let id = OverlayId(self.new_number());
+            let copy = overlay.renamed(id, anchored(overlay.anchor));
+            self.overlays.push(copy);
+            added = Some(Item::Overlay(id));
+        }
+        added
+    }
+
     /// Whether there is nothing in the film that could be lost.
     pub(crate) fn is_empty(&self) -> bool {
         self.main_track.is_empty()
