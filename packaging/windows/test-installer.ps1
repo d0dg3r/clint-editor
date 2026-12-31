@@ -18,6 +18,15 @@ Set-Content $project '{}'
 
 Run (Resolve-Path $Installer) '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER'
 if (-not (Test-Path $shortcut)) { throw 'no entry in the start menu' }
+# Code signing asks for the same product name and version everywhere.
+if ((Split-Path $Installer -Leaf) -notmatch '^clint-(.+)-windows-') { throw "no version in the name of $Installer" }
+$version = $Matches[1]
+foreach ($file in (Resolve-Path $Installer).Path, "$folder\clint.exe") {
+    $info = (Get-Item $file).VersionInfo
+    # Inno Setup pads its texts with spaces.
+    if ("$($info.ProductName)".Trim() -ne 'Clint') { throw "${file}: product name '$($info.ProductName)'" }
+    if ("$($info.ProductVersion)".Trim() -ne $version) { throw "${file}: product version '$($info.ProductVersion)', not $version" }
+}
 $command = 'HKCU:\Software\Classes\Clint.Project\shell\open\command'
 if ((Get-ItemProperty $command).'(default)' -ne "`"$folder\clint.exe`" `"%1`"") { throw 'projects do not open by double-click' }
 foreach ($file in 'LICENSE', 'FFMPEG', 'FFMPEG-LICENSE', 'WHISPER', 'WHISPER-LICENSE', 'THIRD_PARTY_LICENSES') {

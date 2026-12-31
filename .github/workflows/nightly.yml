@@ -69,5 +69,5 @@ jobs:
           (cd dist && sha256sum -- * >"$RUNNER_TEMP/SHA256SUMS")
           if gh release view nightly >/dev/null 2>&1; then gh release delete nightly --cleanup-tag --yes; fi
           gh release create nightly --prerelease --target "$GITHUB_SHA" --title "Clint $VERSION" \
-            --notes "Built from ${GITHUB_SHA::7} on main. Tested automatically only, so expect rough edges." \
+            --notes "Built from ${GITHUB_SHA::7} on main. Tested automatically only, so expect rough edges. [Code signing policy](https://github.com/d0dg3r/clint-editor#code-signing-policy)" \
             dist/* "$RUNNER_TEMP/SHA256SUMS"
