@@ -54,7 +54,7 @@
 - Export as MP4 for 1080p, 4K, vertical video, or a small file for sending
 - Undo and autosave
 
-It will run on Linux and Windows, in German and English. macOS is planned for later.
+It will run on Linux and Windows, in German and English. macOS is planned for later. What comes next is in the [roadmap](ROADMAP.md).
 
 ## How it is built
 
