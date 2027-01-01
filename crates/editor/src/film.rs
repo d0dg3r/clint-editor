@@ -11,7 +11,7 @@ use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
-use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source};
+use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
 use crate::text::{Colours, Setting, TextFont, TextLayer, TextStyle};
 use crate::{Levels, PictureError, ShownPart, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -31,8 +31,12 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 struct Shot {
     /// The source's picture, for a video or photo.
     frame: Option<(Frame, Orientation)>,
+    /// Keeps a photo on the graphics card from picture to picture.
+    uploaded: Option<Uploaded>,
     /// The part of the turned picture that is shown, see `Source::part`.
     part: [f32; 4],
+    /// Whether the part moves from picture to picture.
+    moving: bool,
     borders: Borders,
     look: Look,
     /// The picture of the source, which picks its grain and scratches.
@@ -52,6 +56,8 @@ impl Shot {
                 frame,
                 orientation: *orientation,
                 part: self.part,
+                moving: self.moving,
+                uploaded: self.uploaded.as_ref(),
                 borders: self.borders,
                 look: self.look,
                 number: self.number,
@@ -161,6 +167,7 @@ impl Film {
         layout.clips.retain(|placed| placed.id == clip);
         for clip in &mut layout.clips {
             clip.shown = ShownPart::WHOLE;
+            clip.movement = None;
             clip.borders = Borders::Black;
             clip.transition = None;
             // No other clip takes over in the last moment.
@@ -254,7 +261,7 @@ pub struct Pictures {
     size: Size,
     /// Preview copies a smaller picture; export keeps the source as it is.
     preview: bool,
-    videos: HashMap<ClipId, (PathBuf, Video)>,
+    videos: HashMap<ClipId, OfClip>,
     /// The same for the overlays that are shown or soon will be.
     overlays: HashMap<OverlayId, (PathBuf, Video)>,
     /// The words of the title cards shown last, which their next picture shows again.
@@ -263,6 +270,24 @@ pub struct Pictures {
     texts: HashMap<TextId, Drawn>,
     /// Originals that `prepare` could not open, so that it does not try them on and on.
     unopenable: HashSet<PathBuf>,
+}
+
+/// The decoder of a clip, and what goes with it.
+struct OfClip {
+    source: PathBuf,
+    video: Video,
+    /// A photo's picture on the graphics card, where it stays from picture to picture.
+    uploaded: Uploaded,
+}
+
+impl OfClip {
+    fn new(source: &Path, video: Video) -> OfClip {
+        OfClip {
+            source: source.to_owned(),
+            video,
+            uploaded: Uploaded::default(),
+        }
+    }
 }
 
 /// The picture of an overlay, and where it goes.
@@ -318,7 +343,7 @@ impl Pictures {
     /// Replaces the film, keeping the decoders of clips that are still in it.
     pub fn set_film(&mut self, film: Film) {
         let same_project = film.same_project(&self.film);
-        self.videos.retain(|id, (source, _)| {
+        self.videos.retain(|id, OfClip { source, .. }| {
             same_project
                 && film
                     .layout
@@ -352,7 +377,7 @@ impl Pictures {
 
     fn fit_videos(&mut self) {
         let largest = self.largest(1.0);
-        for (_, video) in self.videos.values_mut() {
+        for OfClip { video, .. } in self.videos.values_mut() {
             video.show_within(largest);
         }
         for (_, video) in self.overlays.values_mut() {
@@ -403,7 +428,7 @@ impl Pictures {
             video.show_within(self.largest(shown_share(&clip)));
             // Reading the first picture now also warms up the decoder.
             video.frame_at(clip.content.start);
-            self.videos.insert(clip.id, (source.to_owned(), video));
+            self.videos.insert(clip.id, OfClip::new(source, video));
         }
         let layout = self.film.layout.clone();
         for overlay in &layout.overlays {
@@ -625,8 +650,14 @@ impl Pictures {
                 )
             }
             _ => renderer.compose(own, &laid, &texts, self.size),
+        };
+        if picture.is_err() {
+            // What is on the card may be what is wrong, or what fills it.
+            for clip in self.videos.values_mut() {
+                clip.uploaded = Uploaded::default();
+            }
         }
-        .map_err(PictureError::Render)?;
+        let picture = picture.map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder: shot.hardware_decoder,
             ..picture
@@ -649,11 +680,14 @@ impl Pictures {
                 }
                 if !self.videos.contains_key(&clip.id) {
                     let video = self.open(source)?;
-                    self.videos.insert(clip.id, (source.clone(), video));
+                    self.videos.insert(clip.id, OfClip::new(source, video));
                 }
                 let largest = self.largest(shown_share(clip));
-                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                let OfClip {
+                    video, uploaded, ..
+                } = self.videos.get_mut(&clip.id).expect("just inserted");
                 video.show_within(largest);
+                let uploaded = video.is_photo().then(|| uploaded.clone());
                 let point = clip.content_at(time);
                 let frame = if key_frame {
                     // A key picture from before the clip's content would show what is
@@ -678,7 +712,9 @@ impl Pictures {
                 Ok(Shot {
                     hardware_decoder,
                     frame: Some((frame, orientation)),
-                    part: clip.shown.turned(clip.rotation),
+                    uploaded,
+                    part: clip.seen_at(time),
+                    moving: clip.movement.is_some(),
                     borders: clip.borders,
                     look: clip.look,
                     // Grain belongs to the content, so that trimming leaves it as it was.

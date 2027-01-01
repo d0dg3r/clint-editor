@@ -6,8 +6,8 @@ use crate::messages;
 use crate::transport::clock;
 use editor::{
     Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
-    Effect, Item, Layout, Levels, OverlayId, Place, ShownPart, SoundId, Speed, Text, TextFont,
-    TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    Effect, Item, Layout, Levels, Movement, OverlayId, Place, ShownPart, SoundId, Speed, Text,
+    TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -66,6 +66,8 @@ pub struct ChangeRequest {
     /// is shown, as shares from 0 to 1, before the clip is rotated. Left out, the whole
     /// picture is shown again.
     pub part: Option<[f32; 4]>,
+    /// For `set_movement`: `none`, `zoom_in`, `zoom_out`, `left` or `right`.
+    pub movement: Option<String>,
     /// Red, green, blue of the words of a text or title card. A `style` in the same
     /// request gives the style's own colours first.
     pub text_colour: Option<[u8; 3]>,
@@ -355,6 +357,10 @@ pub fn edit_of(
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             part: request.part.map_or(ShownPart::WHOLE, ShownPart::new),
         }),
+        "set_movement" => Ok(Edit::SetMovement {
+            clip: clip_id(layout, need(request.clip, "clip")?)?,
+            movement: movement(request.movement.as_deref().unwrap_or(""))?,
+        }),
         "set_speed" => Ok(Edit::SetSpeed {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             speed: speed(request.speed.as_deref().unwrap_or(""))?,
@@ -488,6 +494,8 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
             t!("mcp_want_whole_picture")
         }
         Edit::SetShownPart { .. } => t!("mcp_want_shown_part"),
+        Edit::SetMovement { movement: None, .. } => t!("mcp_want_no_movement"),
+        Edit::SetMovement { .. } => t!("mcp_want_movement"),
         Edit::SetSpeed { .. } => t!("mcp_want_speed"),
         Edit::SetTransition { .. } | Edit::SetTransitionKind { .. } => t!("mcp_want_transition"),
         Edit::PinSound { pinned: true, .. } => t!("mcp_want_pin"),
@@ -849,6 +857,17 @@ fn ratio(name: &str) -> Result<AspectRatio, String> {
         "square" => Ok(AspectRatio::Square),
         "tall" => Ok(AspectRatio::Tall),
         _ => Err(t!("mcp_unknown_ratio").into_owned()),
+    }
+}
+
+fn movement(name: &str) -> Result<Option<Movement>, String> {
+    match name {
+        "none" => Ok(None),
+        "zoom_in" => Ok(Some(Movement::ZoomIn)),
+        "zoom_out" => Ok(Some(Movement::ZoomOut)),
+        "left" => Ok(Some(Movement::Left)),
+        "right" => Ok(Some(Movement::Right)),
+        _ => Err(t!("mcp_unknown_movement").into_owned()),
     }
 }
 

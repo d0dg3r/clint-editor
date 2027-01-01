@@ -3,6 +3,7 @@
 use crate::anchor::{Anchor, Split};
 use crate::framing::fills;
 use crate::look::Look;
+use crate::movement::Movement;
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
@@ -76,6 +77,9 @@ struct Clip {
     rotation: u8,
     #[serde(default, skip_serializing_if = "is_default")]
     shown: ShownPart,
+    /// Only a photo moves.
+    #[serde(default, skip_serializing_if = "is_default")]
+    movement: Option<Movement>,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
     #[serde(default)]
@@ -299,6 +303,8 @@ pub struct PlacedClip {
     pub rotation: u8,
     /// The part of the picture that the film shows. A title card is always shown whole.
     pub shown: ShownPart,
+    /// How a photo moves while it is shown.
+    pub movement: Option<Movement>,
     pub look: Look,
     /// How fast a video plays.
     pub speed: Speed,
@@ -320,6 +326,17 @@ impl PlacedClip {
             Some(into) if point < self.content.end => self.start + self.film_length(into),
             _ => self.start,
         }
+    }
+
+    /// What the film shows of the picture at a film time: left, top, width and height as
+    /// fractions of the picture as it is seen, which is the shown part unless it moves.
+    pub(crate) fn seen_at(&self, time: Duration) -> [f32; 4] {
+        let part = self.shown.turned(self.rotation);
+        let Some(movement) = self.movement else {
+            return part;
+        };
+        let into = time.saturating_sub(self.start).min(self.length);
+        movement.seen(part, into.as_secs_f64() / self.length.as_secs_f64())
     }
 
     /// How much content goes by in a length of film time.
@@ -476,6 +493,7 @@ impl Project {
             borders: Borders::default(),
             rotation: 0,
             shown: ShownPart::default(),
+            movement: None,
             levels: Levels::default(),
             look: Look::default(),
             speed: Speed::default(),
@@ -1025,6 +1043,13 @@ impl Project {
         Some(())
     }
 
+    /// `None` if there is no photo with this name: nothing else moves.
+    pub(crate) fn set_movement(&mut self, id: ClipId, movement: Option<Movement>) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        matches!(clip.kind, ClipKind::Photo { .. }).then(|| clip.movement = movement)
+    }
+
     /// How a clip looks, to change it. `None` if there is no such clip.
     pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
         let index = self.index_of(id)?;
@@ -1079,6 +1104,7 @@ impl Project {
                 borders: clip.borders,
                 rotation: clip.rotation % 4,
                 shown: clip.shown.checked(),
+                movement: clip.movement,
                 levels: clip.levels.within(length),
                 look: clip.look,
                 speed: clip.speed,

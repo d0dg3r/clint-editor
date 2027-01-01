@@ -346,6 +346,13 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 listed["part"] = json!(shares(clip.shown));
                 listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
             }
+            // What `set_movement` changes, in the words it takes.
+            if matches!(clip.kind, ClipKind::Photo { .. }) {
+                listed["movement"] = match clip.movement {
+                    Some(movement) => json!(movement),
+                    None => json!("none"),
+                };
+            }
             listed
         }).collect::<Vec<_>>(),
         "sounds": layout.sounds.iter().map(|sound| {
@@ -817,6 +824,37 @@ mod tests {
         assert_eq!(consent, t!("mcp_want_whole_picture"));
         editor.apply(edit).unwrap();
         assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
+    }
+
+    #[test]
+    fn the_movement_of_a_photo_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let clip = editor.layout().clips[0].id;
+        let movement = |editor: &Editor| {
+            snapshot(&editor.layout(), Duration::ZERO)["clips"][0]["movement"].clone()
+        };
+        assert_eq!(movement(&editor), "none");
+
+        for name in ["zoom_in", "zoom_out", "left", "right", "none"] {
+            let before = movement(&editor);
+            let (edit, consent) = asked_for(
+                &mut editor,
+                json!({"kind": "set_movement", "clip": clip.number(), "movement": name}),
+            );
+            // Nothing happens before the person accepts.
+            assert_eq!(movement(&editor), before);
+            let want = match name {
+                "none" => t!("mcp_want_no_movement"),
+                _ => t!("mcp_want_movement"),
+            };
+            assert_eq!(consent, want);
+            editor.apply(edit).unwrap();
+            assert_eq!(movement(&editor), name);
+        }
     }
 
     const REFERENCE: &str = "borders_black.png";

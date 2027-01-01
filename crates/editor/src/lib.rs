@@ -16,6 +16,7 @@ mod log;
 mod look;
 mod media;
 mod mix;
+mod movement;
 mod overlays;
 mod playback;
 mod project;
@@ -52,6 +53,7 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
+pub use movement::Movement;
 pub use overlays::{Corner, OVERLAY_SIZE, Overlay, Place, PlacedOverlay};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{
@@ -199,6 +201,11 @@ pub enum Edit {
     /// Lets a video or photo show only a part of its picture, or all of it again with
     /// [`ShownPart::WHOLE`].
     SetShownPart { clip: ClipId, part: ShownPart },
+    /// Lets a photo zoom or pan slowly, or stand still with `None`.
+    SetMovement {
+        clip: ClipId,
+        movement: Option<Movement>,
+    },
     /// Lets a video play slower or faster. What is trimmed stays as it is.
     SetSpeed { clip: ClipId, speed: Speed },
     /// Chooses how a clip changes into the next one, or takes that away with `None`. The
@@ -578,6 +585,12 @@ impl Editor {
             Edit::SetShownPart { clip, part } => {
                 self.project
                     .set_shown_part(clip, part)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetMovement { clip, movement } => {
+                self.project
+                    .set_movement(clip, movement)
                     .ok_or(EditError::Gone)?;
                 Ok(None)
             }

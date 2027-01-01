@@ -84,7 +84,20 @@ struct Layer {
     ten_bit: f32,
     /// Left, top, width and height of the part of the picture drawn into `rect`.
     part: [f32; 4],
+    /// 1 while the part moves: what each pixel covers is averaged then.
+    moving: u32,
+    /// The size of the whole is a multiple of 16 bytes.
+    pad: [u32; 3],
 }
+
+/// The planes of a picture that never changes, such as a photo's, on the graphics card:
+/// uploaded the first time it is drawn, and drawn again from there. It belongs to that one
+/// picture and goes with it; clones share it.
+#[derive(Clone, Default)]
+pub(crate) struct Uploaded(Arc<Mutex<Option<Planes>>>);
+
+/// Textures, and the device that holds them.
+type Planes = (wgpu::Device, Arc<[wgpu::TextureView]>);
 
 /// The picture of a clip and how it is to be drawn.
 pub(crate) struct Source<'a> {
@@ -93,6 +106,10 @@ pub(crate) struct Source<'a> {
     /// Left, top, width and height of the part that is shown, as fractions of the picture
     /// turned by `orientation`. It is placed as a picture of its shape would be.
     pub(crate) part: [f32; 4],
+    /// Whether the part moves from picture to picture.
+    pub(crate) moving: bool,
+    /// Where to keep the picture's planes, if it is the same every time.
+    pub(crate) uploaded: Option<&'a Uploaded>,
     /// What is seen where the picture does not fill the film.
     pub(crate) borders: Borders,
     /// Changes the picture and its blurred copy only, not the background or the texts.
@@ -360,6 +377,8 @@ impl Gpu {
                 frame,
                 orientation,
                 part,
+                moving,
+                uploaded,
                 borders,
                 look,
                 number,
@@ -371,9 +390,21 @@ impl Gpu {
             let shape = shape(frame, orientation) * part[2] / part[3];
             let filled = fills(shape, size.width as f32 / size.height as f32);
             let cover = filled || borders == Borders::Crop;
+            let planes = self.planes(frame, uploaded);
             let draw = |cover| {
                 let rect = place(shape, cover, size);
-                self.layer(frame, orientation, part, rect, look, number, size, None)
+                self.layer(
+                    frame,
+                    &planes,
+                    orientation,
+                    part,
+                    moving,
+                    rect,
+                    look,
+                    number,
+                    size,
+                    None,
+                )
             };
             layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
@@ -420,8 +451,10 @@ impl Gpu {
                 }
                 Ok(self.layer(
                     overlay.frame,
+                    &self.planes(overlay.frame, None),
                     overlay.orientation,
                     WHOLE,
+                    false,
                     overlay.rect,
                     Look::default(),
                     0,
@@ -466,7 +499,24 @@ impl Gpu {
         }
     }
 
-    /// Uploads a frame and describes how to draw its `part` into `rect`, fractions of the
+    /// The planes of a frame on this device, taken from `kept` if they are there.
+    fn planes(&self, frame: &Frame, kept: Option<&Uploaded>) -> Arc<[wgpu::TextureView]> {
+        let upload = || frame.planes().iter().map(|p| self.upload(p)).collect();
+        let Some(Uploaded(kept)) = kept else {
+            return upload();
+        };
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((device, planes)) = kept.as_ref()
+            && *device == self.device
+        {
+            return planes.clone();
+        }
+        let planes: Arc<[_]> = upload();
+        *kept = Some((self.device.clone(), planes.clone()));
+        planes
+    }
+
+    /// Describes how to draw its `part` into `rect`, fractions of the
     /// film.
     /// `overlay` is the opacity of an overlay, which also shows through where it is
     /// transparent; the picture of a clip does not.
@@ -474,8 +524,10 @@ impl Gpu {
     fn layer(
         &self,
         frame: &Frame,
+        views: &[wgpu::TextureView],
         orientation: Orientation,
         part: [f32; 4],
+        moving: bool,
         rect: [f32; 4],
         look: Look,
         number: u64,
@@ -483,7 +535,6 @@ impl Gpu {
         overlay: Option<f32>,
     ) -> wgpu::BindGroup {
         let gpu = self;
-        let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
         let kg = 1.0 - kr - kb;
@@ -535,6 +586,8 @@ impl Gpu {
             hdr,
             ten_bit: frame.ten_bit_factor(),
             part,
+            moving: moving.into(),
+            pad: [0; 3],
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         // Not every picture has a third and fourth plane; the shader ignores those then.
