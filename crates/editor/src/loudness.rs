@@ -1,7 +1,8 @@
-//! Bringing clips and sounds to the same loudness, as ITU-R BS.1770 and EBU R 128 measure it.
+//! How loud files are over time: to bring clips and sounds to the same loudness, as ITU-R
+//! BS.1770 and EBU R 128 measure it, and to tell where something loud enough for speech is.
 //!
 //! A source is measured once, whole, as the loudness of overlapping blocks of 400 ms and the
-//! true peak of each tenth of a second. That is made on a thread of its own and kept in the
+//! true peak of each tenth of a second, and the power of each tenth in the band of speech. That is made on a thread of its own and kept in the
 //! data folder. The gain of a clip or sound follows from the blocks of the part it uses, so
 //! trimming needs no new measurement, and it is a number of the [`crate::Film`] like any
 //! other. The loudness of each block is measured by FFmpeg's `ebur128` filter (LGPL, part of
@@ -10,7 +11,9 @@
 
 use crate::log;
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::media::denoise::Cleaned;
 use crate::project::{ClipKind, Item, Layout};
+use crate::sounds::NoiseReduction;
 use ffmpeg_sys_next as ff;
 use sha2::{Digest as _, Sha256};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -35,7 +38,7 @@ const PEAK: f64 = -1.0;
 const TOGETHER: Duration = Duration::from_secs(5);
 
 /// Samples of one tenth of a second, the step from one block to the next.
-const STEP: usize = SAMPLE_RATE as usize / 10;
+pub(crate) const STEP: usize = SAMPLE_RATE as usize / 10;
 /// A block is this many steps long: 400 ms.
 const BLOCK: usize = 4;
 /// True peaks are looked for between the samples, at this many times their rate.
@@ -43,18 +46,27 @@ const OVERSAMPLE: usize = 4;
 /// The longest source measured: a day. A damaged file may say any length.
 const LONGEST: usize = 24 * 3600 * 10;
 /// Raised when what is measured or kept changes.
-const KEPT_AS: u8 = 1;
+const KEPT_AS: u8 = 2;
+/// The band in which speech is looked for, in hertz: below it are wind, hum and rumble.
+const SPEECH_BAND: (f64, f64) = (200.0, 4000.0);
 
 /// What was measured of a source, a value for each tenth of a second from its start.
 #[derive(Debug, Default, PartialEq)]
-struct Profile {
+pub(crate) struct Profile {
     /// The loudness of the 400 ms that end with this tenth, in LUFS.
     blocks: Vec<f32>,
     /// The true peak within this tenth.
     peaks: Vec<f32>,
+    /// The mean power within this tenth, in `SPEECH_BAND`.
+    speech: Vec<f32>,
 }
 
 impl Profile {
+    /// The power in the band of speech in this tenth, none past the end of the sound.
+    pub(crate) fn speech(&self, tenth: usize) -> f32 {
+        self.speech.get(tenth).copied().unwrap_or(0.0)
+    }
+
     /// The gain for the parts `runs` of the source, as a factor.
     fn gain(&self, runs: &[Range<Duration>]) -> f32 {
         let tenth = |time: Duration| time.as_micros() as usize / 100_000;
@@ -126,10 +138,14 @@ enum Measurement {
     Failed,
 }
 
+/// What is measured: a file, with its noise reduced as it is then heard. Loudness is
+/// evened by the file as recorded; where speech is heard follows what is left of it.
+pub(crate) type Take = (PathBuf, NoiseReduction);
+
 #[derive(Default)]
 struct State {
-    files: HashMap<PathBuf, (Stamp, Measurement)>,
-    queue: VecDeque<PathBuf>,
+    files: HashMap<Take, (Stamp, Measurement)>,
+    queue: VecDeque<Take>,
     working: bool,
     /// Where measurements are kept from one run of the app to the next.
     folder: Option<PathBuf>,
@@ -158,40 +174,51 @@ impl Measurements {
         self.shared.lock().folder = Some(folder);
     }
 
-    /// Has `source` measured, unless it is already as it is now. `again` also tries one
-    /// that could not be measured.
-    fn ask(&self, source: &Path, again: bool) {
+    /// Has `source` measured with `noise` reduced, unless it is already as it is now.
+    /// `again` also tries one that could not be measured.
+    fn ask(&self, source: &Path, noise: NoiseReduction, again: bool) {
         let Some(stamp) = stamp(source) else {
             return;
         };
+        let take = (source.to_owned(), noise);
         let mut state = self.shared.lock();
-        match state.files.get(source) {
+        match state.files.get(&take) {
             Some((known, Measurement::Failed)) if *known == stamp && again => {}
             Some((known, _)) if *known == stamp => return,
             _ => {}
         }
-        if let Some(profile) = state.folder.as_deref().and_then(|f| kept(f, source, stamp)) {
+        if let Some(profile) = state.folder.as_deref().and_then(|f| kept(f, &take, stamp)) {
             let done = (stamp, Measurement::Done(Arc::new(profile)));
-            state.files.insert(source.to_owned(), done);
+            state.files.insert(take, done);
             return;
         }
         let running = (stamp, Measurement::Running);
-        state.files.insert(source.to_owned(), running);
-        state.queue.push_back(source.to_owned());
+        state.files.insert(take.clone(), running);
+        state.queue.push_back(take.clone());
         if !state.working {
             let shared = Arc::clone(&self.shared);
             let worker = std::thread::Builder::new().name("loudness".into());
             state.working = worker.spawn(move || work(&shared)).is_ok();
             if !state.working {
                 state.queue.clear();
-                state.files.remove(source);
+                state.files.remove(&take);
             }
         }
     }
 
-    fn get(&self, source: &Path) -> Option<Measurement> {
+    fn get(&self, source: &Path, noise: NoiseReduction) -> Option<Measurement> {
         let state = self.shared.lock();
-        state.files.get(source).map(|(_, m)| m.clone())
+        let take = (source.to_owned(), noise);
+        state.files.get(&take).map(|(_, m)| m.clone())
+    }
+
+    /// What was measured of `source`, if it is known; has it measured otherwise.
+    pub(crate) fn profile(&self, source: &Path, noise: NoiseReduction) -> Option<Arc<Profile>> {
+        self.ask(source, noise, false);
+        match self.get(source, noise) {
+            Some(Measurement::Done(profile)) => Some(profile),
+            _ => None,
+        }
     }
 
     /// The gain of every evened clip and sound of `layout`, as far as it is known; the
@@ -205,8 +232,7 @@ impl Measurements {
         }
         let mut gains = Gains::default();
         for (source, mut pieces) in used {
-            self.ask(source, false);
-            let Some(Measurement::Done(profile)) = self.get(source) else {
+            let Some(profile) = self.profile(source, NoiseReduction::Off) else {
                 continue;
             };
             pieces.sort_by_key(|(_, content)| (content.start, content.end));
@@ -236,33 +262,41 @@ impl Measurements {
         gains
     }
 
-    /// Waits until every evened source of `layout` is measured, also those that could not
-    /// be before. The one that still cannot be is the error.
-    pub(crate) fn finish(&self, layout: &Layout, cancel: &AtomicBool) -> Result<(), PathBuf> {
-        let sources: HashSet<&Path> = evened(layout).map(|(_, source, _)| source).collect();
-        for &source in &sources {
-            self.ask(source, true);
+    /// Waits until every evened source of `layout` and every one of `others` is measured,
+    /// also those that could not be before. The one that still cannot be is the error.
+    pub(crate) fn finish(
+        &self,
+        layout: &Layout,
+        others: HashSet<(&Path, NoiseReduction)>,
+        cancel: &AtomicBool,
+    ) -> Result<(), PathBuf> {
+        let mut takes = others;
+        takes.extend(evened(layout).map(|(_, source, _)| (source, NoiseReduction::Off)));
+        let takes: Vec<Take> = (takes.into_iter())
+            .map(|(source, noise)| (source.to_owned(), noise))
+            .collect();
+        for (source, noise) in &takes {
+            self.ask(source, *noise, true);
         }
         let mut state = self.shared.lock();
         loop {
-            let running = |source: &&Path| {
-                matches!(state.files.get(*source), Some((_, Measurement::Running)))
-            };
-            if cancel.load(Ordering::Relaxed) || !sources.iter().any(running) {
+            let running =
+                |take: &Take| matches!(state.files.get(take), Some((_, Measurement::Running)));
+            if cancel.load(Ordering::Relaxed) || !takes.iter().any(running) {
                 break;
             }
             let wait = Duration::from_millis(100);
             let waited = self.shared.measured.wait_timeout(state, wait);
             state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
-        let failed = sources.iter().find(|source| {
+        let failed = takes.iter().find(|take| {
             !matches!(
-                state.files.get(**source),
+                state.files.get(*take),
                 Some((_, Measurement::Done(_) | Measurement::Running))
             )
         });
         match failed {
-            Some(source) => Err(source.to_path_buf()),
+            Some((source, _)) => Err(source.clone()),
             None => Ok(()),
         }
     }
@@ -296,7 +330,8 @@ impl Measuring {
     /// Whether the loudness of this file is still being measured. Until it is known, it is
     /// heard as it was recorded.
     pub fn is_measuring(&self, source: &Path) -> bool {
-        matches!(self.measurements.get(source), Some(Measurement::Running))
+        let measurement = self.measurements.get(source, NoiseReduction::Off);
+        matches!(measurement, Some(Measurement::Running))
     }
 
     /// Whether anything is still being measured.
@@ -316,33 +351,35 @@ impl Measuring {
 
 fn work(shared: &Shared) {
     loop {
-        let source = {
+        let take = {
             let mut state = shared.lock();
-            let Some(source) = state.queue.pop_front() else {
+            let Some(take) = state.queue.pop_front() else {
                 state.working = false;
                 shared.measured.notify_all();
                 return;
             };
-            source
+            take
         };
+        let (source, noise) = &take;
         // Taken before: a file that changes while it is read is measured again.
-        let before = stamp(&source);
+        let before = stamp(source);
         // A fault must not leave an export waiting for ever.
-        let profile = std::panic::catch_unwind(|| measure(&source)).ok().flatten();
+        let measured = std::panic::catch_unwind(|| measure(source, *noise));
+        let profile = measured.ok().flatten();
         let mut state = shared.lock();
         let folder = state.folder.clone();
-        if let Some((stamp, measurement)) = state.files.get_mut(&source) {
+        if let Some((stamp, measurement)) = state.files.get_mut(&take) {
             // Under the stamp of what was read, so that no one waits for another one.
             *measurement = match (profile, before) {
                 (Some(profile), Some(read)) => {
                     *stamp = read;
                     if let Some(folder) = folder {
-                        keep(&folder, &source, read, &profile);
+                        keep(&folder, &take, read, &profile);
                     }
                     Measurement::Done(Arc::new(profile))
                 }
                 _ => {
-                    log::fault_with("cannot measure the loudness", &source, "unreadable");
+                    log::fault_with("cannot measure the loudness", source, "unreadable");
                     Measurement::Failed
                 }
             };
@@ -351,9 +388,9 @@ fn work(shared: &Shared) {
     }
 }
 
-fn kept_as(folder: &Path, source: &Path, stamp: Stamp) -> PathBuf {
+fn kept_as(folder: &Path, (source, noise): &Take, stamp: Stamp) -> PathBuf {
     let mut hash = Sha256::new();
-    hash.update([KEPT_AS]);
+    hash.update([KEPT_AS, *noise as u8]);
     hash.update(stamp.length.to_le_bytes());
     hash.update(stamp.modified.as_nanos().to_le_bytes());
     hash.update(source.as_os_str().as_encoded_bytes());
@@ -361,29 +398,33 @@ fn kept_as(folder: &Path, source: &Path, stamp: Stamp) -> PathBuf {
     folder.join(name)
 }
 
-fn kept(folder: &Path, source: &Path, stamp: Stamp) -> Option<Profile> {
-    let bytes = std::fs::read(kept_as(folder, source, stamp)).ok()?;
+fn kept(folder: &Path, take: &Take, stamp: Stamp) -> Option<Profile> {
+    let bytes = std::fs::read(kept_as(folder, take, stamp)).ok()?;
     let (values, rest) = bytes.as_chunks::<4>();
-    if !rest.is_empty() || values.len() % 2 != 0 {
+    if !rest.is_empty() || values.len() % 3 != 0 {
         return None;
     }
     let mut values = values.iter().map(|b| f32::from_le_bytes(*b));
     let mut profile = Profile::default();
-    while let (Some(block), Some(peak)) = (values.next(), values.next()) {
+    while let (Some(block), Some(peak), Some(speech)) =
+        (values.next(), values.next(), values.next())
+    {
         profile.blocks.push(block);
         profile.peaks.push(peak);
+        profile.speech.push(speech);
     }
     Some(profile)
 }
 
 /// Failing only means measuring again the next time.
-fn keep(folder: &Path, source: &Path, stamp: Stamp, profile: &Profile) {
+fn keep(folder: &Path, take: &Take, stamp: Stamp, profile: &Profile) {
     let values = profile.blocks.iter().zip(&profile.peaks);
     let bytes: Vec<u8> = values
-        .flat_map(|(block, peak)| [block.to_le_bytes(), peak.to_le_bytes()])
-        .flatten()
+        .zip(&profile.speech)
+        .flat_map(|((block, peak), speech)| [*block, *peak, *speech])
+        .flat_map(f32::to_le_bytes)
         .collect();
-    let file = kept_as(folder, source, stamp);
+    let file = kept_as(folder, take, stamp);
     let next = file.with_extension("new");
     let done = std::fs::create_dir_all(folder)
         .and_then(|()| std::fs::write(&next, bytes))
@@ -395,13 +436,16 @@ fn keep(folder: &Path, source: &Path, stamp: Stamp, profile: &Profile) {
 
 /// Reads the whole sound of a file as the mix would hear it. A file without sound has
 /// nothing measured; `None` if it cannot be read or FFmpeg cannot measure it.
-fn measure(source: &Path) -> Option<Profile> {
+fn measure(source: &Path, noise: NoiseReduction) -> Option<Profile> {
     let mut profile = Profile::default();
-    let Some(mut audio) = Audio::open(source) else {
+    let Some(audio) = Audio::open(source) else {
         // A video without sound is nothing to fail over.
         return crate::media::opens(source).then_some(profile);
     };
+    let mut audio = Cleaned::new(audio);
+    audio.set_noise(noise);
     let mut meter = Meter::new()?;
+    let mut band = SpeechBand::new();
     let mut samples = vec![0.0; STEP * CHANNELS];
     let mut position = 0;
     while profile.blocks.len() < LONGEST && !audio.is_over(position) {
@@ -411,8 +455,76 @@ fn measure(source: &Path) -> Option<Profile> {
         let (block, peak) = meter.step(&samples)?;
         profile.blocks.push(block);
         profile.peaks.push(peak);
+        profile.speech.push(band.power(&samples));
     }
     (!audio.failed()).then_some(profile)
+}
+
+/// A second-order Butterworth filter, which lets what is below or above a frequency
+/// through, with what it remembers of each channel.
+struct Pass {
+    feed: [f64; 3],
+    back: [f64; 2],
+    held: [[f64; 2]; CHANNELS],
+}
+
+impl Pass {
+    /// Lets through what is above `frequency` if `above`, else what is below it.
+    fn new(frequency: f64, above: bool) -> Pass {
+        let angle = std::f64::consts::TAU * frequency / f64::from(SAMPLE_RATE);
+        let (sine, cosine) = angle.sin_cos();
+        let width = sine * std::f64::consts::FRAC_1_SQRT_2;
+        let outer = match above {
+            true => (1.0 + cosine) / 2.0,
+            false => (1.0 - cosine) / 2.0,
+        };
+        let middle = match above {
+            true => -2.0 * outer,
+            false => 2.0 * outer,
+        };
+        let scale = 1.0 + width;
+        Pass {
+            feed: [outer / scale, middle / scale, outer / scale],
+            back: [-2.0 * cosine / scale, (1.0 - width) / scale],
+            held: [[0.0; 2]; CHANNELS],
+        }
+    }
+
+    fn step(&mut self, channel: usize, sample: f64) -> f64 {
+        let held = &mut self.held[channel];
+        let out = self.feed[0] * sample + held[0];
+        held[0] = self.feed[1] * sample - self.back[0] * out + held[1];
+        held[1] = self.feed[2] * sample - self.back[1] * out;
+        out
+    }
+}
+
+/// What of a sound lies in the band of speech.
+struct SpeechBand {
+    /// Twice, so that loud rumble just below the band stays out.
+    above: [Pass; 2],
+    below: Pass,
+}
+
+impl SpeechBand {
+    fn new() -> SpeechBand {
+        SpeechBand {
+            above: [(); 2].map(|()| Pass::new(SPEECH_BAND.0, true)),
+            below: Pass::new(SPEECH_BAND.1, false),
+        }
+    }
+
+    /// The mean power of the next stretch of samples within the band.
+    fn power(&mut self, samples: &[f32]) -> f32 {
+        let mut sum = 0.0;
+        for (index, &sample) in samples.iter().enumerate() {
+            let channel = index % CHANNELS;
+            let above = (self.above.iter_mut())
+                .fold(f64::from(sample), |sample, pass| pass.step(channel, sample));
+            sum += self.below.step(channel, above).powi(2);
+        }
+        (sum / samples.len() as f64) as f32
+    }
 }
 
 /// The `ebur128` filter for the loudness, and a resampler that looks between the samples

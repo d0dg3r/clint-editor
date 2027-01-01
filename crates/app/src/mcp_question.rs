@@ -214,6 +214,13 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 };
                 changes.push(value(t!("even_loudness"), said));
             }
+            if now.quieter_during_speech != levels.quieter_during_speech {
+                let said = match levels.quieter_during_speech {
+                    true => t!("mcp_on_value"),
+                    false => t!("mcp_off_value"),
+                };
+                changes.push(value(t!("quieter_during_speech"), said));
+            }
             if now.noise != levels.noise {
                 let said = messages::noise_name(levels.noise);
                 changes.push(value(t!("reduce_noise"), said));

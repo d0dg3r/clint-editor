@@ -16,7 +16,7 @@ use std::time::Duration;
 pub const LOUDEST: u32 = 200;
 
 /// How much of the steady noise of a recording is taken away, such as wind, hum and fans.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum NoiseReduction {
     #[default]
@@ -47,6 +47,10 @@ pub struct Levels {
     /// Brought to the same loudness as everything else that is, before `volume` applies.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub even: bool,
+    /// Lowered while a clip, an overlay or a comment is heard speaking over it. Only a
+    /// sound that is not a comment has this.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quieter_during_speech: bool,
 }
 
 fn is_off(noise: &NoiseReduction) -> bool {
@@ -61,6 +65,7 @@ impl Default for Levels {
             fade_out: Duration::ZERO,
             noise: NoiseReduction::Off,
             even: false,
+            quieter_during_speech: false,
         }
     }
 }
@@ -79,6 +84,7 @@ impl Levels {
             fade_out: whole(self.fade_out),
             noise: self.noise,
             even: self.even,
+            quieter_during_speech: self.quieter_during_speech,
         }
     }
 }
@@ -334,12 +340,20 @@ impl Project {
             Item::Clip(id) => {
                 let layout = self.layout();
                 let length = layout.clips.iter().find(|clip| clip.id == id)?.length;
+                // Only music gives way to speech.
+                let levels = Levels {
+                    quieter_during_speech: false,
+                    ..levels
+                };
                 *self.clip_levels_mut(id)? = levels.within(length);
             }
             Item::Sound(id) => {
+                // A comment is speech itself.
+                let comment = self.is_comment(id);
                 let sound = self.sound_mut(id)?;
                 let content = sound.content();
                 sound.levels = levels.within(content.end - content.start);
+                sound.levels.quieter_during_speech &= !comment;
             }
             // A text has nothing to be heard; an overlay's volume is one of its settings.
             Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => return None,

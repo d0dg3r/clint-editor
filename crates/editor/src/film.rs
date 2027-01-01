@@ -11,8 +11,10 @@ use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
 use crate::media::photos::Photos;
 use crate::media::video::{LARGEST_CROPPED_PHOTO, LARGEST_PHOTO, Video};
+use crate::mix;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
+use crate::quieter::Lowering;
 use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
 use crate::text::{Colours, Setting, TextFont, TextLayer, TextStyle};
 use crate::{Levels, PictureError, ShownPart, SoundMix};
@@ -97,6 +99,8 @@ pub struct Film {
     pub(crate) missing: Arc<HashSet<PathBuf>>,
     /// What each evened clip and sound is heard with, as far as it was known.
     pub(crate) gains: Arc<Gains>,
+    /// Where the sounds that give way to speech are quieter, as far as it was known.
+    pub(crate) lowering: Arc<Lowering>,
     pub(crate) project_number: u64,
     pub(crate) machine: Arc<Machine>,
 }
@@ -123,6 +127,7 @@ impl Film {
                 .filter_map(PlacedOverlay::heard))
             && self.missing == other.missing
             && self.gains == other.gains
+            && self.lowering == other.lowering
     }
 
     /// Whether both look and sound the same.
@@ -228,11 +233,21 @@ impl Film {
     /// what is known, once `cancel` is set.
     pub(crate) fn with_every_loudness(&self, cancel: &AtomicBool) -> Result<Film, PathBuf> {
         let loudness = &self.machine.loudness;
-        loudness.finish(&self.layout, cancel)?;
+        loudness.finish(&self.layout, mix::talkers(self), cancel)?;
         Ok(Film {
             gains: Arc::new(loudness.gains(&self.layout, &self.missing)),
             ..self.clone()
-        })
+        }
+        .lowered())
+    }
+
+    /// This film with the speech found that its quieter sounds give way to. It follows
+    /// from the gains, so it comes after them.
+    pub(crate) fn lowered(self) -> Film {
+        Film {
+            lowering: Arc::new(mix::lowering(&self)),
+            ..self
+        }
     }
 
     /// The pictures of the film in `size`, with their own decoders.

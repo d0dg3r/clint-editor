@@ -231,6 +231,7 @@ impl PlacedOverlay {
             noise: NoiseReduction::Off,
             // Only clips and sounds are brought to one loudness.
             even: false,
+            quieter_during_speech: false,
         })
     }
 

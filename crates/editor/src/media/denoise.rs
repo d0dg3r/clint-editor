@@ -92,6 +92,11 @@ impl Cleaned {
         self.audio.failed()
     }
 
+    /// As `Audio::is_over`: the noise reduction neither delays nor lengthens.
+    pub fn is_over(&self, position: i64) -> bool {
+        self.audio.is_over(position)
+    }
+
     /// Adds the sound from `position` on to `out`, as `Audio::add` does.
     pub fn add(&mut self, position: i64, out: &mut [f32]) {
         if self.noise == NoiseReduction::Off {

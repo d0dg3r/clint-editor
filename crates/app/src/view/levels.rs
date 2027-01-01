@@ -204,6 +204,47 @@ impl MainView {
         )
     }
 
+    /// The switch that lowers a sound during speech. Only a sound that is not a comment
+    /// has it.
+    fn quieter_switch(
+        &self,
+        item: Item,
+        levels: Levels,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let Item::Sound(id) = item else {
+            return None;
+        };
+        if self.layout.sound(id)?.comment {
+            return None;
+        }
+        let measuring = levels.quieter_during_speech
+            && (self.measuring.as_ref()).is_some_and(|measuring| measuring.is_busy());
+        let hint = match measuring {
+            true => t!("quieter_measuring"),
+            false => t!("quieter_hint"),
+        };
+        let switch = Switch::new("quieter-during-speech")
+            .label(t!("quieter_during_speech").into_owned())
+            .checked(levels.quieter_during_speech)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, &quieter, window, cx| {
+                let levels = Levels {
+                    quieter_during_speech: quieter,
+                    ..levels
+                };
+                this.apply(Edit::SetLevels { item, levels }, window, cx);
+            }));
+        Some(
+            div().flex().flex_col().gap_2().child(switch).child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(hint.into_owned()),
+            ),
+        )
+    }
+
     /// The sections of the panel that set how loud the selection is.
     pub(super) fn level_sections(
         &self,
@@ -214,6 +255,7 @@ impl MainView {
     ) -> Vec<Section> {
         let noise = self.noise_section(item, levels, cx);
         let mut even = Some(self.even_switch(item, source, levels, cx));
+        let mut quieter = self.quieter_switch(item, levels, cx);
         ALL.into_iter()
             .map(|level| {
                 let (title, value) = match level {
@@ -233,9 +275,13 @@ impl MainView {
                         .gap_2()
                         .child(value)
                         .child(slider)
-                        // Below the volume, which applies on top of it.
+                        // Below the volume, which applies on top of both.
                         .children(match level {
                             Level::Volume => even.take(),
+                            Level::FadeIn | Level::FadeOut => None,
+                        })
+                        .children(match level {
+                            Level::Volume => quieter.take(),
                             Level::FadeIn | Level::FadeOut => None,
                         })
                         .into_any_element(),
