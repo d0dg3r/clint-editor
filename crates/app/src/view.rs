@@ -1309,6 +1309,8 @@ impl MainView {
         }
         // Names of clips mean nothing in another project.
         if outcome.switched {
+            // What an agent asked for was meant for the project that was open.
+            self.drop_agent_asks();
             self.selection.set(None);
             self.playhead = Duration::ZERO;
             self.remember_playhead();

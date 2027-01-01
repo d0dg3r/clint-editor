@@ -73,6 +73,14 @@ impl WindowMcp {
         editor: SharedEditor,
         playhead: SharedPlayhead,
     ) -> Result<(WindowMcp, Receiver<Ask>), String> {
+        WindowMcp::listen_at(socket_path(), editor, playhead)
+    }
+
+    fn listen_at(
+        path: Option<PathBuf>,
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+    ) -> Result<(WindowMcp, Receiver<Ask>), String> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = CancellationToken::new();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -84,6 +92,7 @@ impl WindowMcp {
             .name("clint-mcp".into())
             .spawn(move || {
                 listen(
+                    path,
                     editor,
                     playhead,
                     thread_asks,
@@ -180,6 +189,7 @@ async fn refuse() -> i32 {
 }
 
 fn listen(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -187,7 +197,9 @@ fn listen(
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    // One thread: requests are taken up in the order they came, which is the order the
+    // person is asked in.
+    let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
@@ -198,7 +210,7 @@ fn listen(
         }
     };
     runtime.block_on(async move {
-        if let Err(error) = serve_window(editor, playhead, asks, stop, cancel, ready).await {
+        if let Err(error) = serve_window(path, editor, playhead, asks, stop, cancel, ready).await {
             editor::fault("MCP", error);
         }
     });
@@ -210,15 +222,23 @@ struct ClintServer {
     playhead: SharedPlayhead,
     asks: Option<Sender<Ask>>,
     refuse: bool,
+    /// Cancelled when the window stops listening.
+    stopping: CancellationToken,
 }
 
 impl ClintServer {
-    fn reading(editor: SharedEditor, playhead: SharedPlayhead, asks: Sender<Ask>) -> Self {
+    fn reading(
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+        asks: Sender<Ask>,
+        stopping: CancellationToken,
+    ) -> Self {
         Self {
             editor,
             playhead,
             asks: Some(asks),
             refuse: false,
+            stopping,
         }
     }
 
@@ -228,6 +248,7 @@ impl ClintServer {
             playhead: Arc::new(AtomicU64::new(0)),
             asks: None,
             refuse: true,
+            stopping: CancellationToken::new(),
         }
     }
 }
@@ -292,7 +313,7 @@ impl ClintServer {
             Ok((_, consent)) => consent,
             Err(reason) => return Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         };
-        let (reply, answer) = oneshot::channel();
+        let (reply, mut answer) = oneshot::channel();
         if asks
             .send(Ask {
                 request,
@@ -304,19 +325,38 @@ impl ClintServer {
         {
             return Ok(refused_mcp());
         }
-        match answer.await {
-            Ok(Verdict::Accepted) => Ok(CallToolResult::success(vec![ContentBlock::text(
+        let verdict = tokio::select! {
+            biased;
+            verdict = &mut answer => verdict,
+            // The window no longer listens. It may still be carrying the change out.
+            () = self.stopping.cancelled() => {
+                let late = tokio::time::timeout(LAST_ANSWER, answer).await;
+                Ok(late.ok().and_then(Result::ok).unwrap_or(Verdict::Refused))
+            }
+        };
+        match verdict.unwrap_or(Verdict::Refused) {
+            Verdict::Accepted => Ok(CallToolResult::success(vec![ContentBlock::text(
                 t!("mcp_change_accepted").into_owned(),
             )])),
-            Ok(Verdict::Refused) => Ok(CallToolResult::error(vec![ContentBlock::text(
+            Verdict::Refused => Ok(CallToolResult::error(vec![ContentBlock::text(
                 t!("mcp_change_refused").into_owned(),
             )])),
-            Ok(Verdict::Failed(reason)) => {
-                Ok(CallToolResult::error(vec![ContentBlock::text(reason)]))
-            }
-            Err(_) => Ok(refused_mcp()),
+            Verdict::Failed(reason) => Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         }
     }
+}
+
+/// How long an accepted change may still take to say how it went, once the window stops
+/// listening.
+const LAST_ANSWER: Duration = Duration::from_millis(500);
+
+/// How long the sessions then have to send their answers.
+const LAST_SENDING: Duration = Duration::from_secs(3);
+
+/// Lets the sessions send what they still owe, before the runtime ends them.
+async fn finish(mut sessions: tokio::task::JoinSet<()>) {
+    let all = async { while sessions.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(LAST_SENDING, all).await;
 }
 
 fn refused_mcp() -> CallToolResult {
@@ -484,6 +524,7 @@ fn remove_socket() {
 
 #[cfg(unix)]
 async fn serve_window(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -494,7 +535,7 @@ async fn serve_window(
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixListener;
 
-    let path = match socket_path() {
+    let path = match path {
         Some(path) => path,
         None => {
             let error = t!("mcp_no_socket").into_owned();
@@ -533,6 +574,7 @@ async fn serve_window(
         return Err(error);
     }
     let _ = ready.send(Ok(()));
+    let mut sessions = tokio::task::JoinSet::new();
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -544,10 +586,15 @@ async fn serve_window(
                 if !same_user(&stream) {
                     continue;
                 }
-                let server = ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                let server = ClintServer::reading(
+                    editor.clone(),
+                    playhead.clone(),
+                    asks.clone(),
+                    cancel.clone(),
+                );
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
-                tokio::spawn(async move {
+                sessions.spawn(async move {
                     if let Ok(running) = server.serve_with_ct(stream, session).await {
                         let _ = running.waiting().await;
                     }
@@ -555,7 +602,10 @@ async fn serve_window(
             }
         }
     }
+    // Nobody new can come while the last answers are sent.
+    drop(listener);
     let _ = std::fs::remove_file(&path);
+    finish(sessions).await;
     Ok(())
 }
 
@@ -591,6 +641,7 @@ async fn forward(stream: tokio::net::UnixStream) -> std::io::Result<()> {
 
 #[cfg(windows)]
 async fn serve_window(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -598,7 +649,7 @@ async fn serve_window(
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
-    let name = match socket_path() {
+    let name = match path {
         Some(path) => path.to_string_lossy().into_owned(),
         None => {
             let error = t!("mcp_no_pipe").into_owned();
@@ -606,6 +657,7 @@ async fn serve_window(
             return Err(error);
         }
     };
+    let mut sessions = tokio::task::JoinSet::new();
     let mut first = true;
     let mut ready = Some(ready);
     loop {
@@ -633,11 +685,15 @@ async fn serve_window(
                 if !windows_user::same_user(&server) {
                     continue;
                 }
-                let handler =
-                    ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                let handler = ClintServer::reading(
+                    editor.clone(),
+                    playhead.clone(),
+                    asks.clone(),
+                    cancel.clone(),
+                );
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
-                tokio::spawn(async move {
+                sessions.spawn(async move {
                     if let Ok(running) = handler.serve_with_ct(server, session).await {
                         let _ = running.waiting().await;
                     }
@@ -645,6 +701,7 @@ async fn serve_window(
             }
         }
     }
+    finish(sessions).await;
     Ok(())
 }
 
@@ -1022,6 +1079,80 @@ mod tests {
             editor.apply(edit).unwrap();
             assert_eq!(movement(&editor), name);
         }
+    }
+
+    /// What an agent's bridge says over the socket: a greeting, then these changes, one
+    /// right after the other.
+    #[cfg(unix)]
+    fn agent(socket: &Path, changes: &[serde_json::Value]) -> std::os::unix::net::UnixStream {
+        use std::io::Write as _;
+        let greeting = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }});
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let mut said = format!("{greeting}\n{ready}\n");
+        for (i, change) in changes.iter().enumerate() {
+            let call = json!({"jsonrpc": "2.0", "id": i + 1, "method": "tools/call",
+                "params": {"name": "change_film", "arguments": change}});
+            said.push_str(&format!("{call}\n"));
+        }
+        let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        stream.write_all(said.as_bytes()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        stream
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn requests_are_asked_in_order_and_all_answered_when_the_window_stops_listening() {
+        use std::io::{BufRead as _, BufReader};
+        const MANY: usize = 30;
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let clip = editor.layout().clips[0].id.number();
+        let editor = Some(Arc::new(Mutex::new(editor)));
+        let folder = std::env::temp_dir().join(format!("clint-mcp-{}", std::process::id()));
+        let socket = folder.join("mcp.sock");
+        let (server, asks) =
+            WindowMcp::listen_at(Some(socket.clone()), editor, Default::default()).unwrap();
+        let changes: Vec<_> = (0..MANY)
+            .map(|i| json!({"kind": "set_title_card", "clip": clip, "words": i.to_string()}))
+            .collect();
+        let stream = agent(&socket, &changes);
+
+        let waiting: Vec<Ask> = (0..MANY)
+            .map(|_| asks.recv_timeout(Duration::from_secs(20)).unwrap())
+            .collect();
+        let order: Vec<_> = (waiting.iter())
+            .map(|ask| ask.request.words.clone().unwrap())
+            .collect();
+        let sent: Vec<_> = (0..MANY).map(|i| i.to_string()).collect();
+        assert_eq!(order, sent);
+
+        // Half are answered as the window does it, the others it never gets to.
+        let mut waiting = waiting.into_iter();
+        for ask in waiting.by_ref().take(MANY / 2) {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        let rest: Vec<Ask> = waiting.collect();
+        drop(server);
+        drop(rest);
+
+        let refused = t!("mcp_change_refused");
+        let answers = BufReader::new(stream)
+            .lines()
+            .map_while(Result::ok)
+            .filter(|line| line.contains(refused.as_ref()))
+            .count();
+        assert_eq!(answers, MANY);
     }
 
     const REFERENCE: &str = "borders_black.png";
