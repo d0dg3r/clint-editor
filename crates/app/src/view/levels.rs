@@ -2,9 +2,11 @@
 //! heard while the film plays.
 
 use super::MainView;
+use super::chooser;
 use super::panel::Section;
 use super::strip::seconds;
-use editor::{Edit, Editor, Item, LOUDEST, Levels};
+use crate::messages::noise_name;
+use editor::{Edit, Editor, Item, LOUDEST, Levels, NoiseReduction};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -145,6 +147,32 @@ impl MainView {
         }
     }
 
+    /// How much noise is taken out of the recording of `item`.
+    fn noise_section(&self, item: Item, levels: Levels, cx: &mut Context<Self>) -> Section {
+        let choices = NoiseReduction::ALL.map(|noise| {
+            let name = match noise {
+                NoiseReduction::Off => "noise-off",
+                NoiseReduction::Light => "noise-light",
+                NoiseReduction::Strong => "noise-strong",
+            };
+            chooser(name, levels.noise == noise)
+                .label(noise_name(noise).into_owned())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let levels = Levels { noise, ..levels };
+                    this.apply(Edit::SetLevels { item, levels }, window, cx)
+                }))
+        });
+        Section {
+            title: t!("reduce_noise").into_owned(),
+            body: div()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .children(choices)
+                .into_any_element(),
+        }
+    }
+
     /// The switch that evens the loudness of a clip or sound, with what is heard while
     /// that is not known yet.
     fn even_switch(
@@ -225,6 +253,7 @@ impl MainView {
         levels: Levels,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
+        let noise = self.noise_section(item, levels, cx);
         let mut even = Some(self.even_switch(item, source, levels, cx));
         let mut quieter = self.quieter_switch(item, levels, cx);
         ALL.into_iter()
@@ -258,6 +287,7 @@ impl MainView {
                         .into_any_element(),
                 }
             })
+            .chain([noise])
             .collect()
     }
 }

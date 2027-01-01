@@ -76,6 +76,10 @@ _Avoid_: Normalize, auto volume
 A switch of a sound that is not a comment: it is lowered while a clip, an overlay or a comment is heard speaking over it, and comes back afterwards. What is loud enough counts as speech, however it sounds. The volume and fades still apply. German: "Leiser beim Sprechen".
 _Avoid_: Ducking, auto volume
 
+**Reduce noise**:
+A setting of a video or sound, off, light or strong: steady noise such as wind, hum and fans is taken out of the recording. A steady narrow tone below 400 Hz counts as hum. German: "Rauschen verringern".
+_Avoid_: Denoise, noise gate, filter
+
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
 _Avoid_: Parent clip

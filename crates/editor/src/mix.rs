@@ -4,6 +4,7 @@
 use crate::film::{Film, sample_of};
 use crate::loudness::STEP;
 use crate::media::audio::{Audio, CHANNELS};
+use crate::media::denoise::Cleaned;
 use crate::media::tempo::Stretched;
 use crate::quieter::{Lowering, SPEECH_FROM};
 use crate::{ClipKind, Item, Levels, Speed};
@@ -237,6 +238,13 @@ impl SoundMix {
                     voice.item == *item && voice.source == *source && voice.speed == *speed
                 })
         });
+        // A kept decoder goes on with the noise reduction that is chosen now.
+        for (item, (_, _, audio)) in &mut self.audios {
+            let voice = voices.iter().find(|voice| voice.item == *item);
+            if let (Some(voice), Some(audio)) = (voice, audio) {
+                audio.set_noise(voice.levels.noise);
+            }
+        }
         self.film = film;
         self.sum.clear();
         self.start = 0;
@@ -286,7 +294,14 @@ impl SoundMix {
                     unreadable.get_or_insert_with(|| voice.source.to_owned());
                     continue;
                 }
-                let audio = audio.map(|audio| Stretched::new(audio, voice.speed));
+                // The order of the steps: first the noise is taken out of the source's own
+                // sound, then it is stretched to its speed, then the volume and the
+                // fades are applied.
+                let audio = audio.map(|audio| {
+                    let mut audio = Stretched::new(Cleaned::new(audio), voice.speed);
+                    audio.set_noise(voice.levels.noise);
+                    audio
+                });
                 entry.insert((voice.source.to_owned(), voice.speed, audio));
             }
             if let Some((_, _, Some(audio))) = self.audios.get_mut(&voice.item) {

@@ -1,7 +1,9 @@
 //! The sound of one file played slower or faster at the same pitch, with FFmpeg's `atempo`
 //! filter. Positions count in samples as played: from where the video begins, at the speed.
 
-use super::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use super::audio::{CHANNELS, SAMPLE_RATE};
+use super::denoise::Cleaned;
+use crate::NoiseReduction;
 use crate::Speed;
 use ffmpeg_sys_next as ff;
 use std::collections::VecDeque;
@@ -17,7 +19,7 @@ const PIECE: usize = 4096;
 
 /// A file's sound at a speed.
 pub struct Stretched {
-    audio: Audio,
+    audio: Cleaned,
     speed: Speed,
     /// `None` at normal speed, and until the first read.
     filter: Option<Filter>,
@@ -27,7 +29,7 @@ pub struct Stretched {
 }
 
 impl Stretched {
-    pub fn new(audio: Audio, speed: Speed) -> Stretched {
+    pub fn new(audio: Cleaned, speed: Speed) -> Stretched {
         Stretched {
             audio,
             speed,
@@ -39,6 +41,14 @@ impl Stretched {
 
     pub fn failed(&self) -> bool {
         self.audio.failed()
+    }
+
+    pub fn set_noise(&mut self, noise: NoiseReduction) {
+        // What is stretched already was made from the sound as it was.
+        if self.audio.set_noise(noise) {
+            self.filter = None;
+            self.buffer.clear();
+        }
     }
 
     /// Adds the sound from `position` on to `out`, as `Audio::add` does.
@@ -170,7 +180,7 @@ impl Filter {
 
     /// Feeds the next piece of the file in and appends what comes out, which may be nothing
     /// yet. `false` if the filter fails.
-    fn stretch(&mut self, audio: &mut Audio, out: &mut VecDeque<f32>) -> bool {
+    fn stretch(&mut self, audio: &mut Cleaned, out: &mut VecDeque<f32>) -> bool {
         unsafe {
             let frame = self.frame;
             (*frame).format = ff::AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int;

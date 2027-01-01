@@ -15,7 +15,21 @@ use std::time::Duration;
 /// The loudest volume that can be set, in percent.
 pub const LOUDEST: u32 = 200;
 
-/// How loud something is.
+/// How much of the steady noise of a recording is taken away, such as wind, hum and fans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoiseReduction {
+    #[default]
+    Off,
+    Light,
+    Strong,
+}
+
+impl NoiseReduction {
+    pub const ALL: [NoiseReduction; 3] = [Self::Off, Self::Light, Self::Strong];
+}
+
+/// How loud something is, and how clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Levels {
@@ -27,6 +41,9 @@ pub struct Levels {
     /// How long it takes to silence again, up to where it is last heard.
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
+    /// Taken out of the recording itself, before anything else is done to its sound.
+    #[serde(skip_serializing_if = "is_off")]
+    pub noise: NoiseReduction,
     /// Brought to the same loudness as everything else that is, before `volume` applies.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub even: bool,
@@ -36,12 +53,17 @@ pub struct Levels {
     pub quieter_during_speech: bool,
 }
 
+fn is_off(noise: &NoiseReduction) -> bool {
+    *noise == NoiseReduction::Off
+}
+
 impl Default for Levels {
     fn default() -> Levels {
         Levels {
             volume: 100,
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
+            noise: NoiseReduction::Off,
             even: false,
             quieter_during_speech: false,
         }
@@ -60,6 +82,7 @@ impl Levels {
             volume: self.volume.min(LOUDEST),
             fade_in: whole(self.fade_in),
             fade_out: whole(self.fade_out),
+            noise: self.noise,
             even: self.even,
             quieter_during_speech: self.quieter_during_speech,
         }
