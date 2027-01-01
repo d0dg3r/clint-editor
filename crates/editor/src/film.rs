@@ -8,6 +8,7 @@ use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
+use crate::media::photos::Photos;
 use crate::media::video::{LARGEST_CROPPED_PHOTO, LARGEST_PHOTO, Video};
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
@@ -80,6 +81,8 @@ pub(crate) struct Machine {
     /// Also used for thumbnails.
     pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
+    /// Photos decoded a short while ago.
+    pub photos: Arc<Photos>,
     pub decoding: Decoding,
 }
 
@@ -596,7 +599,8 @@ impl Pictures {
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Video::open_within(source, machine.decoding, &mut devices, within).map_err(|_| {
+        let photos = Some(&machine.photos);
+        Video::open_within(source, machine.decoding, &mut devices, within, photos).map_err(|_| {
             PictureError::CannotDecode {
                 path: source.to_owned(),
             }

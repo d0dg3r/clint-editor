@@ -228,3 +228,21 @@ fn shown_video(file: &Path) -> Picture {
     editor.apply(Edit::AddMedia(file.to_owned())).unwrap();
     editor.picture_at(Duration::from_secs(1), PREVIEW).unwrap()
 }
+
+/// A photo looked at before is taken from those kept, the right way up.
+#[test]
+fn a_tiled_photo_looked_at_again_is_the_same_picture() {
+    let mut editor = Editor::new().unwrap();
+    for name in ["rotated.heic", "tiled.avif", "tiled.heic"] {
+        editor.apply(Edit::AddMedia(test_file(name))).unwrap();
+    }
+    in_wide_with_bars(&mut editor);
+    let mut at = |seconds| {
+        let time = Duration::from_secs(seconds);
+        editor.picture_at(time, PREVIEW).unwrap().bgra
+    };
+    let first = at(1);
+    at(9);
+
+    assert_eq!(at(1), first);
+}

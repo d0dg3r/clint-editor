@@ -352,3 +352,39 @@ fn trimming_and_splitting_a_photo_only_changes_how_long_it_is_shown() {
     let picture = editor.picture_at(seconds(8.0), PREVIEW).unwrap();
     assert_colour(&picture, 320, 180, RED);
 }
+
+/// Writes over a photo with one of another colour and the same number of bytes, and gives
+/// the file the time it had or a later one.
+fn repainted(path: &Path, colour: [u8; 3], changed_later: Duration) {
+    let before = std::fs::metadata(path).unwrap();
+    let time = before.modified().unwrap() + changed_later;
+    plain(path, colour);
+    assert_eq!(std::fs::metadata(path).unwrap().len(), before.len());
+    let file = std::fs::File::options().write(true).open(path).unwrap();
+    file.set_modified(time).unwrap();
+}
+
+#[test]
+fn a_photo_looked_at_again_is_decoded_again_only_if_its_file_changed() {
+    let dir = common::folder("photo_looked_at_again");
+    let mut editor = Editor::new().unwrap();
+    for (name, colour) in [("a.bmp", RED), ("b.bmp", GREEN), ("c.bmp", BLUE)] {
+        plain(&dir.join(name), colour);
+        added_on_black(&mut editor, &dir.join(name));
+    }
+    let middle = |editor: &mut Editor, time: f64| {
+        let picture = editor.picture_at(seconds(time), PREVIEW).unwrap();
+        common::colour_at(&picture, PREVIEW.width / 2, PREVIEW.height / 2)
+    };
+    let first = middle(&mut editor, 1.0);
+    middle(&mut editor, 9.0);
+
+    // The file says it is as it was, so another colour would mean it was decoded anew.
+    repainted(&dir.join("a.bmp"), YELLOW, Duration::ZERO);
+    assert_eq!(middle(&mut editor, 1.0), first);
+
+    middle(&mut editor, 9.0);
+    repainted(&dir.join("a.bmp"), YELLOW, seconds(2.0));
+    let picture = editor.picture_at(seconds(1.0), PREVIEW).unwrap();
+    assert_colour(&picture, PREVIEW.width / 2, PREVIEW.height / 2, YELLOW);
+}

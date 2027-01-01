@@ -402,6 +402,7 @@ impl Editor {
         let machine = Arc::new(Machine {
             renderer: Arc::new(Renderer::new()?),
             devices: Mutex::new(Devices::default()),
+            photos: Arc::default(),
             decoding,
         });
         let nothing = Film {
