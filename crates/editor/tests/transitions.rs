@@ -405,6 +405,7 @@ fn overlays_and_the_words_of_title_cards_do_not_change_places_during_a_transitio
             style: TextStyle::Big,
             background: BLUE,
             colours: Default::default(),
+            animation: Default::default(),
         };
         let playhead = Duration::MAX;
         added(&mut editor, Edit::InsertTitleCard { playhead, card })

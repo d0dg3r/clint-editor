@@ -1,6 +1,7 @@
 //! The project model: pure data and rules, without any media access.
 
 use crate::anchor::{Anchor, Split};
+use crate::animation::{Animated, Animation};
 use crate::framing::fills;
 use crate::look::Look;
 use crate::movement::Movement;
@@ -8,7 +9,7 @@ use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
-use crate::text::{Colours, Setting, TextFont, TextStyle};
+use crate::text::{self, Colours, Setting, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
@@ -170,9 +171,24 @@ pub struct TitleCard {
     pub colours: Colours,
     #[serde(default)]
     pub font: TextFont,
+    /// How its words appear and leave; the card itself stays.
+    #[serde(default)]
+    pub animation: Animation,
 }
 
 impl TitleCard {
+    /// How long after its start a card shown for `length` has its words whole.
+    pub fn appeared(&self, length: Duration) -> Duration {
+        let characters = text::characters(&self.text);
+        self.animation.appearing(characters, length, Duration::ZERO)
+    }
+
+    /// What its animation does to the words `into` a card shown for `length`.
+    pub(crate) fn animated_at(&self, into: Duration, length: Duration) -> Animated {
+        let characters = text::characters(&self.text);
+        self.animation.at(characters, into, length, Duration::ZERO)
+    }
+
     /// How its words are to be drawn: at the place and size of the style.
     pub(crate) fn setting(&self) -> Setting<'_> {
         Setting {

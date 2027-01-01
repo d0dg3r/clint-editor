@@ -60,7 +60,7 @@ pub struct ChangeRequest {
     /// The font of a text or title card: `neutral`, `serif`, `handwriting`, `poster`,
     /// `rounded` or `typewriter`. A `style` keeps the chosen font.
     pub font: Option<String>,
-    /// How a text appears and leaves: none, rise, typewriter or pop.
+    /// How a text or the words of a title card appear and leave: none, rise, typewriter or pop.
     pub animation: Option<String>,
     /// Red, green, blue behind the words of a title card.
     pub background: Option<[u8; 3]>,
@@ -435,6 +435,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "text_colour",
         "text_background",
         "font",
+        "animation",
     ];
     Some(match kind {
         "add_comment" | "insert_media" | "add_sound" | "add_overlay" => &["path", "at_ms"],
@@ -449,6 +450,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
             "text_colour",
             "text_background",
             "font",
+            "animation",
         ],
         // All but the first: a card is where it is.
         "set_title_card" => TITLE_CARD.split_at(1).1,
@@ -711,12 +713,14 @@ fn text_changes(now: &Text, to: &Text) -> String {
 /// The same for a title card.
 fn card_changes(now: &TitleCard, to: &TitleCard) -> String {
     let coloured = now.colours != to.colours || now.background != to.background;
-    sentences([
+    let changes = [
         (now.style != to.style)
             .then(|| t!("mcp_want_style", style = messages::style_name(to.style))),
         (now.font != to.font).then(|| t!("mcp_want_font")),
         coloured.then(|| t!("mcp_want_colours")),
-    ])
+    ];
+    let animated = animation_wanted(now.animation, to.animation);
+    format!("{}{animated}", sentences(changes))
 }
 
 /// The sentences there are, each after a space.
@@ -913,6 +917,9 @@ fn title_card(request: &ChangeRequest, mut card: TitleCard) -> Result<TitleCard,
     }
     colour(request, &mut card.colours)?;
     font(request, &mut card.font)?;
+    if let Some(name) = request.animation.as_deref() {
+        card.animation = animation(name)?;
+    }
     Ok(card)
 }
 
@@ -1389,6 +1396,25 @@ mod tests {
             for part in ["style \"Box\"", "another font", "other colours"] {
                 assert!(said.contains(part), "{part}: {said}");
             }
+        }
+    }
+
+    #[test]
+    fn a_title_card_takes_an_animation_and_the_person_is_told() {
+        let mut editor = film();
+        let clip = editor.layout().clips[0].id.number();
+        for json in [
+            serde_json::json!({"kind": "set_title_card", "clip": clip, "animation": "pop"}),
+            serde_json::json!({"kind": "insert_title_card", "at_ms": 0, "animation": "pop"}),
+        ] {
+            let (edit, said) = asked(&request(json), &mut editor, Duration::ZERO).unwrap();
+
+            let (Edit::SetTitleCard { card, .. } | Edit::InsertTitleCard { card, .. }) = edit
+            else {
+                panic!("not a title card: {edit:?}");
+            };
+            assert_eq!(card.animation, Animation::Pop);
+            assert!(said.contains("pop"), "{said}");
         }
     }
 

@@ -11,8 +11,8 @@ const KEY: Duration = Duration::from_millis(70);
 /// From how far below a text rises, as a fraction of the picture's shorter side.
 const HEIGHT: f32 = 0.08;
 
-/// The animation of a text. Each has a fixed character; there is nothing to set.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// The animation of a text or of the words on a title card. Each has a fixed character; there is nothing to set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Animation {
     #[default]

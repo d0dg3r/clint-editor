@@ -351,6 +351,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             });
             if let ClipKind::TitleCard(card) = &clip.kind {
                 listed["background"] = json!(card.background);
+                listed["animation"] = json!(card.animation);
                 list_look(&mut listed, card.style, card.colours, card.font);
             }
             // What `set_shown_part` changes; a title card has none.

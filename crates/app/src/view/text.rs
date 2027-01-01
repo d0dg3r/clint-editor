@@ -18,7 +18,7 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-fn animation_name(animation: Animation) -> String {
+pub(super) fn animation_name(animation: Animation) -> String {
     match animation {
         Animation::None => t!("animation_none"),
         Animation::Rise => t!("animation_rise"),

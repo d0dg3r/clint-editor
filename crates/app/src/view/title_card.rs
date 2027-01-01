@@ -5,8 +5,10 @@ use super::chooser;
 use super::colours::{CARDS, Part};
 use super::edit_menu::edit_menu;
 use super::panel::Section;
+use super::text::animation_name;
+use super::transition::AROUND;
 use crate::messages::{self, style_name};
-use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
+use editor::{Animation, ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::*;
 use rust_i18n::t;
@@ -51,6 +53,7 @@ impl MainView {
                 background: CARDS[0],
                 colours: Default::default(),
                 font: Default::default(),
+                animation: Default::default(),
             },
         };
         match self.edit(window, cx, |editor| editor.apply(edit)) {
@@ -102,6 +105,20 @@ impl MainView {
         self.end_adjusting(window, cx);
     }
 
+    /// Plays how the words of the selected card appear, from shortly before it to shortly
+    /// after.
+    fn play_card_animation(&mut self, cx: &mut Context<Self>) {
+        let Some((start, appeared)) = self
+            .selected_card()
+            .filter(|(_, card)| card.animation != Animation::None)
+            .map(|(clip, card)| (clip.start, card.appeared(clip.length)))
+        else {
+            return;
+        };
+        let from = start.saturating_sub(AROUND);
+        self.play_once(from, start + appeared + AROUND, cx);
+    }
+
     /// Brings the text field up to date with the selected card. Call before each drawing of
     /// the panel.
     pub(super) fn sync_title_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -135,6 +152,18 @@ impl MainView {
             }))
         });
         let styles = div().flex().flex_wrap().gap_2().children(styles);
+        let animations = Animation::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, animation)| {
+                chooser(("card-animation", i), card.animation == animation)
+                    .label(animation_name(animation))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.click_card(window, cx, |card| card.animation = animation);
+                        this.play_card_animation(cx);
+                    }))
+            });
+        let animations = div().flex().flex_wrap().gap_2().children(animations);
         let section = |title: String, body: AnyElement| Section { title, body };
         vec![
             section(
@@ -145,6 +174,7 @@ impl MainView {
             ),
             section(t!("style").into_owned(), styles.into_any_element()),
             section(t!("font").into_owned(), self.font_choice(card.font, cx)),
+            section(t!("animation").into_owned(), animations.into_any_element()),
             section(
                 t!("text_colour").into_owned(),
                 self.colour_choice(Part::Words, cx),

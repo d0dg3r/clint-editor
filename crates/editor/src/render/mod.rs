@@ -397,11 +397,6 @@ impl Gpu {
                 behind = Some(draw(true));
             }
         }
-        let words = words.map(|layer| Lettering {
-            layer,
-            animated: Animated::STILL,
-            opacity: 1.0,
-        });
         let words = self.text_bindings(words.as_slice(), size)?;
         let overlays = self.overlay_bindings(overlays, size)?;
         let texts = self.text_bindings(texts, size)?;

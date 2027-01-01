@@ -388,10 +388,11 @@ impl MainView {
             self.show_selected_text(window, cx);
             self.show_selected_overlay(window, cx);
         }
-        if let Some((clip, _)) = self.selected_card() {
-            let (start, end) = (clip.start, clip.start + clip.length);
-            if self.playhead < start || self.playhead >= end {
-                self.set_playhead(start, window, cx);
+        if let Some((clip, card)) = self.selected_card() {
+            // Where its words have appeared completely.
+            let shown = clip.start + card.appeared(clip.length);
+            if self.playhead < shown || self.playhead >= clip.start + clip.length {
+                self.set_playhead(shown, window, cx);
             }
         }
     }

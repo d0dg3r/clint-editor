@@ -511,6 +511,7 @@ fn a_title_card_is_exported_as_previewed_and_is_silent() {
                 style: TextStyle::Big,
                 background: common::BLUE,
                 colours: Default::default(),
+                animation: Default::default(),
             },
         })
         .unwrap();
@@ -982,6 +983,7 @@ fn chosen_colours_are_the_same_in_the_export_as_in_the_preview() {
         style: TextStyle::Big,
         background: [0x1f, 0x5c, 0x63],
         colours: chosen,
+        animation: Default::default(),
     };
     editor
         .apply(Edit::InsertTitleCard { playhead, card })
@@ -990,6 +992,7 @@ fn chosen_colours_are_the_same_in_the_export_as_in_the_preview() {
         words: "HHHH".into(),
         position: Some([0.5, 0.2]),
         colours: chosen,
+        animation: Default::default(),
         ..Text::default()
     };
     editor.apply(Edit::AddText { at: playhead, text }).unwrap();

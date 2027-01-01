@@ -17,6 +17,7 @@ const TEAL: [u8; 3] = [0x1f, 0x5c, 0x63];
 fn card(text: &str, style: TextStyle) -> TitleCard {
     TitleCard {
         font: Default::default(),
+        animation: Default::default(),
         text: text.into(),
         style,
         background: TEAL,
@@ -102,6 +103,7 @@ fn text_style_and_background_can_be_changed_and_undone() {
     let before = editor.picture_at(Duration::ZERO, PREVIEW).unwrap();
     let changed = TitleCard {
         font: Default::default(),
+        animation: Default::default(),
         text: "After".into(),
         style: TextStyle::Big,
         background: [0x8a, 0x3b, 0x2e],

@@ -410,6 +410,7 @@ fn a_text_of_an_older_project_has_no_animation() {
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
     let stored = json["texts"][0].as_object_mut().unwrap();
     assert!(stored.remove("animation").is_some());
+    assert_eq!(forget_animations(&mut json["main_track"]), 1);
     json["version"] = serde_json::json!(4);
     std::fs::write(&project, json.to_string()).unwrap();
 
@@ -417,6 +418,19 @@ fn a_text_of_an_older_project_has_no_animation() {
     opened.open(&project).unwrap();
 
     assert_eq!(opened.layout().texts[0].text.animation, Animation::None);
+    assert_eq!(animation_of(&opened, 0), Animation::None);
+}
+
+/// Takes every animation out of a part of a project file and says how many there were.
+fn forget_animations(json: &mut serde_json::Value) -> usize {
+    match json {
+        serde_json::Value::Object(map) => {
+            let own = usize::from(map.remove("animation").is_some());
+            own + map.values_mut().map(forget_animations).sum::<usize>()
+        }
+        serde_json::Value::Array(list) => list.iter_mut().map(forget_animations).sum(),
+        _ => 0,
+    }
 }
 
 /// How many of the 60 pictures of a text of two seconds show it whole and opaque.
@@ -478,5 +492,79 @@ fn the_typewriter_shows_nothing_of_a_line_before_it_writes_it() {
 
             assert_eq!(differing, 0, "{font:?} {style:?}");
         }
+    }
+}
+
+/// A film of one card of ten seconds with words of its own.
+fn card_film(words: &str, animation: Animation) -> (Editor, editor::ClipId) {
+    let mut editor = Editor::new().unwrap();
+    let card = TitleCard {
+        text: words.into(),
+        style: TextStyle::Big,
+        background: TEAL,
+        animation,
+        ..TitleCard::default()
+    };
+    let edit = Edit::InsertTitleCard {
+        playhead: ms(0),
+        card,
+    };
+    let Some(Item::Clip(clip)) = editor.apply(edit).unwrap() else {
+        panic!("no clip was added");
+    };
+    let length = ms(10_000);
+    editor.apply(Edit::SetLength { clip, length }).unwrap();
+    (editor, clip)
+}
+
+fn animation_of(editor: &Editor, clip: usize) -> Animation {
+    match &editor.layout().clips[clip].kind {
+        editor::ClipKind::TitleCard(card) => card.animation,
+        kind => panic!("not a title card: {kind:?}"),
+    }
+}
+
+#[test]
+fn the_words_of_a_title_card_appear_and_leave_as_a_text_does() {
+    let (mut still, _) = card_film("Summer", Animation::None);
+    let settled = at(&mut still, 5000, PREVIEW);
+    for animation in [Animation::Rise, Animation::Typewriter, Animation::Pop] {
+        let (mut editor, _) = card_film("Summer", animation);
+
+        let start = at(&mut editor, 20, PREVIEW);
+        let end = at(&mut editor, 9980, PREVIEW);
+
+        assert!(start.bgra != settled.bgra, "{animation:?} at the start");
+        assert!(at(&mut editor, 5000, PREVIEW).bgra == settled.bgra);
+        // What is typed stays.
+        assert_eq!(
+            end.bgra == settled.bgra,
+            animation == Animation::Typewriter,
+            "{animation:?} at the end"
+        );
+        // The card itself does not move.
+        assert_eq!(colour_at(&start, 5, 5), colour_at(&settled, 5, 5));
+        assert_eq!(colour_at(&end, 5, 355), colour_at(&settled, 5, 355));
+    }
+}
+
+#[test]
+fn the_animation_of_a_title_card_goes_with_its_copies_and_halves() {
+    let (mut editor, clip) = card_film("Summer", Animation::Pop);
+
+    editor.apply(Edit::Duplicate { clips: vec![clip] }).unwrap();
+    assert!(editor.copy(&[Item::Clip(clip)]));
+    editor.apply(Edit::Paste { at: ms(20_000) }).unwrap();
+    editor.apply(Edit::Split { at: ms(3000) }).unwrap();
+
+    let dir = common::folder("card_animation_saved");
+    let file = dir.join("film.clint");
+    editor.save_as(&file).unwrap();
+    let mut opened = Editor::new().unwrap();
+    opened.open(&file).unwrap();
+
+    assert_eq!(opened.layout().clips.len(), 4);
+    for clip in 0..4 {
+        assert_eq!(animation_of(&opened, clip), Animation::Pop, "clip {clip}");
     }
 }

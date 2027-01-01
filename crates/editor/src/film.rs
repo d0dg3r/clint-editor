@@ -41,8 +41,9 @@ struct Shot {
     look: Look,
     /// The picture of the source, which picks its grain and scratches.
     number: u64,
-    /// The title card whose words are drawn, and its background.
-    card: Option<(ClipId, [u8; 3])>,
+    /// The title card whose words are drawn, its background, and how its animation moves
+    /// the words.
+    card: Option<(ClipId, [u8; 3], Animated)>,
     hardware_decoder: Option<&'static str>,
 }
 
@@ -51,7 +52,7 @@ impl Shot {
         ClipPicture {
             background: self
                 .card
-                .map_or_else(Default::default, |(_, colour)| colour),
+                .map_or_else(Default::default, |(_, colour, _)| colour),
             source: self.frame.as_ref().map(|(frame, orientation)| Source {
                 frame,
                 orientation: *orientation,
@@ -62,10 +63,14 @@ impl Shot {
                 look: self.look,
                 number: self.number,
             }),
-            words: self
-                .card
-                .and_then(|(id, _)| card_words.get(&id))
-                .and_then(|drawn| drawn.layer.as_ref()),
+            words: self.card.and_then(|(id, _, animated)| {
+                let layer = card_words.get(&id)?.layer.as_ref()?;
+                Some(Lettering {
+                    layer,
+                    animated,
+                    opacity: 1.0,
+                })
+            }),
         }
     }
 }
@@ -525,8 +530,11 @@ impl Pictures {
     }
 
     /// Draws the words of a title card, unless they are drawn already.
-    fn draw_card(&mut self, id: ClipId, card: &TitleCard) {
-        let setting = card.setting();
+    fn draw_card(&mut self, id: ClipId, card: &TitleCard, typed: Option<usize>) {
+        let setting = Setting {
+            typed,
+            ..card.setting()
+        };
         let size = self.size;
         if !self
             .card_words
@@ -621,7 +629,7 @@ impl Pictures {
             [before.as_ref(), Some(&shot)]
                 .into_iter()
                 .flatten()
-                .any(|shot| shot.card.is_some_and(|(card, _)| card == *id))
+                .any(|shot| shot.card.is_some_and(|(card, ..)| card == *id))
         });
         // Past the end of the film there is nothing to lay or write on.
         let overlays = match index {
@@ -744,9 +752,10 @@ impl Pictures {
                 })
             }
             ClipKind::TitleCard(card) => {
-                self.draw_card(clip.id, card);
+                let animated = card.animated_at(time.saturating_sub(clip.start), clip.length);
+                self.draw_card(clip.id, card, animated.typed);
                 Ok(Shot {
-                    card: Some((clip.id, card.background)),
+                    card: Some((clip.id, card.background, animated)),
                     ..Shot::default()
                 })
             }

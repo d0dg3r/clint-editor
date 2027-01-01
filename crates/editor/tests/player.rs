@@ -547,6 +547,7 @@ fn a_changed_title_card_is_shown_anew() {
         style: TextStyle::Plain,
         background,
         colours: Default::default(),
+        animation: Default::default(),
     };
     let edit = Edit::InsertTitleCard {
         playhead: Duration::ZERO,
