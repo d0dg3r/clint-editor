@@ -13,7 +13,7 @@ use cosmic_text::{
 pub use font::TextFont;
 pub use sample::{FontSample, FontSamples};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -463,7 +463,43 @@ impl Typesetter {
             .family(Family::Name(font.face().family))
             .weight(Weight(font.face().weight));
         buffer.set_text(words, &attributes, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.faces(font).fonts, false);
+        let fonts = &mut self.faces(font).fonts;
+        buffer.shape_until_scroll(fonts, false);
+        // A face set larger for its small letters takes what it lacks from another one,
+        // which is to be as large as usual.
+        let face = font.face();
+        if face.size == 1.0 {
+            return buffer;
+        }
+        let mut lacked = HashSet::new();
+        for run in buffer.layout_runs() {
+            for glyph in run.glyphs {
+                let from = fonts.db().face(glyph.font_id);
+                if from
+                    .is_some_and(|from| from.families.iter().all(|(name, _)| name != face.family))
+                {
+                    lacked.extend(run.text[glyph.start..glyph.end].chars());
+                }
+            }
+        }
+        if !lacked.is_empty() {
+            let usual = attributes
+                .clone()
+                .metrics(Metrics::new(size / face.size, (line_height * size).round()));
+            let spans = words.graphemes(true).map(|character| {
+                let other = character.chars().any(|c| lacked.contains(&c));
+                (
+                    character,
+                    if other {
+                        usual.clone()
+                    } else {
+                        attributes.clone()
+                    },
+                )
+            });
+            buffer.set_rich_text(spans, &attributes, Shaping::Advanced, None);
+            buffer.shape_until_scroll(fonts, false);
+        }
         buffer
     }
 }

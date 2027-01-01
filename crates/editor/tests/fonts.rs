@@ -296,3 +296,23 @@ fn the_fonts_fit_an_upright_film() {
 
     assert_matches_reference(&shown, "fonts_upright");
 }
+
+#[test]
+fn letters_a_font_lacks_are_as_large_as_in_the_others() {
+    let editor = Editor::new().unwrap();
+    // How much wider four more letters that the handwriting lacks make a text.
+    let widening = |font| {
+        let width = |letters| {
+            let text = words(&"Ợ".repeat(letters), font);
+            editor.text_area(&text, PREVIEW).unwrap()[2]
+        };
+        width(8) - width(4)
+    };
+
+    let (handwritten, neutral) = (widening(TextFont::Handwriting), widening(TextFont::Neutral));
+
+    assert!(
+        (handwritten / neutral - 1.0).abs() < 0.08,
+        "{handwritten} against {neutral}"
+    );
+}

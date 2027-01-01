@@ -151,19 +151,17 @@ impl Editor {
         }
         Text {
             style: if style { first.style } else { fresh.style },
-            colours: if colours { first.colours } else { fresh.colours },
+            colours: if colours {
+                first.colours
+            } else {
+                fresh.colours
+            },
             font: if font { first.font } else { fresh.font },
             ..fresh
         }
     }
 
-    fn add_stretches(
-        &mut self,
-        sound: SoundId,
-        clip: ClipId,
-        stretches: Vec<Stretch>,
-        look: Text,
-    ) {
+    fn add_stretches(&mut self, sound: SoundId, clip: ClipId, stretches: Vec<Stretch>, look: Text) {
         let layout = self.layout();
         let Some(placed) = layout.sound(sound) else {
             return;
