@@ -413,6 +413,12 @@ impl Typesetter {
         ])
     }
 
+    /// How many lines the words take on a picture of the size `film`.
+    pub(crate) fn lines(&mut self, setting: &Setting<'_>, film: Size) -> usize {
+        let arranged = self.arrange(setting, film);
+        arranged.map_or(0, |arranged| arranged.buffer.layout_runs().count())
+    }
+
     /// The layer showing words on a picture of the size `film`. `None` if there is nothing
     /// to see.
     pub(crate) fn draw(&mut self, setting: &Setting<'_>, film: Size) -> Option<TextLayer> {

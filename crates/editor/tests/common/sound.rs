@@ -1,6 +1,8 @@
 //! Test videos with sound, and ways to look at samples.
 
-use std::path::Path;
+use editor::{Edit, Editor, Item, SoundId};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A grey 320 by 180 video of `seconds` whose sound is given by an `aevalsrc` expression.
 pub fn video_with_sound(path: &Path, seconds: u32, expression: &str, rate: u32, codec: &[&str]) {
@@ -51,4 +53,31 @@ pub fn zero_crossing_pitch(samples: &[f32]) -> u32 {
         .filter(|w| w[0] < 0.0 && w[1] >= 0.0)
         .count();
     (rising as f64 * 48_000.0 / samples.len() as f64).round() as u32
+}
+
+/// A sound file whose samples an `aevalsrc` expression gives, kept to the last bit.
+pub fn sound_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
+    let source = format!("aevalsrc='{expression}':s=48000:d={seconds}");
+    let status = super::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_f32le", "-y"])
+        .arg(path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    path.to_owned()
+}
+
+/// A video with the same sound in both channels, given by an `aevalsrc` expression.
+pub fn video_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
+    let codec = ["-c:a", "pcm_s16le", "-f", "mov"];
+    let both = format!("{expression}|{expression}");
+    video_with_sound(path, seconds, &both, 48_000, &codec);
+    path.to_owned()
+}
+
+pub fn added_sound(editor: &mut Editor, path: PathBuf, at: Duration) -> SoundId {
+    let Some(Item::Sound(id)) = editor.apply(Edit::AddSound { path, at }).unwrap() else {
+        panic!("no sound was added");
+    };
+    id
 }

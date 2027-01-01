@@ -12,6 +12,9 @@ use crate::messages;
 use editor::{
     Animation, Colours, Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextFont, TextId, TextStyle,
 };
+use gpui_kit::component::ActiveTheme as _;
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
 use gpui_kit::*;
@@ -331,6 +334,34 @@ impl MainView {
                 body: Slider::new(slider).disabled(self.busy).into_any_element(),
             });
         }
+        // Right below the words, so that it is seen without scrolling.
+        sections.splice(1..1, self.speech_look_section(cx));
         sections
+    }
+
+    /// For a text from speech: its look for all of them.
+    fn speech_look_section(&self, cx: &mut Context<Self>) -> Option<Section> {
+        let selected = self.selected_text().filter(|text| text.from_speech)?;
+        let id = selected.id;
+        let others = (self.layout.texts.iter())
+            .filter(|text| text.from_speech && text.id != id)
+            .count();
+        let button = Button::new("speech-look")
+            .label(t!("use_speech_look").into_owned())
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                // What is being typed or dragged is a step of its own.
+                this.end_adjusting(window, cx);
+                this.apply(Edit::UseLookForSpeech { text: id }, window, cx);
+            }));
+        let hint = div()
+            .text_xs()
+            .text_color(cx.theme().muted_foreground)
+            .child(t!("use_speech_look_hint", count = others).into_owned());
+        let body = div().flex().flex_col().gap_2().child(button).child(hint);
+        Some(Section {
+            title: t!("recognised_texts").into_owned(),
+            body: body.into_any_element(),
+        })
     }
 }

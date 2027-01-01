@@ -2,7 +2,8 @@
 
 use editor::{
     EditError, Effect, ExportError, Movement, OpenError, PictureError, ProjectError,
-    RecognitionError, RenderError, SaveState, SoundError, TextFont, TextStyle, TransitionKind,
+    RecognitionError, RenderError, SaveState, SoundError, SpeechSource, TextFont, TextStyle,
+    TransitionKind,
 };
 use rust_i18n::t;
 use std::borrow::Cow;
@@ -43,15 +44,24 @@ pub fn edit(error: &EditError) -> String {
         EditError::NoRoomToSplit => t!("error_no_room_to_split").into_owned(),
         EditError::NoClip => t!("error_no_clip").into_owned(),
         EditError::Silent => t!("error_silent").into_owned(),
+        EditError::NotSpeech => t!("error_not_speech").into_owned(),
     }
 }
 
-pub fn recognition(error: &RecognitionError) -> String {
-    match error {
-        RecognitionError::NoProgram => t!("error_no_whisper"),
-        RecognitionError::Failed => t!("error_recognition"),
-        RecognitionError::Download => t!("error_whisper_download"),
-        RecognitionError::ModelCheck => t!("error_whisper_model"),
+/// Why the speech of a comment or a clip was not written.
+pub fn recognition(error: &RecognitionError, of: SpeechSource) -> String {
+    use SpeechSource::{Clip, Comment};
+    match (error, of) {
+        (RecognitionError::NoProgram, Comment(_)) => t!("error_no_whisper"),
+        (RecognitionError::Failed, Comment(_)) => t!("error_recognition"),
+        (RecognitionError::Download, Comment(_)) => t!("error_whisper_download"),
+        (RecognitionError::ModelCheck, Comment(_)) => t!("error_whisper_model"),
+        (RecognitionError::NoProgram, Clip(_)) => t!("error_no_whisper_clip"),
+        (RecognitionError::Failed, Clip(_)) => t!("error_recognition_clip"),
+        (RecognitionError::Download, Clip(_)) => t!("error_whisper_download_clip"),
+        (RecognitionError::ModelCheck, Clip(_)) => t!("error_whisper_model_clip"),
+        (RecognitionError::NoSpeech, _) => t!("error_no_speech"),
+        (RecognitionError::Cancelled, _) => t!("error_speech_cancelled"),
     }
     .into_owned()
 }
@@ -130,6 +140,7 @@ pub fn export(error: &ExportError, target: &Path) -> String {
         ExportError::CannotWrite { .. } => t!("error_cannot_write", file = file_name(target)),
         ExportError::Picture(error) => return picture(error),
         ExportError::Sound(error) => t!("error_sound", file = file_name(&error.path)),
+        ExportError::Loudness { path } => t!("error_loudness", file = file_name(path)),
         ExportError::Encoding { .. } | ExportError::Cancelled => t!("error_export"),
     }
     .into_owned()
@@ -172,6 +183,15 @@ pub fn transition_name(kind: TransitionKind) -> String {
         TransitionKind::Blur => t!("transition_blur"),
     }
     .into_owned()
+}
+
+/// What it is called.
+pub fn noise_name(noise: editor::NoiseReduction) -> std::borrow::Cow<'static, str> {
+    match noise {
+        editor::NoiseReduction::Off => t!("noise_off"),
+        editor::NoiseReduction::Light => t!("noise_light"),
+        editor::NoiseReduction::Strong => t!("noise_strong"),
+    }
 }
 
 /// What it is called.

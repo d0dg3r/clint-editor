@@ -110,9 +110,10 @@ fn a_film_plays_to_its_end_with_each_picture_at_its_time() {
     assert_eq!(player.position(), Duration::from_secs(2));
     assert_eq!(heard.samples.len(), film.samples() as usize * CHANNELS);
     assert!(heard.samples == film_sound(&film, 0, heard.samples.len()));
-    // Nearly every picture; a busy test machine may lose a few.
+    // Pictures keep coming; a slow test machine without a graphics card loses some of them.
+    // Whether every picture is shown is measured with `--measure`.
     assert!(
-        heard.pictures.len() > 45,
+        heard.pictures.len() > 30,
         "{} pictures",
         heard.pictures.len()
     );
@@ -196,8 +197,10 @@ fn pausing_holds_the_clock_and_playing_goes_on_from_there() {
 fn play_and_fall_behind(player: &mut Player) -> Duration {
     player.play();
     let before = player.position();
+    // On a slow machine the sound can get this far while only the first picture is there.
     let heard = listen(player, |player| {
         player.position() >= before + Duration::from_millis(350)
+            && player.shown_time() >= before + Duration::from_millis(200)
     });
     let feed = player.sound_feed();
     let mut chunk = vec![0.0; SAMPLE_RATE as usize / 5 * CHANNELS];
@@ -226,7 +229,8 @@ fn an_edit_during_playback_leaves_the_playhead_on_the_picture_that_is_shown() {
     let mut player = Player::new(film, SMALL);
 
     let shown = play_and_fall_behind(&mut player);
-    editor.apply(Edit::Split { at: shown }).unwrap();
+    let split = editor.apply(Edit::Split { at: shown });
+    assert!(split.is_ok(), "{split:?} at {shown:?}");
     player.set_film(editor.film());
 
     assert_eq!(player.position(), shown);

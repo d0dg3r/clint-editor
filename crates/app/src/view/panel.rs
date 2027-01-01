@@ -135,7 +135,11 @@ impl MainView {
                 }
                 if matches!(clip.kind, ClipKind::Video { .. }) {
                     sections.push(self.speed_section(&clip, cx));
-                    sections.extend(self.level_sections(clip.levels));
+                    if let Some(source) = clip.source() {
+                        let item = Item::Clip(clip.id);
+                        sections.extend(self.level_sections(item, source, clip.levels, cx));
+                    }
+                    sections.extend(self.clip_speech_section(&clip, cx));
                 }
                 let look = self.look_sections(&clip, window, cx);
                 sections.extend(look.map(|(title, body)| Section { title, body }));
@@ -151,7 +155,8 @@ impl MainView {
                 if sound.comment {
                     sections.push(self.recognise_section(sound, cx));
                 }
-                sections.extend(self.level_sections(sound.levels));
+                let item = Item::Sound(sound.id);
+                sections.extend(self.level_sections(item, &sound.source, sound.levels, cx));
                 Some((file_name(&sound.source), sections))
             }
             Item::Transition(clip) => Some((

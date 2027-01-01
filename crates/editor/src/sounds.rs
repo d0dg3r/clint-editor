@@ -4,7 +4,7 @@
 use crate::EditError;
 use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
-    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microsecond_from,
+    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, Trim, microsecond, microsecond_from,
     microseconds,
 };
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,21 @@ use std::time::Duration;
 /// The loudest volume that can be set, in percent.
 pub const LOUDEST: u32 = 200;
 
-/// How loud something is.
+/// How much of the steady noise of a recording is taken away, such as wind, hum and fans.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoiseReduction {
+    #[default]
+    Off,
+    Light,
+    Strong,
+}
+
+impl NoiseReduction {
+    pub const ALL: [NoiseReduction; 3] = [Self::Off, Self::Light, Self::Strong];
+}
+
+/// How loud something is, and how clean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Levels {
@@ -27,6 +41,16 @@ pub struct Levels {
     /// How long it takes to silence again, up to where it is last heard.
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
+    /// Taken out of the recording itself, before anything else is done to its sound.
+    #[serde(skip_serializing_if = "crate::project::is_default")]
+    pub noise: NoiseReduction,
+    /// Brought to the same loudness as everything else that is, before `volume` applies.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub even: bool,
+    /// Lowered while a clip, an overlay or a comment is heard speaking over it. Only a
+    /// sound that is not a comment has this.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quieter_during_speech: bool,
 }
 
 impl Default for Levels {
@@ -35,6 +59,9 @@ impl Default for Levels {
             volume: 100,
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
+            noise: NoiseReduction::Off,
+            even: false,
+            quieter_during_speech: false,
         }
     }
 }
@@ -51,6 +78,9 @@ impl Levels {
             volume: self.volume.min(LOUDEST),
             fade_in: whole(self.fade_in),
             fade_out: whole(self.fade_out),
+            noise: self.noise,
+            even: self.even,
+            quieter_during_speech: self.quieter_during_speech,
         }
     }
 }
@@ -73,6 +103,10 @@ pub(crate) struct Sound {
     to: Duration,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    /// The stretch of the source over which an evened sound is measured, where that is not
+    /// the part that is heard. As for a clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Trim>,
     /// A pinned sound starts where this point of its anchor clip is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pin: Option<Anchor>,
@@ -119,6 +153,7 @@ pub struct PlacedSound {
     /// The length of the whole source.
     pub source_length: Duration,
     pub levels: Levels,
+    pub(crate) measured: Option<Range<Duration>>,
     /// The lane it is shown in, counted from zero. Sounds that overlap have different ones.
     pub lane: usize,
     /// A spoken comment, whose words can be written as texts again.
@@ -126,6 +161,13 @@ pub struct PlacedSound {
 }
 
 impl PlacedSound {
+    /// The stretch of the source over which its loudness is evened.
+    pub(crate) fn measured_over(&self) -> Range<Duration> {
+        self.measured
+            .clone()
+            .unwrap_or_else(|| self.content.clone())
+    }
+
     pub fn end(&self) -> Duration {
         self.start + self.length
     }
@@ -149,6 +191,7 @@ pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
                 content,
                 source_length: sound.source_length,
                 levels: sound.levels.within(length),
+                measured: sound.measured.map(|over| over.within(sound.source_length)),
                 lane: 0,
                 comment: sound.comment,
             }
@@ -173,6 +216,7 @@ impl Project {
             from: Duration::ZERO,
             to: length,
             levels: Levels::default(),
+            measured: None,
             pin: None,
             comment: false,
         });
@@ -268,6 +312,7 @@ impl Project {
             Edge::End => microsecond(to),
         };
         let content = sound.content();
+        let used = content.clone();
         match edge {
             Edge::Start => {
                 let mut latest = content.end.saturating_sub(SHORTEST).max(content.start);
@@ -297,6 +342,10 @@ impl Project {
                 sound.to = to.max(earliest).min(sound.source_length);
             }
         }
+        // A trimmed piece is measured over what it uses now.
+        if sound.content() != used {
+            sound.measured = None;
+        }
         Some(())
     }
 
@@ -306,12 +355,23 @@ impl Project {
             Item::Clip(id) => {
                 let layout = self.layout();
                 let length = layout.clips.iter().find(|clip| clip.id == id)?.length;
-                *self.clip_levels_mut(id)? = levels.within(length);
+                // A comment does not give way to speech.
+                let levels = Levels {
+                    quieter_during_speech: false,
+                    ..levels
+                };
+                self.set_clip_levels(id, levels.within(length))?;
             }
             Item::Sound(id) => {
+                // A comment is speech itself.
+                let comment = self.is_comment(id);
                 let sound = self.sound_mut(id)?;
                 let content = sound.content();
+                if levels.even != sound.levels.even {
+                    sound.measured = None;
+                }
                 sound.levels = levels.within(content.end - content.start);
+                sound.levels.quieter_during_speech &= !comment;
             }
             // A text has nothing to be heard; an overlay's volume is one of its settings.
             Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => return None,
@@ -323,6 +383,7 @@ impl Project {
     pub(crate) fn delete_sound(&mut self, id: SoundId) -> Option<()> {
         let index = self.sounds.iter().position(|sound| sound.id == id)?;
         self.sounds.remove(index);
+        self.delete_comment_texts(id);
         Some(())
     }
 

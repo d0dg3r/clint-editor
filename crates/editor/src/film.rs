@@ -5,18 +5,22 @@ use crate::animation::Animated;
 use crate::frame_rate::{FrameRate, SLACK};
 use crate::framing::Borders;
 use crate::look::Look;
+use crate::loudness::{Gains, Measurements};
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
 use crate::media::photos::Photos;
 use crate::media::video::{LARGEST_CROPPED_PHOTO, LARGEST_PHOTO, Video};
+use crate::mix;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
+use crate::quieter::Lowering;
 use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
 use crate::text::{Colours, Setting, TextFont, TextLayer, TextStyle};
 use crate::{Levels, PictureError, ShownPart, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -78,6 +82,7 @@ impl Shot {
 
 /// What all readers of a film share.
 pub(crate) struct Machine {
+    pub(crate) loudness: Measurements,
     /// Also used for thumbnails.
     pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
@@ -92,6 +97,10 @@ pub struct Film {
     pub(crate) layout: Arc<Layout>,
     /// The originals that were not there; their clips have neither picture nor sound.
     pub(crate) missing: Arc<HashSet<PathBuf>>,
+    /// What each evened clip and sound is heard with, as far as it was known.
+    pub(crate) gains: Arc<Gains>,
+    /// Where the sounds that give way to speech are quieter, as far as it was known.
+    pub(crate) lowering: Arc<Lowering>,
     pub(crate) project_number: u64,
     pub(crate) machine: Arc<Machine>,
 }
@@ -117,6 +126,8 @@ impl Film {
                 .iter()
                 .filter_map(PlacedOverlay::heard))
             && self.missing == other.missing
+            && self.gains == other.gains
+            && self.lowering == other.lowering
     }
 
     /// Whether both look and sound the same.
@@ -136,6 +147,7 @@ impl Film {
                 .map(|clip| {
                     let silent = PlacedClip {
                         levels: Levels::default(),
+                        measured: None,
                         ..clip.clone()
                     };
                     (
@@ -215,6 +227,28 @@ impl Film {
     /// How many samples per channel the film's sound has.
     pub fn samples(&self) -> u64 {
         sample_of(self.length())
+    }
+
+    /// This film with every loudness known that it needs, waiting for what is still being
+    /// measured. The error is a file whose loudness cannot be measured. Returns early, with
+    /// what is known, once `cancel` is set.
+    pub(crate) fn with_every_loudness(&self, cancel: &AtomicBool) -> Result<Film, PathBuf> {
+        let loudness = &self.machine.loudness;
+        loudness.finish(&self.layout, mix::talkers(self), cancel)?;
+        Ok(Film {
+            gains: Arc::new(loudness.gains(&self.layout, &self.missing)),
+            ..self.clone()
+        }
+        .lowered())
+    }
+
+    /// This film with the speech found that its quieter sounds give way to. It follows
+    /// from the gains, so it comes after them.
+    pub(crate) fn lowered(self) -> Film {
+        Film {
+            lowering: Arc::new(mix::lowering(&self)),
+            ..self
+        }
     }
 
     /// The pictures of the film in `size`, with their own decoders.

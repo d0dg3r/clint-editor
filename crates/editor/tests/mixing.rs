@@ -257,6 +257,7 @@ fn volume_and_fades_are_heard_for_sounds_and_clips() {
         volume: 50,
         fade_in: secs(1.0),
         fade_out: secs(2.0),
+        ..Levels::default()
     };
 
     editor
@@ -289,6 +290,7 @@ fn volume_and_fades_are_heard_for_sounds_and_clips() {
         volume: 200,
         fade_in: secs(0.0),
         fade_out: secs(1.0),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels {
@@ -390,6 +392,7 @@ fn sounds_are_kept_with_the_project_and_a_missing_one_can_be_found_again() {
         volume: 70,
         fade_in: secs(0.5),
         fade_out: secs(0.25),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels {
@@ -553,6 +556,7 @@ fn a_split_clip_keeps_the_fade_in_in_front_and_the_fade_out_behind() {
         volume: 50,
         fade_in: secs(1.0),
         fade_out: secs(1.0),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels { item: clip, levels })
@@ -667,4 +671,54 @@ fn a_change_of_sounds_asks_for_no_new_picture_and_is_no_change_of_looks() {
     editor.apply(Edit::MoveSound { sound: id, to }).unwrap();
     assert!(!player.set_film(editor.film()));
     assert!(player.is_playing());
+}
+
+#[test]
+fn a_mono_file_keeps_its_level_on_both_sides() {
+    let dir = common::folder("mixing_mono");
+    let mono = dir.join("mono.wav");
+    let status = common::tool("ffmpeg")
+        .args([
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='0.5*sin(2*PI*400*t)':s=48000:d=2",
+        ])
+        .args(["-c:a", "pcm_s16le", "-y"])
+        .arg(&mono)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let stereo = tone(&dir.join("stereo.wav"), 2, 400, 0.5);
+    let mut editor = silent_film(&dir, 6);
+    add_sound(&mut editor, mono.clone(), 0.0);
+    add_sound(&mut editor, stereo, 3.0);
+
+    let film = editor.film();
+    let mut samples = vec![0.0; film.samples() as usize * CHANNELS];
+    film.sound().read(0, &mut samples).unwrap();
+
+    let side = |at: usize, side: usize| {
+        let from = at * SECOND * CHANNELS;
+        let tenth = &samples[from..from + SECOND / 10 * CHANNELS];
+        tenth
+            .iter()
+            .skip(side)
+            .step_by(CHANNELS)
+            .fold(0.0f32, |peak, s| peak.max(s.abs()))
+    };
+    for at in [1, 4] {
+        for channel in 0..CHANNELS {
+            let found = side(at, channel);
+            assert!((found - 0.5).abs() < 0.005, "{found} at {at} s");
+        }
+    }
+
+    // Several loud ones together are turned down, never over the top.
+    for _ in 0..4 {
+        add_sound(&mut editor, mono.clone(), 0.0);
+    }
+    let together = whole(&editor);
+    let loudest = peak(&together);
+    assert!(loudest > 0.9 && loudest <= 0.98, "{loudest}");
 }

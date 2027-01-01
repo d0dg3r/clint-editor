@@ -236,3 +236,60 @@ fn a_time_past_what_there_is_is_refused_though_nothing_would_change() {
 
     assert_eq!(said, Err("`to_ms` must be from 200 to 1000.".into()));
 }
+
+#[test]
+fn speech_can_be_asked_of_a_video_with_sound_only() {
+    let (mut editor, photo, _, _) = film();
+
+    let refused = asked(
+        &mut editor,
+        json!({"kind": "recognise_clip", "clip": photo}),
+    );
+
+    assert!(refused.unwrap_err().contains("video"));
+}
+
+#[test]
+fn a_typed_text_lends_its_look_to_nothing() {
+    let (mut editor, _, _, text) = film();
+
+    let refused = asked(
+        &mut editor,
+        json!({"kind": "use_look_for_speech", "text": text}),
+    );
+
+    assert!(refused.unwrap_err().contains("typed"));
+}
+
+#[test]
+fn the_question_about_the_look_for_speech_says_how_many_others_change() {
+    let text = |id: u64, words: &str| json!({"id": id, "clip": 1, "point_us": 0, "words": words, "speech": true});
+    let project = json!({
+        "version": 6,
+        "main_track": [{"id": 1, "kind": "title_card", "text": "Hi", "length_us": 3_000_000}],
+        "texts": [text(2, "one"), text(3, "two"), text(4, "three")],
+        "next_id": 5
+    });
+    let file = std::env::temp_dir().join(format!("clint-speech-look-{}.clint", std::process::id()));
+    std::fs::write(&file, project.to_string()).unwrap();
+    let mut editor = Editor::new().unwrap();
+    editor.open(&file).unwrap();
+    let mut to = editor.layout().texts[0].text.clone();
+    to.opacity = 50;
+    let id = editor.layout().texts[0].id;
+    editor.apply(Edit::SetText { text: id, to }).unwrap();
+    let before = editor.layout();
+
+    let question = asked(
+        &mut editor,
+        json!({"kind": "use_look_for_speech", "text": 2}),
+    )
+    .unwrap();
+    std::fs::remove_file(file).unwrap();
+
+    assert!(
+        question.contains("one") && question.contains("Other recognised texts: 2."),
+        "{question}"
+    );
+    assert_eq!(editor.layout(), before, "asking changes nothing");
+}

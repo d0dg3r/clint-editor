@@ -40,7 +40,10 @@ fi
 if [ "${RULES_ONLY:-0}" != 1 ]; then
     cargo fmt --all --check || fail "formatting, run: cargo fmt --all"
     cargo clippy --locked --workspace --all-targets -- -D warnings || fail "clippy"
-    cargo test --locked --workspace --no-fail-fast || fail "tests"
+    # A test that exports names the pinned FFmpeg program. The one of the system, which CI
+    # does not have, must not stand in for it unnoticed.
+    CLINT_FFMPEG=/nonexistent/ffmpeg \
+        cargo test --locked --workspace --no-fail-fast || fail "tests"
 fi
 
 [ $failed -eq 0 ] && echo "All checks passed."

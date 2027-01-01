@@ -12,7 +12,9 @@ use editor::{
 use std::path::{Path, PathBuf};
 
 fn tone(path: PathBuf, seconds: u32) -> PathBuf {
-    let source = format!("sine=frequency=500:duration={seconds}");
+    // A tone that comes and goes like syllables, which stands out as speech does.
+    let source =
+        format!("aevalsrc='0.5*sin(2*PI*500*t)*(0.55+0.45*sin(2*PI*4*t))':s=48000:d={seconds}");
     let status = common::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
         .arg(&path)
@@ -195,6 +197,35 @@ fn a_failed_model_check_leaves_the_sound_and_adds_no_texts() {
 }
 
 #[test]
+fn a_download_does_not_write_where_another_one_does() {
+    let dir = common::folder("recognition_two_downloads");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    editor
+        .apply(Edit::InsertTitleCard {
+            playhead: ms(0),
+            card: editor::TitleCard::default(),
+        })
+        .unwrap();
+    editor.use_whisper(stand_in("whisper-stretches.sh"));
+    let served = dir.join("served.bin");
+    std::fs::write(&served, b"not the model").unwrap();
+    editor.use_whisper_model_url(format!("file://{}", served.display()));
+    // What another download under way would be in the way of.
+    let folder = data.join("whisper");
+    std::fs::create_dir_all(folder.join("ggml-base.part")).unwrap();
+    let file = tone(dir.join("spoken.wav"), 2);
+
+    recorded(&mut editor, &file, 0);
+
+    // The file came through, and is only found to be the wrong one.
+    assert_eq!(
+        editor.recognition_problem(),
+        Some(RecognitionError::ModelCheck)
+    );
+}
+
+#[test]
 fn with_the_model_present_recognition_needs_no_network() {
     let dir = common::folder("recognition_offline");
     let (mut editor, _, _) = two_cards();
@@ -265,7 +296,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();

@@ -8,10 +8,12 @@ use crate::movement::{Movement, Stretch};
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
+use crate::speech_look::SpeechLook;
 use crate::speed::Speed;
 use crate::text::{self, Colours, Setting, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
+use crate::whisper::SpeechSource;
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -38,6 +40,9 @@ pub(crate) struct Project {
     pub(crate) texts: Vec<StoredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sounds: Vec<Sound>,
+    /// How texts from speech look when they are written.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) speech_look: SpeechLook,
     /// In their order: a later one is in front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) overlays: Vec<StoredOverlay>,
@@ -90,6 +95,10 @@ struct Clip {
     animation_beyond_us: [u64; 2],
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    /// The stretch of the source over which an evened clip is measured, where that is not
+    /// the part it uses: the halves of a split clip keep the one they had together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Trim>,
     #[serde(default)]
     look: Look,
     /// `Speed::Normal` for a photo or title card, which have none.
@@ -101,22 +110,33 @@ struct Clip {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-struct Trim {
+pub(crate) struct Trim {
     #[serde(rename = "from_us", with = "microseconds")]
     from: Duration,
     #[serde(rename = "to_us", with = "microseconds")]
     to: Duration,
 }
 
+impl Trim {
+    pub(crate) fn of(part: &Range<Duration>) -> Trim {
+        Trim {
+            from: part.start,
+            to: part.end,
+        }
+    }
+
+    /// Whatever the file says, the part lies within a source of this length.
+    pub(crate) fn within(self, length: Duration) -> Range<Duration> {
+        let from = self.from.min(length);
+        from..self.to.min(length).max(from)
+    }
+}
+
 impl Clip {
     fn content(&self) -> Range<Duration> {
         match self.trim {
             None => Duration::ZERO..self.length,
-            // Whatever the file says, the part lies within the source.
-            Some(Trim { from, to }) => {
-                let from = from.min(self.length);
-                from..to.min(self.length).max(from)
-            }
+            Some(trim) => trim.within(self.length),
         }
     }
 
@@ -325,6 +345,7 @@ pub struct PlacedClip {
     pub length: Duration,
     /// How loud its sound is.
     pub levels: Levels,
+    pub(crate) measured: Option<Range<Duration>>,
     /// The part of the source that is shown, as points in the clip's content: times from the
     /// start of the source. Trimming changes this.
     pub content: Range<Duration>,
@@ -413,6 +434,13 @@ impl PlacedClip {
         self.speed.film_length(content)
     }
 
+    /// The stretch of the source over which its loudness is evened.
+    pub(crate) fn measured_over(&self) -> Range<Duration> {
+        self.measured
+            .clone()
+            .unwrap_or_else(|| self.content.clone())
+    }
+
     /// The film time just after the clip, where the next one starts.
     pub fn end(&self) -> Duration {
         self.start + self.length
@@ -480,9 +508,21 @@ impl Layout {
         (!clips.is_empty() && items.iter().all(carried)).then_some(clips)
     }
 
+    /// The texts that hang on a comment, and are deleted with it.
+    pub fn texts_of_comment(&self, sound: SoundId) -> Vec<Item> {
+        let texts =
+            (self.texts.iter()).filter(|text| text.with_comment && text.from_sound == Some(sound));
+        texts.map(|text| Item::Text(text.id)).collect()
+    }
+
     /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
-        let texts = self.texts.iter().filter(|text| text.clip == clip);
+        let texts = self.texts.iter().filter(|text| {
+            // A comment's words go where the comment goes, also while they are seen over
+            // another clip.
+            let pin = text.from_sound.and_then(|sound| self.sound(sound)?.clip);
+            text.clip == clip && (!text.with_comment || pin == Some(clip))
+        });
         let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
         let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
         texts
@@ -561,6 +601,7 @@ impl Project {
             movement_stretch: Stretch::default(),
             animation_beyond_us: [0; 2],
             levels: Levels::default(),
+            measured: None,
             look: Look::default(),
             speed: Speed::default(),
             transition: None,
@@ -641,7 +682,7 @@ impl Project {
             .sounds
             .iter_mut()
             .filter_map(|sound| sound.pin.as_mut());
-        let texts = self.texts.iter_mut().map(|text| &mut text.anchor);
+        let texts = self.texts.iter_mut().filter_map(StoredText::anchor_mut);
         texts
             .chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
             .chain(pins)
@@ -656,23 +697,47 @@ impl Project {
             sounds.extend(self.copy_sounds(clip, copy));
         }
         for &(clip, copy) in copies {
-            self.copy_texts(clip, copy, &sounds);
+            self.copy_texts(clip, copy, copies, &sounds);
             self.copy_overlays(clip, copy);
         }
+        self.copy_comment_texts(&sounds);
     }
 
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
-        self.texts.retain(|text| text.anchor.clip() != clip);
+        self.texts
+            .retain(|text| text.anchor().is_none_or(|anchor| anchor.clip() != clip));
         self.overlays
             .retain(|overlay| overlay.anchor.clip() != clip);
-        self.sounds
-            .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
+        let pinned: Vec<SoundId> = (self.sounds.iter())
+            .filter(|sound| sound.pin.is_some_and(|pin| pin.clip() == clip))
+            .map(Sound::id)
+            .collect();
+        for sound in pinned {
+            self.delete_sound(sound);
+        }
     }
 
-    pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
+    /// Switches "even out loudness" for every video; only videos bring sound along.
+    pub(crate) fn even_loudness(&mut self, on: bool) {
+        for clip in &mut self.main_track {
+            if matches!(clip.kind, ClipKind::Video { .. }) {
+                clip.levels.even = on;
+                // Each piece is measured by itself again.
+                clip.measured = None;
+            }
+        }
+    }
+
+    pub(crate) fn set_clip_levels(&mut self, id: ClipId, levels: Levels) -> Option<()> {
         let index = self.index_of(id)?;
-        Some(&mut self.main_track[index].levels)
+        let clip = &mut self.main_track[index];
+        // Switched off or on, it is measured over what it uses.
+        if levels.even != clip.levels.even {
+            clip.measured = None;
+        }
+        clip.levels = levels;
+        Some(())
     }
 
     /// Moves one end of the part that is shown to the point `to` of the content, as far as
@@ -693,6 +758,7 @@ impl Project {
         // The finest the project file holds.
         let to = microsecond(to);
         let mut content = clip.content();
+        let used = content.clone();
         match edge {
             Edge::Start => {
                 let latest = content.end.saturating_sub(shortest).max(content.start);
@@ -702,6 +768,10 @@ impl Project {
                 let earliest = (content.start + shortest).min(content.end);
                 content.end = to.max(earliest).min(clip.length);
             }
+        }
+        // A trimmed piece is measured over what it uses now.
+        if content != used {
+            clip.measured = None;
         }
         clip.show(content);
         Some(())
@@ -746,6 +816,12 @@ impl Project {
             first.show(shown.content.start..point);
             second.show(point..shown.content.end);
         }
+        // Both are measured over what they were measured over together, so that the split
+        // changes no sample, and cutting out a moment leaves no step.
+        if first.levels.even {
+            let together = first.measured.unwrap_or(Trim::of(&shown.content));
+            (first.measured, second.measured) = (Some(together), Some(together));
+        }
         first.transition = None;
         // Both are as loud as before; the fades stay at the outer ends.
         first.levels.fade_out = Duration::ZERO;
@@ -754,6 +830,7 @@ impl Project {
         for anchor in self.anchors_mut() {
             anchor.follow(&split);
         }
+        self.split_speech(&split);
         Some(id)
     }
 
@@ -794,6 +871,8 @@ impl Project {
             [Item::Sound(id)] => {
                 let sound = self.sounds.iter().find(|sound| sound.id() == id)?;
                 copied.sounds.push(sound.clone());
+                let texts = self.texts.iter().filter(|text| text.comment() == Some(id));
+                copied.texts.extend(texts.cloned());
             }
             _ => {
                 let clip = |item: &Item| match *item {
@@ -819,12 +898,18 @@ impl Project {
         let clips = self.main_track.iter().filter(|clip| ids.contains(&clip.id));
         copied.main_track.extend(clips.cloned());
         let goes = |anchor: Anchor| ids.contains(&anchor.clip());
-        let texts = self.texts.iter().filter(|text| goes(text.anchor));
-        copied.texts.extend(texts.cloned());
         let overlays = self.overlays.iter().filter(|o| goes(o.anchor));
         copied.overlays.extend(overlays.cloned());
         let sounds = self.sounds.iter().filter(|s| s.pin.is_some_and(goes));
         copied.sounds.extend(sounds.cloned());
+        let comments: Vec<SoundId> = copied.sounds.iter().map(Sound::id).collect();
+        let texts = self.texts.iter().filter(|text| match text.anchor() {
+            Some(anchor) => goes(anchor),
+            None => text
+                .comment()
+                .is_some_and(|sound| comments.contains(&sound)),
+        });
+        copied.texts.extend(texts.cloned());
         self.note_comments(&mut copied);
         Some(copied)
     }
@@ -876,13 +961,18 @@ impl Project {
                     .find(|(original, _)| *original == anchor.clip());
                 copy.map_or(anchor, |&(_, copy)| anchor.in_copy(copy))
             };
-            self.add_copies(copied, in_copy, at, at_home);
+            self.add_copies(copied, in_copy, &copies, None, at, at_home);
             return Ok(Item::Clip(copies[0].1));
         }
         // What is not a clip is alone, and gets an anchor of its own if it had one.
         let layout = self.layout();
         let pinned = copied.sounds.iter().any(|sound| sound.pin.is_some());
-        let anchor = if !copied.texts.is_empty() || !copied.overlays.is_empty() {
+        // A comment's texts come along with it and need no anchor.
+        let texts = copied.texts.iter().any(|text| {
+            let comment = text.comment();
+            comment.is_none_or(|of| !copied.sounds.iter().any(|sound| sound.id() == of))
+        });
+        let anchor = if texts || !copied.overlays.is_empty() {
             Some(Anchor::seen_at(&layout, at).ok_or(EditError::NoClip)?)
         } else if pinned {
             // As when pinning: past the end there is no clip it could start over.
@@ -893,7 +983,8 @@ impl Project {
         } else {
             None
         };
-        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at, at_home);
+        let anchored = |old| anchor.unwrap_or(old);
+        let added = self.add_copies(copied, anchored, &[], anchor, at, at_home);
         added.ok_or(EditError::Gone)
     }
 
@@ -905,6 +996,8 @@ impl Project {
         &mut self,
         copied: &Project,
         anchored: impl Fn(Anchor) -> Anchor,
+        clips: &[(ClipId, ClipId)],
+        alone: Option<Anchor>,
         at: Duration,
         at_home: bool,
     ) -> Option<Item> {
@@ -925,10 +1018,19 @@ impl Project {
         for text in &copied.texts {
             let id = TextId(self.new_number());
             // Words taken from a sound that came along belong to its copy.
-            let from_sound = text.sound_among(&sounds);
-            let copy = text.renamed(id, anchored(text.anchor), from_sound);
+            let of = text.source_among(&sounds, clips);
+            let anchor = match text.anchor() {
+                Some(old) => Some(anchored(old)),
+                // On the copy of its comment; a text copied by itself gets an anchor.
+                None if matches!(of, Some(SpeechSource::Comment(_))) => None,
+                None => alone,
+            };
+            let copy = text.renamed(id, anchor, of);
+            // What was added is the comment, not the words that came with it.
+            if copy.comment().is_none() {
+                added = Some(Item::Text(id));
+            }
             self.texts.push(copy);
-            added = Some(Item::Text(id));
         }
         for overlay in &copied.overlays {
             let id = OverlayId(self.new_number());
@@ -1107,7 +1209,8 @@ impl Project {
         if clip.is_still() {
             return None;
         }
-        clip.speed = speed;
+        let old = std::mem::replace(&mut clip.speed, speed);
+        self.stretch_speech(id, old, speed);
         Some(())
     }
 
@@ -1195,6 +1298,7 @@ impl Project {
                 movement_stretch: clip.movement_stretch,
                 animation_beyond_us: clip.animation_beyond_us,
                 levels: clip.levels.within(length),
+                measured: clip.measured.map(|over| over.within(clip.length)),
                 look: clip.look,
                 speed: clip.speed,
                 transition,
@@ -1202,14 +1306,12 @@ impl Project {
             layout.length = start + length;
             start = layout.length - transition.map_or(Duration::ZERO, |t| t.length);
         }
-        layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds, &layout);
+        // Older files say that of a comment only in its texts, shown or not.
         for sound in &mut layout.sounds {
-            sound.comment |= layout
-                .texts
-                .iter()
-                .any(|text| text.from_sound == Some(sound.id));
+            sound.comment |= self.is_comment(sound.id);
         }
+        layout.texts = texts::place(&self.texts, &layout);
         layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }
@@ -1221,7 +1323,7 @@ fn longest(before: Duration, after: Duration) -> Duration {
 }
 
 /// Left out of the project file.
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 

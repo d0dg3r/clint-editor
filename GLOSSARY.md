@@ -57,7 +57,7 @@ A video or image that lies above the main track, for example picture-in-picture 
 _Avoid_: PiP, second video track
 
 **Text**:
-Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well.
+Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well; those whose speech is trimmed away are not seen until it is trimmed out again. One taken from a spoken comment belongs to that comment instead of a clip: it appears when its words are heard. One of them can lend its look to all the others from speech; the project keeps that look for those recognised later.
 _Avoid_: Caption, subtitle
 
 **Sound**:
@@ -68,8 +68,20 @@ _Avoid_: Music (as the general term), soundtrack, audio clip
 How a text, or the words of a title card, appear: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set. The parts of a split title card go on with the one animation, which appears at the start of the first and leaves at the end of the last.
 _Avoid_: Effect (which changes the picture of a clip), motion
 
+**Even out loudness**:
+A switch of a video or sound: it is heard about as loud as everything else that has the switch, measured over the part of the recording that is used; the two halves of a split stay as loud as they were together. The volume applies on top. A very faint recording and a steady sound such as noise are not made louder. German: "Lautstärke angleichen".
+_Avoid_: Normalize, auto volume
+
+**Quieter during speech**:
+A switch of a sound that is not a comment: it is lowered while a clip, an overlay or a comment is heard speaking over it, and comes back afterwards. What is loud enough counts as speech, however it sounds. The volume and fades still apply. German: "Leiser beim Sprechen".
+_Avoid_: Ducking, auto volume
+
+**Reduce noise**:
+A setting of a video or sound, off, light or strong: steady noise such as wind, hum and fans is taken out of the recording. A steady narrow tone below 400 Hz counts as hum. German: "Rauschen verringern".
+_Avoid_: Denoise, noise gate, filter
+
 **Anchor clip**:
-The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
+The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it. A text taken from a spoken comment has none of its own: it belongs to the comment.
 _Avoid_: Parent clip
 
 **Log**:

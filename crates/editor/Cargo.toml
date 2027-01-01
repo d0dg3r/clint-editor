@@ -12,6 +12,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 pollster = "0.4"
 sha2 = "0.10"
+# The frequencies of the sound, to reduce its noise. MIT or Apache-2.0.
+rustfft = "6"
 # Compares versions of Clint itself.
 semver = "1"
 # Characters as people see them, for text that is typed.

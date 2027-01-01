@@ -28,6 +28,18 @@ error_no_microphone:
 error_microphone_refused:
   en: Clint is not allowed to use the microphone. Allow it in the system settings, then try again.
   de: Clint darf das Mikrofon nicht nutzen. Erlaube es in den Systemeinstellungen und versuch es erneut.
+error_not_speech:
+  en: This text was typed. Only the look of a text from speech can be used for the others.
+  de: Dieser Text wurde getippt. Nur das Aussehen eines Textes aus Sprache kann für die anderen übernommen werden.
+recognised_texts:
+  en: All recognised texts
+  de: Alle erkannten Texte
+use_speech_look:
+  en: Use this look for all
+  de: Dieses Aussehen für alle
+use_speech_look_hint:
+  en: "Changes the other recognised texts (%{count}); words and times stay. Texts recognised later look like this too."
+  de: "Ändert die anderen erkannten Texte (%{count}); Wörter und Zeiten bleiben. Später erkannte Texte sehen auch so aus."
 error_silent:
   en: The recording is silent. Nothing was added to the film.
   de: Die Aufnahme ist still. Es wurde nichts zum Film hinzugefügt.
@@ -49,6 +61,39 @@ recognise_again:
 recognise_again_hint:
   en: The texts of this comment are replaced, even if they were edited.
   de: Die Texte dieses Kommentars werden ersetzt, auch wenn sie geändert wurden.
+error_no_whisper_clip:
+  en: The speech recognition program is missing. The film stays as it is.
+  de: Das Programm für die Spracherkennung fehlt. Der Film bleibt, wie er ist.
+error_recognition_clip:
+  en: The words could not be written as texts. The film stays as it is.
+  de: Die Wörter konnten nicht als Texte geschrieben werden. Der Film bleibt, wie er ist.
+error_whisper_download_clip:
+  en: The speech model could not be downloaded. The film stays as it is.
+  de: Das Sprachmodell konnte nicht geladen werden. Der Film bleibt, wie er ist.
+error_whisper_model_clip:
+  en: The speech model failed its check. The film stays as it is.
+  de: Das Sprachmodell hat die Prüfung nicht bestanden. Der Film bleibt, wie er ist.
+error_no_speech:
+  en: No speech was found. The film stays as it is.
+  de: Es wurde keine Sprache gefunden. Der Film bleibt, wie er ist.
+error_speech_cancelled:
+  en: Writing the speech was cancelled. The film stays as it is.
+  de: Das Schreiben der Sprache wurde abgebrochen. Der Film bleibt, wie er ist.
+error_speech_under_way:
+  en: Speech is already being written as texts. Ask again when that is done.
+  de: Es wird bereits Sprache als Texte geschrieben. Frag erneut, wenn das fertig ist.
+write_speech:
+  en: Write speech as texts
+  de: Sprache als Texte schreiben
+recognise_again_clip_hint:
+  en: "Texts written from this clip (%{count}) are replaced, even if they were edited. Undo brings them back."
+  de: "Die Texte aus diesem Clip (%{count}) werden ersetzt, auch wenn sie geändert wurden. Rückgängig holt sie zurück."
+speech_listening:
+  en: Listening to the speech…
+  de: Die Sprache wird angehört …
+speech_model:
+  en: Downloading the speech model, once…
+  de: Das Sprachmodell wird einmalig geladen …
 clip_binding:
   en: Clip
   de: Clip
@@ -61,12 +106,57 @@ pin_hint:
 pin_past_end:
   en: This sound starts after the end of the film, where there is no clip.
   de: Dieser Ton beginnt nach dem Filmende, wo es keinen Clip gibt.
+even_loudness:
+  en: Even out loudness
+  de: Lautstärke angleichen
+even_all_clips:
+  en: Even out loudness of all clips
+  de: Lautstärke aller Clips angleichen
+even_hint:
+  en: Makes this about as loud as everything else that is evened. The volume still applies on top.
+  de: Macht dies etwa so laut wie alles andere Angeglichene. Die Lautstärke wirkt zusätzlich.
+even_measuring:
+  en: Measuring the loudness … Until then it sounds as recorded.
+  de: Lautstärke wird gemessen … Bis dahin klingt es wie aufgenommen.
+even_held_back:
+  en: A loud moment in it keeps this quieter than the others.
+  de: Eine laute Stelle darin lässt dies leiser als das andere bleiben.
+even_too_quiet:
+  en: It was recorded very quietly, so this stays quieter than the others.
+  de: Es wurde sehr leise aufgenommen, darum bleibt dies leiser als das andere.
+even_too_quiet_raise:
+  en: It was recorded very quietly, so this stays quieter than the others. A higher volume brings it closer.
+  de: Es wurde sehr leise aufgenommen, darum bleibt dies leiser als das andere. Mehr Lautstärke bringt es näher heran.
+quieter_during_speech:
+  en: Quieter during speech
+  de: Leiser beim Sprechen
+quieter_hint:
+  en: Lowers this while a clip, an overlay or a spoken comment is heard speaking, not for other sounds. Loud noises in those count as well.
+  de: Senkt dies ab, solange ein Clip, ein Overlay oder ein gesprochener Kommentar spricht, nicht für andere Töne. Auch laute Geräusche darin zählen.
+quieter_measuring:
+  en: Listening for speech … Until then it is lowered only where that is known.
+  de: Sprache wird gesucht … Bis dahin wird nur abgesenkt, wo sie schon bekannt ist.
 volume:
   en: Volume
   de: Lautstärke
 percent:
   en: "%{number} %"
   de: "%{number} %"
+reduce_noise:
+  en: Reduce noise
+  de: Rauschen verringern
+noise_hint:
+  en: For speech and scenes. Not for music, whose bass would be taken for hum.
+  de: Für Sprache und Szenen. Nicht für Musik, deren Bässe als Brummen gelten würden.
+noise_off:
+  en: "Off"
+  de: Aus
+noise_light:
+  en: Light
+  de: Leicht
+noise_strong:
+  en: Strong
+  de: Stark
 fade_in:
   en: Fade in
   de: Einblenden
@@ -142,6 +232,9 @@ error_dialog:
 error_sound:
   en: "The sound of \"%{file}\" cannot be read. Check that its drive is still connected, then try again."
   de: "Der Ton von „%{file}“ kann nicht gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
+error_loudness:
+  en: "The loudness of \"%{file}\" cannot be measured. Check that the file is still there and plays, or switch off \"Even out loudness\" and \"Quieter during speech\" where it is used, then try again."
+  de: "Die Lautstärke von „%{file}“ kann nicht gemessen werden. Prüfe, ob die Datei noch da ist und abspielt, oder schalte „Lautstärke angleichen“ und „Leiser beim Sprechen“ dort aus, wo sie verwendet wird, und versuch es erneut."
 error_no_sound:
   en: There is no sound output. The film plays without sound.
   de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.
@@ -298,6 +391,9 @@ deleted_with_one:
 deleted_with_many:
   en: "Clip and %{count} attached items deleted."
   de: "Clip und %{count} angeheftete Elemente gelöscht."
+deleted_with_texts:
+  en: "Comment deleted with its texts: %{count}."
+  de: "Kommentar samt Texten gelöscht: %{count}."
 deleted_several:
   en: "%{count} items deleted."
   de: "%{count} Elemente gelöscht."
@@ -313,6 +409,9 @@ error_no_clip:
 export_film:
   en: Export film
   de: Film exportieren
+export_measuring:
+  en: Measuring the loudness …
+  de: Lautstärke wird gemessen …
 exporting:
   en: "Exporting \"%{file}\" …"
   de: "„%{file}“ wird exportiert …"
@@ -733,6 +832,21 @@ mcp_want_add_comment_at_playhead:
 mcp_want_recognise_comment:
   en: "Write the words of %{what} as texts."
   de: "%{what} als Texte schreiben."
+mcp_want_recognise_clip:
+  en: "%{what}: write its speech as texts."
+  de: "%{what}: die Sprache als Texte schreiben."
+mcp_want_speech_look:
+  en: "%{what}: use its look for all recognised texts, also for those recognised later."
+  de: "%{what}: sein Aussehen für alle erkannten Texte übernehmen, auch für später erkannte."
+mcp_speech_look_for:
+  en: "Other recognised texts: %{count}."
+  de: "Andere erkannte Texte: %{count}."
+mcp_texts_too:
+  en: "Texts deleted with it: %{count}"
+  de: "Texte, die mitgelöscht werden: %{count}"
+mcp_replaced:
+  en: "Texts from this clip that are replaced: %{count}."
+  de: "Ersetzte Texte aus diesem Clip: %{count}."
 mcp_want_title_card:
   en: "Add the title card \"%{words}\" at %{time}."
   de: "Die Titelkarte «%{words}» bei %{time} hinzufügen."
@@ -868,6 +982,21 @@ mcp_size:
 mcp_place:
   en: "Position"
   de: "Position"
+mcp_on_value:
+  en: "on"
+  de: "ein"
+mcp_off_value:
+  en: "off"
+  de: "aus"
+mcp_want_even_all:
+  en: "Even out the loudness of all clips."
+  de: "Die Lautstärke aller Clips angleichen."
+mcp_want_uneven_all:
+  en: "Leave the loudness of all clips as recorded."
+  de: "Die Lautstärke aller Clips wie aufgenommen lassen."
+mcp_quieter_only_sounds:
+  en: "Only a sound that is not a comment can be quieter during speech."
+  de: "Leiser beim Sprechen kann nur ein Ton, der kein Kommentar ist."
 mcp_percent:
   en: "%{number} %"
   de: "%{number} %"
@@ -884,11 +1013,11 @@ mcp_as_the_style:
   en: "as the style has it"
   de: "wie im Stil"
 mcp_tool_read_project:
-  en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
-  de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
+  en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. A text with `from_speech` was written from speech, of the comment `from_sound` or of the clip `from_clip`. One with `with_comment` belongs to the comment `from_sound` and not to `clip`, and is moved, copied and deleted with that. `volume` is in percent, 0 is muted. Does not change the film.
+  de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ein Text mit `from_speech` wurde aus Sprache geschrieben, aus dem Kommentar `from_sound` oder dem Clip `from_clip`. Einer mit `with_comment` gehört zum Kommentar `from_sound` und nicht zu `clip` und wird mit diesem verschoben, kopiert und gelöscht. `volume` ist in Prozent, 0 ist stumm. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `recognise_clip` with `clip` writes the speech in the used part of a video as texts at the lower edge and replaces those written from that clip before; the answer comes when the listening has ended. `use_look_for_speech` with `text`, one with `from_speech`, gives all texts from speech its style, colours, font, size, place, opacity, fades and animation and keeps them for those recognised later; words and times stay. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes. `even_loudness` with `even_loudness` (true or false) brings all videos to the same loudness or leaves them as recorded; `set_levels` takes `even_loudness` for one clip or sound. `set_levels` with `item` (clip or sound) and `id` also takes `volume` in percent and `noise` (off, light or strong), which takes steady noise such as wind, hum and fans out of the recording. `set_levels` also takes `quieter_during_speech` (true or false) for a sound that is not a comment; it is lowered while a clip, overlay or comment is heard speaking.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `recognise_clip` mit `clip` schreibt die Sprache im verwendeten Teil eines Videos als Texte an den unteren Rand und ersetzt die, die vorher aus diesem Clip geschrieben wurden; die Antwort kommt, wenn das Anhören fertig ist. `use_look_for_speech` mit `text`, einem mit `from_speech`, gibt allen Texten aus Sprache dessen Stil, Farben, Schrift, Größe, Platz, Deckkraft, Blenden und Animation und behält sie für später erkannte; Wörter und Zeiten bleiben. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert. `even_loudness` mit `even_loudness` (true oder false) bringt alle Videos auf gleiche Lautstärke oder lässt sie wie aufgenommen; `set_levels` nimmt `even_loudness` für einen Clip oder Ton. `set_levels` mit `item` (clip oder sound) und `id` nimmt auch `volume` in Prozent und `noise` (off, light oder strong); das nimmt gleichmäßige Störungen wie Wind, Brummen und Lüfter aus der Aufnahme. `set_levels` nimmt auch `quieter_during_speech` (true oder false) für einen Ton, der kein Kommentar ist; er wird abgesenkt, solange ein Clip, Overlay oder Kommentar spricht.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
@@ -1108,9 +1237,15 @@ mcp_is_title_card:
 mcp_levels_of:
   en: "`set_levels` changes only clips and sounds."
   de: "`set_levels` ändert nur Clips und Töne."
+mcp_unknown_noise:
+  en: "Noise is reduced `off`, `light` or `strong`."
+  de: "Rauschen wird `off`, `light` oder `strong` verringert."
 mcp_last_clip:
   en: "The last clip has no transition: no clip follows it."
   de: "Der letzte Clip hat keinen Übergang: Auf ihn folgt kein Clip."
+mcp_clip_has_no_sound:
+  en: This video has no sound.
+  de: Dieses Video hat keinen Ton.
 mcp_not_a_comment:
   en: "This sound is not a spoken comment."
   de: "Dieser Ton ist kein gesprochener Kommentar."

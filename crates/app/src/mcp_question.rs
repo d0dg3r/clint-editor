@@ -44,6 +44,21 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 what = sound_at(before, *sound)
             )
         }
+        Edit::RecogniseClip { clip } => {
+            let sentence = t!("mcp_want_recognise_clip", what = clip_at(before, *clip));
+            let written = (before.texts.iter())
+                .filter(|text| text.from_clip == Some(*clip))
+                .count();
+            match written {
+                0 => sentence,
+                count => with(
+                    sentence,
+                    vec![t!("mcp_replaced", count = count).into_owned()],
+                ),
+            }
+        }
+        // No request names it: it is what the window does when listening ends.
+        Edit::WriteSpeech(_) => Default::default(),
         Edit::InsertTitleCard { playhead, card } => {
             let sentence = t!(
                 "mcp_want_title_card",
@@ -82,6 +97,16 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
             }
             with(change(text_at(before, *text)), changes)
         }
+        Edit::UseLookForSpeech { text } => {
+            let sentence = t!("mcp_want_speech_look", what = text_at(before, *text));
+            let others = (before.texts.iter())
+                .filter(|other| other.from_speech && other.id != *text)
+                .count();
+            with(
+                sentence,
+                vec![t!("mcp_speech_look_for", count = others).into_owned()],
+            )
+        }
         Edit::MoveText { text, to } => moved(text_at(before, *text), *to),
         Edit::MoveOverlay { overlay, to } => moved(overlay_at(before, *overlay), *to),
         Edit::MoveSound { sound, to } => moved(sound_at(before, *sound), *to),
@@ -109,7 +134,18 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
         ),
         Edit::Delete(items) => match items[..] {
             [item, ..] if named_once(items) == 1 => {
-                t!("mcp_want_delete", what = item_at(before, item))
+                let sentence = t!("mcp_want_delete", what = item_at(before, item));
+                let texts = match item {
+                    Item::Sound(id) => before.texts_of_comment(id).len(),
+                    _ => 0,
+                };
+                match texts {
+                    0 => sentence,
+                    count => with(
+                        sentence,
+                        vec![t!("mcp_texts_too", count = count).into_owned()],
+                    ),
+                }
             }
             _ => t!("mcp_want_delete_several", count = named_once(items)),
         },
@@ -171,12 +207,36 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
         },
         Edit::MoveClips { clips, to } => return move_question(before, clips, *to),
         Edit::SetLevels { item, levels } => {
-            let volume = t!("mcp_percent", number = levels.volume);
-            with(
-                change(item_at(before, *item)),
-                vec![value(t!("volume"), volume)],
-            )
+            let now = match item {
+                Item::Clip(id) => before.clip(*id).map(|clip| clip.levels),
+                Item::Sound(id) => before.sound(*id).map(|sound| sound.levels),
+                _ => None,
+            };
+            let now = now.unwrap_or_default();
+            let mut changes = Vec::new();
+            if now.volume != levels.volume {
+                let volume = t!("mcp_percent", number = levels.volume);
+                changes.push(value(t!("volume"), volume));
+            }
+            let switched = |on| match on {
+                true => t!("mcp_on_value"),
+                false => t!("mcp_off_value"),
+            };
+            if now.even != levels.even {
+                changes.push(value(t!("even_loudness"), switched(levels.even)));
+            }
+            if now.quieter_during_speech != levels.quieter_during_speech {
+                let said = switched(levels.quieter_during_speech);
+                changes.push(value(t!("quieter_during_speech"), said));
+            }
+            if now.noise != levels.noise {
+                let said = messages::noise_name(levels.noise);
+                changes.push(value(t!("reduce_noise"), said));
+            }
+            with(change(item_at(before, *item)), changes)
         }
+        Edit::EvenLoudness { on: true } => t!("mcp_want_even_all"),
+        Edit::EvenLoudness { on: false } => t!("mcp_want_uneven_all"),
         Edit::SetEffect { clip, effect } => {
             let effect = messages::effect_name(*effect);
             with(

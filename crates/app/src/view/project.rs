@@ -5,7 +5,7 @@ use super::strip::kind_name;
 use super::{Action, MainView, about};
 use crate::command_line::EXTENSION;
 use crate::messages;
-use editor::RecentProject;
+use editor::{ClipKind, Edit, RecentProject};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _};
@@ -163,6 +163,10 @@ impl MainView {
             .map(|project| (recent_label(project), project.path.clone()))
             .collect();
         let new_versions = self.updates.wanted();
+        let videos =
+            (self.layout.clips.iter()).filter(|clip| matches!(clip.kind, ClipKind::Video { .. }));
+        let has_videos = videos.clone().next().is_some();
+        let all_even = has_videos && videos.clone().all(|clip| clip.levels.even);
         let view = cx.entity();
         let menu = Button::new("project")
             .ghost()
@@ -204,6 +208,15 @@ impl MainView {
                             .on_click(open),
                     )
                 });
+                let even = window.listener_for(&view, move |this, _, window, cx| {
+                    this.apply(Edit::EvenLoudness { on: !all_even }, window, cx)
+                });
+                let menu = menu.separator().item(
+                    item(t!("even_all_clips"))
+                        .checked(all_even)
+                        .disabled(!idle || !has_videos)
+                        .on_click(even),
+                );
                 let mcp =
                     window.listener_for(&view, |this, _, window, cx| this.toggle_mcp(window, cx));
                 let mcp_label = if mcp_on { t!("mcp_off") } else { t!("mcp_on") };

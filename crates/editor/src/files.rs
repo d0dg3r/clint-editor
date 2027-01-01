@@ -12,6 +12,8 @@ use crate::recent::{self, draft, is_draft};
 use crate::{Editor, SaveState};
 use std::path::{Path, PathBuf, absolute};
 
+/// The folder in the data folder that keeps the measured loudness of sources.
+const LOUDNESS: &str = "loudness";
 const LAST: &str = "last-project";
 
 /// Why a project was not opened or saved. No file was changed.
@@ -85,6 +87,7 @@ impl Editor {
     pub fn resume(&mut self, data_folder: &Path) -> Result<(), ProjectError> {
         let folder = absolute(data_folder).unwrap_or(data_folder.to_owned());
         self.data_folder = Some(folder.clone());
+        self.machine.loudness.keep_in(folder.join(LOUDNESS));
         let last = std::fs::read_to_string(folder.join(LAST)).ok();
         let last = last.map_or_else(|| draft(&folder, 1), |last| folder.join(last));
         let opened = self.load(&last);
@@ -102,6 +105,7 @@ impl Editor {
     pub fn start_anew(&mut self, data_folder: &Path) {
         let folder = absolute(data_folder).unwrap_or(data_folder.to_owned());
         self.data_folder = Some(folder.clone());
+        self.machine.loudness.keep_in(folder.join(LOUDNESS));
         if let Ok(last) = std::fs::read_to_string(folder.join(LAST)) {
             let last = folder.join(last);
             if !is_draft(&folder, &last) {
@@ -368,6 +372,7 @@ impl Editor {
         self.find_sources();
         // Drops the decoders of the project that is left.
         self.project_number += 1;
+        self.splits.clear();
         self.pictures.set_film(self.film());
         self.saver.set_failed(false);
     }

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 /// A tone of `seconds`.
 fn tone(path: PathBuf, seconds: u32) -> PathBuf {
-    let source = format!("sine=frequency=500:duration={seconds}");
+    // A tone that comes and goes like syllables, which stands out as speech does.
+    let source =
+        format!("aevalsrc='0.5*sin(2*PI*500*t)*(0.55+0.45*sin(2*PI*4*t))':s=48000:d={seconds}");
     let status = common::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
         .arg(&path)
@@ -103,6 +105,8 @@ fn a_copy_has_the_settings_of_its_clip() {
         volume: 40,
         fade_in: ms(100),
         fade_out: ms(200),
+        even: true,
+        ..Levels::default()
     };
     for edit in [
         Edit::Trim {
@@ -329,7 +333,7 @@ mod comments {
     /// The comment was let go of and stays the only one, so its new texts must not take the
     /// place of the copied ones.
     #[test]
-    fn texts_copied_without_their_comment_belong_to_none() {
+    fn a_clip_copied_without_its_comment_gets_none_of_its_texts() {
         let dir = common::folder("duplicate_comment_unpinned");
         let (mut editor, first, original) = commented(&dir);
         editor
@@ -344,7 +348,8 @@ mod comments {
         let layout = editor.layout();
         assert_eq!(layout.sounds.len(), 1);
         let copies = layout.texts.iter().filter(|text| text.clip == copy);
-        let from: Vec<_> = copies.map(|text| text.from_sound).collect();
-        assert_eq!(from, [None, None]);
+        // They hang on the comment, which was not copied, and not on the clip.
+        assert_eq!(copies.count(), 0);
+        assert_eq!(layout.texts.len(), 2);
     }
 }

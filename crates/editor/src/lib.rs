@@ -14,6 +14,7 @@ mod history;
 mod import;
 mod log;
 mod look;
+mod loudness;
 mod media;
 mod mix;
 mod movement;
@@ -22,6 +23,7 @@ mod playback;
 mod project;
 mod project_file;
 mod quality;
+mod quieter;
 mod recent;
 mod recordings;
 mod render;
@@ -30,6 +32,9 @@ mod saver;
 mod shown_part;
 mod snap;
 mod sounds;
+mod speech_lines;
+mod speech_look;
+mod speech_times;
 mod speed;
 mod text;
 mod texts;
@@ -48,6 +53,7 @@ pub use framing::{AspectRatio, Borders};
 pub use import::Added;
 pub use log::{fault, report, start_log};
 pub use look::{Adjustments, Effect, Look};
+pub use loudness::Measuring;
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
@@ -66,7 +72,7 @@ pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
 pub use shown_part::ShownPart;
-pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use sounds::{LOUDEST, Levels, NoiseReduction, PlacedSound};
 pub use speed::Speed;
 pub use text::{Background, Colours, FontSample, FontSamples, TextFont, TextStyle};
 pub use texts::{PlacedText, TEXT_SCALE, Text};
@@ -74,7 +80,7 @@ pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use update::{Release, Updates};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
-pub use whisper::RecognitionError;
+pub use whisper::{Heard, RecognitionError, SpeechJob, SpeechProgress, SpeechSource};
 
 use claim::Claim;
 use film::Machine;
@@ -109,6 +115,12 @@ pub enum Edit {
     /// Runs recognition on a comment sound. The texts of that recognition are replaced.
     /// An ordinary sound is left as it is. Failure leaves the previous texts.
     RecogniseComment { sound: SoundId },
+    /// Writes what is said in the used part of a video clip as texts at the lower edge.
+    /// The texts written from this clip's speech before are replaced.
+    RecogniseClip { clip: ClipId },
+    /// Writes what a `SpeechJob` heard, which is the second half of both edits above for
+    /// whoever lets the listening run on another thread.
+    WriteSpeech(Box<Heard>),
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
     /// lets it keep its film time again. Neither moves the sound.
     PinSound { sound: SoundId, pinned: bool },
@@ -124,6 +136,9 @@ pub enum Edit {
     },
     /// Sets how loud a clip or a sound is.
     SetLevels { item: Item, levels: Levels },
+    /// Brings all videos on the main track to the same loudness, or leaves each as it was
+    /// recorded again. One clip or sound is switched by `SetLevels`.
+    EvenLoudness { on: bool },
     /// Puts a title card behind the clip shown at the playhead, at the end if there is
     /// none. It is shown for three seconds.
     InsertTitleCard { playhead: Duration, card: TitleCard },
@@ -133,6 +148,10 @@ pub enum Edit {
     AddText { at: Duration, text: Text },
     /// Gives a text other words, another look or colours, place or length.
     SetText { text: TextId, to: Text },
+    /// Gives every text from speech, of clips and comments, the look of this one, which has
+    /// to be one of them: style, colours, font, size, place, opacity, fades and animation.
+    /// Words, start and length stay. Texts recognised later take the look as well.
+    UseLookForSpeech { text: TextId },
     /// Lets a text start at another film time. It belongs to the clip there afterwards.
     MoveText { text: TextId, to: Duration },
     /// Lays a video or image over the film from a film time on. It belongs to the clip
@@ -267,6 +286,8 @@ pub enum EditError {
     NoClip,
     /// The file has no audible sound, so it cannot be a spoken comment.
     Silent,
+    /// The text was typed, so its look is not one for the texts from speech.
+    NotSpeech,
 }
 
 impl std::fmt::Display for EditError {
@@ -283,6 +304,7 @@ impl std::fmt::Display for EditError {
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
             EditError::NoClip => write!(f, "there is no clip"),
             EditError::Silent => write!(f, "the recording is silent"),
+            EditError::NotSpeech => write!(f, "the text is not from speech"),
         }
     }
 }
@@ -322,6 +344,11 @@ impl std::fmt::Display for PictureError {
 
 impl std::error::Error for PictureError {}
 
+/// Whether the file has a sound at all, so that speech can be looked for in it.
+pub fn has_sound(path: &Path) -> bool {
+    Audio::open(path).is_some()
+}
+
 /// Below this the recording is treated as silence.
 const SILENT: f32 = 1e-4;
 
@@ -355,6 +382,9 @@ pub struct Editor {
     copied: Option<Project>,
     /// The `project_number` it was taken from.
     copied_from: u64,
+    /// The clips cut in two since the project was opened, as first and second part:
+    /// words that were listened to before a split belong to both.
+    splits: Vec<(ClipId, ClipId)>,
     history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
@@ -403,11 +433,14 @@ impl Editor {
             renderer: Arc::new(Renderer::new()?),
             devices: Mutex::new(Devices::default()),
             photos: Arc::default(),
+            loudness: Default::default(),
             decoding,
         });
         let nothing = Film {
             layout: Arc::default(),
             missing: Arc::default(),
+            gains: Arc::default(),
+            lowering: Arc::default(),
             project_number: 0,
             machine: machine.clone(),
         };
@@ -419,6 +452,7 @@ impl Editor {
             project: Project::default(),
             copied: None,
             copied_from: 0,
+            splits: Vec::new(),
             history: History::default(),
             file: None,
             data_folder: None,
@@ -502,6 +536,8 @@ impl Editor {
             | Edit::AddComment { .. }
             | Edit::AddOverlay { .. }
             | Edit::RecogniseComment { .. }
+            | Edit::RecogniseClip { .. }
+            | Edit::WriteSpeech(_)
             | Edit::Relocate { .. } => Ok(Outcome::Unknown),
             // Both would keep a recording of what they paste.
             Edit::Paste { at } => match &self.copied {
@@ -641,6 +677,10 @@ impl Editor {
                 self.project.set_text(text, to).ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::UseLookForSpeech { text } => {
+                self.use_look_for_speech(text)?;
+                Ok(None)
+            }
             Edit::MoveText { text, to } => {
                 self.project.move_text(text, to).ok_or(EditError::Gone)?;
                 Ok(None)
@@ -713,8 +753,22 @@ impl Editor {
                 self.recognition_problem = None;
                 self.layout().sound(sound).ok_or(EditError::Gone)?;
                 if self.project.is_comment(sound) {
-                    self.recognise_comment(sound);
+                    self.recognise(SpeechSource::Comment(sound))?;
                 }
+                Ok(None)
+            }
+            Edit::RecogniseClip { clip } => {
+                self.recognition_problem = None;
+                let layout = self.layout();
+                let found = layout.clip(clip).ok_or(EditError::Gone)?;
+                if matches!(found.kind, ClipKind::Video { .. }) {
+                    self.recognise(SpeechSource::Clip(clip))?;
+                }
+                Ok(None)
+            }
+            Edit::WriteSpeech(heard) => {
+                self.recognition_problem = None;
+                self.write_speech(&heard)?;
                 Ok(None)
             }
             Edit::SetTransition { clip, transition } => {
@@ -745,6 +799,10 @@ impl Editor {
                     .ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::EvenLoudness { on } => {
+                self.project.even_loudness(on);
+                Ok(None)
+            }
             Edit::Trim { clip, edge, to } => {
                 self.project
                     .trim_clip(clip, edge, to)
@@ -752,7 +810,9 @@ impl Editor {
                 Ok(None)
             }
             Edit::Split { at } => {
+                let first = self.project.layout().clip_at(at).map(|clip| clip.id);
                 let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
+                self.splits.extend(first.map(|first| (first, id)));
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Duplicate { clips } => {
@@ -819,8 +879,13 @@ impl Editor {
     }
 
     fn delete(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
-        // What goes with a clip has to go before it, or it would be gone already.
-        items.sort_by_key(|item| matches!(item, Item::Clip(_)));
+        // What goes with a sound or a clip has to go before it, or it would be gone
+        // already.
+        items.sort_by_key(|item| match item {
+            Item::Clip(_) => 2,
+            Item::Sound(_) => 1,
+            _ => 0,
+        });
         let mut seen = HashSet::new();
         items.retain(|item| seen.insert(*item));
         let before = self.project.clone();
@@ -1020,6 +1085,13 @@ impl Editor {
         self.machine.renderer.text_area(&text.setting(), size)
     }
 
+    /// How the measuring of loudness goes, which `film` starts where it is needed.
+    pub fn loudness(&self) -> Measuring {
+        Measuring {
+            measurements: self.machine.loudness.clone(),
+        }
+    }
+
     /// A maker of the loudness curves of sounds, to be used on another thread.
     pub fn waveforms(&self) -> Waveforms {
         Waveforms::default()
@@ -1029,14 +1101,21 @@ impl Editor {
         self.project.layout()
     }
 
-    /// The film as it is now, to play or export it.
+    /// The film as it is now, to play or export it. A loudness that is not known yet is
+    /// measured meanwhile, see `loudness`; a film taken afterwards sounds evened.
     pub fn film(&self) -> Film {
+        let layout = self.project.layout();
+        let missing = self.missing().into_iter().collect();
+        let gains = self.machine.loudness.gains(&layout, &missing);
         Film {
-            layout: Arc::new(self.project.layout()),
-            missing: Arc::new(self.missing().into_iter().collect()),
+            layout: Arc::new(layout),
+            missing: Arc::new(missing),
+            gains: Arc::new(gains),
+            lowering: Default::default(),
             project_number: self.project_number,
             machine: self.machine.clone(),
         }
+        .lowered()
     }
 
     /// The film as it is now with a cut wherever it has a transition: what the preview

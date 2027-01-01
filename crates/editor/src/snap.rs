@@ -14,7 +14,11 @@ impl Layout {
     pub fn snap_times(&self, dragged: Option<Item>, playhead: Option<Duration>) -> Vec<Duration> {
         let clips = self.clips.iter();
         let clips = clips.map(|c| (Item::Clip(c.id), c.start, c.end()));
-        let texts = self.texts.iter();
+        // A comment takes its words along.
+        let texts = self
+            .texts
+            .iter()
+            .filter(|text| !(text.with_comment && text.from_sound.map(Item::Sound) == dragged));
         let texts = texts.map(|t| (Item::Text(t.id), t.start, t.end()));
         let overlays = self.overlays.iter();
         let overlays = overlays.map(|o| (Item::Overlay(o.id), o.start, o.end()));

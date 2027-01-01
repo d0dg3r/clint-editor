@@ -254,8 +254,8 @@ fn the_sound_of_both_clips_blends() {
         assert_eq!(film.samples(), 3 * u64::from(SAMPLE_RATE));
         let mut samples = vec![0.0; film.samples() as usize * CHANNELS];
         film.sound().read(0, &mut samples).unwrap();
-        // The mono tone is spread over both sides.
-        let tone = 0.5 * std::f32::consts::FRAC_1_SQRT_2;
+        // The mono tone keeps its level on both sides.
+        let tone = 0.5;
         [500, 1250, 1500, 1750, 2500].map(|middle| {
             let at = |time: usize| time * SAMPLE_RATE as usize / 1000 * CHANNELS;
             (peak(&samples[at(middle - 50)..at(middle + 50)]) / tone * 100.0) as i32

@@ -12,7 +12,9 @@ use std::path::{Path, PathBuf};
 
 /// A tone of `seconds`.
 fn tone(path: PathBuf, seconds: u32) -> PathBuf {
-    let source = format!("sine=frequency=500:duration={seconds}");
+    // A tone that comes and goes like syllables, which stands out as speech does.
+    let source =
+        format!("aevalsrc='0.5*sin(2*PI*500*t)*(0.55+0.45*sin(2*PI*4*t))':s=48000:d={seconds}");
     let status = common::tool("ffmpeg")
         .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
         .arg(&path)
@@ -532,7 +534,7 @@ mod comments {
     }
 
     #[test]
-    fn a_comment_copied_alone_leaves_its_texts_and_is_recognised_apart() {
+    fn a_comment_copied_alone_takes_its_texts_and_is_recognised_apart() {
         let dir = common::folder("copy_comment");
         let (mut editor, first, second) = two_cards();
         let original = comment(&mut editor, &dir);
@@ -541,7 +543,7 @@ mod comments {
         let Item::Sound(pasted) = paste(&mut editor, 3500) else {
             panic!("not a sound");
         };
-        assert_eq!(editor.layout().texts.len(), 2);
+        assert_eq!(editor.layout().texts.len(), 4);
         editor
             .apply(Edit::RecogniseComment { sound: pasted })
             .unwrap();
@@ -651,9 +653,9 @@ mod comments {
         texts.iter().map(|text| text.from_sound).collect()
     }
 
-    /// Cutting is copying and deleting. The texts stay in the film meanwhile.
+    /// Cutting is copying and deleting. The texts go with the comment.
     #[test]
-    fn a_cut_comment_takes_its_texts_over_when_it_is_pasted_first() {
+    fn a_cut_comment_takes_its_texts_with_it() {
         let dir = common::folder("cut_comment");
         let (mut editor, _, _) = two_cards();
         let original = comment(&mut editor, &dir);
@@ -668,20 +670,21 @@ mod comments {
 
         assert_eq!(linked_to(&editor), [Some(pasted), Some(pasted)]);
         assert!(editor.undo());
-        assert_eq!(linked_to(&editor), [Some(original), Some(original)]);
+        assert_eq!(linked_to(&editor), []);
         assert!(editor.redo());
 
         // A further paste is a sound of its own.
         let Item::Sound(further) = paste(&mut editor, 3500) else {
             panic!("not a sound");
         };
-        assert_eq!(linked_to(&editor), [Some(pasted), Some(pasted)]);
         assert_ne!(further, pasted);
+        let of = [pasted, pasted, further, further].map(Some);
+        assert_eq!(linked_to(&editor), of);
 
         editor
             .apply(Edit::RecogniseComment { sound: pasted })
             .unwrap();
-        assert_eq!(editor.layout().texts.len(), 2);
+        assert_eq!(editor.layout().texts.len(), 4);
     }
 
     /// Ids repeat across projects.
@@ -704,9 +707,12 @@ mod comments {
             .apply(Edit::Delete(vec![Item::Sound(other)]))
             .unwrap();
 
-        paste(&mut editor, 0);
+        let Item::Sound(pasted) = paste(&mut editor, 0) else {
+            panic!("not a sound");
+        };
 
-        assert_eq!(linked_to(&editor), [Some(other), Some(other)]);
+        // Its own words, and none of those the deleted one took along.
+        assert_eq!(linked_to(&editor), [Some(pasted), Some(pasted)]);
     }
 
     #[test]

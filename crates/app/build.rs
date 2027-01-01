@@ -11,6 +11,8 @@ fn main() {
     println!("cargo:rerun-if-env-changed=FFMPEG_DIR");
     println!("cargo:rerun-if-env-changed=CLINT_VERSION");
     println!("cargo:rerun-if-changed=build.rs");
+    // The strings are read into the program by a macro, which Cargo does not know of.
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=../../assets/icons/clint.ico");
 
     println!("cargo:rustc-env=CLINT_PACKAGE_VERSION={}", version());

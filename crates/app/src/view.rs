@@ -41,11 +41,12 @@ use crate::mcp::{Ask, Verdict, WindowMcp};
 use crate::measure::{Measure, Next};
 use crate::recording::{MicError, Recording};
 use crate::sound::Output;
+use crate::speech::SpeechBar;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
     ClipId, Edit, Editor, ExportJob, Item, LastRun, Layout, PREVIEW_RATE, ProjectError,
-    RecentProject, SaveState, SaveStatus, SoundId,
+    RecentProject, SaveState, SaveStatus, SpeechSource,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -64,7 +65,7 @@ pub use project::data_folder;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -81,6 +82,11 @@ const NARROW: Pixels = px(700.);
 const ADD_ROOM: Pixels = px(1100.);
 
 pub struct MainView {
+    /// How the measuring of loudness goes, whether the window waits for it, and how many
+    /// measurements the film it plays knows of.
+    measuring: Option<editor::Measuring>,
+    waiting_for_loudness: bool,
+    loudness_known: u64,
     /// The MCP server of this window, while the person has turned MCP on. Dropped before
     /// the editor, so that a reader never outlives the project lock.
     mcp: Option<WindowMcp>,
@@ -133,6 +139,12 @@ pub struct MainView {
     pasting: Option<usize>,
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
+    /// The speech that is being listened to.
+    speech: Option<Entity<SpeechBar>>,
+    /// The agent that waits for that.
+    speech_reply: Option<oneshot::Sender<Verdict>>,
+    /// Which videos have a sound, as far as it was asked.
+    with_sound: HashMap<PathBuf, bool>,
     project: ProjectInfo,
     /// The projects to go back to.
     recent: Vec<RecentProject>,
@@ -170,10 +182,7 @@ enum Action {
         path: PathBuf,
         at: Duration,
     },
-    /// Runs recognition again on a comment sound.
-    RecogniseComment {
-        sound: SoundId,
-    },
+
     /// Continues where the user left off, or with the project the app was started with.
     Resume {
         data_folder: PathBuf,
@@ -260,6 +269,7 @@ impl MainView {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
+        let measuring = editor.as_ref().map(Editor::loudness);
         let mut sound_problem = None;
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
@@ -281,6 +291,9 @@ impl MainView {
             });
         }
         let mut this = Self {
+            measuring,
+            waiting_for_loudness: false,
+            loudness_known: 0,
             mcp: None,
             agent_asks: None,
             agent_ask: None,
@@ -316,6 +329,9 @@ impl MainView {
             adjusting: false,
             pasting: None,
             export: None,
+            speech: None,
+            speech_reply: None,
+            with_sound: HashMap::new(),
             project: ProjectInfo::default(),
             recent: Vec::new(),
             draft_to_delete: None,
@@ -547,6 +563,17 @@ impl MainView {
                 return;
             }
         };
+        // Listening takes long, so it has a bar of its own and answers when that ends.
+        let speech = match edit {
+            Edit::RecogniseComment { sound } => Some(SpeechSource::Comment(sound)),
+            Edit::RecogniseClip { clip } => Some(SpeechSource::Clip(clip)),
+            _ => None,
+        };
+        if let Some(of) = speech {
+            self.start_speech(of, Some(ask.reply), window, cx);
+            self.show_next_agent_ask(window, cx);
+            return;
+        }
         // Copying may copy a recording and open a video, so it is an action.
         if matches!(edit, Edit::CopyTo { .. }) {
             let reply = ask.reply;
@@ -562,15 +589,7 @@ impl MainView {
             let edit = edit.clone();
             move |editor| editor.apply(edit)
         }) {
-            Some(Ok(_)) => {
-                if matches!(edit, Edit::RecogniseComment { .. })
-                    && let Some(editor) = self.editor.clone()
-                    && let Some(problem) = lock(&editor).recognition_problem()
-                {
-                    self.message = Some(messages::recognition(&problem));
-                }
-                Verdict::Accepted
-            }
+            Some(Ok(_)) => Verdict::Accepted,
             Some(Err(error)) => {
                 let said = messages::edit(&error);
                 self.message = Some(said.clone());
@@ -646,6 +665,7 @@ impl MainView {
         self.strip
             .hold_thumbnails(self.look.dragging || self.crop.holds());
         self.watch_saving(cx);
+        self.watch_loudness(cx);
         self.leave_gone_items();
         // A drag of clips ends with them.
         let gone = |clips: Vec<ClipId>| clips.iter().any(|&id| self.layout.clip(id).is_none());
@@ -920,12 +940,18 @@ impl MainView {
         // With what goes along with its clip, and each thing once.
         let mut all: HashSet<Item> = items.iter().copied().collect();
         for item in &items {
-            if let Item::Clip(id) = item {
-                all.extend(self.layout.anchored_to(*id));
+            match *item {
+                Item::Clip(id) => all.extend(self.layout.anchored_to(id)),
+                Item::Sound(id) => all.extend(self.layout.texts_of_comment(id)),
+                _ => {}
             }
         }
         let attached = all.len() - items.len();
         let said = match self.selection.single() {
+            // A comment takes its texts along.
+            Some(Item::Sound(_)) if attached > 0 => {
+                Some(t!("deleted_with_texts", count = attached))
+            }
             Some(_) => match attached {
                 0 => None,
                 1 => Some(t!("deleted_with_one")),
@@ -1077,6 +1103,50 @@ impl MainView {
             this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
+    }
+
+    /// Each loudness is heard as soon as it is measured.
+    fn watch_loudness(&mut self, cx: &mut Context<Self>) {
+        let Some(measuring) = self.measuring.clone() else {
+            return;
+        };
+        let seen = self.loudness_known;
+        if self.waiting_for_loudness || (!measuring.is_busy() && measuring.finished() == seen) {
+            return;
+        }
+        self.waiting_for_loudness = true;
+        let wait = cx
+            .background_executor()
+            .spawn(async move { measuring.wait_for_more(seen) });
+        cx.spawn(async move |this, cx| {
+            let finished = wait.await;
+            this.update(cx, |this, cx| {
+                this.waiting_for_loudness = false;
+                this.loudness_known = finished;
+                this.loudness_measured(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Hands the player the film as it sounds now. Only the sound is other than before, so
+    /// nothing pauses.
+    fn loudness_measured(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        // An action holds the editor; the film is read anew when it is done.
+        if self.busy {
+            return;
+        }
+        let film = self.crop.preview(lock(&editor).film());
+        if let Some(transport) = &mut self.transport {
+            transport.set_film(film);
+        }
+        // A file may have changed meanwhile.
+        self.watch_loudness(cx);
+        cx.notify();
     }
 
     fn choose_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1311,6 +1381,7 @@ impl MainView {
         if outcome.switched {
             // What an agent asked for was meant for the project that was open.
             self.drop_agent_asks();
+            self.drop_speech();
             self.selection.set(None);
             self.playhead = Duration::ZERO;
             self.remember_playhead();
@@ -1319,6 +1390,7 @@ impl MainView {
         if outcome.switched || outcome.found {
             self.strip.retry_thumbnails();
             self.look.retry();
+            self.with_sound.clear();
         }
         self.film_changed(window, cx);
         self.tell_about_crash(window, cx);
@@ -1627,7 +1699,8 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::AddComment { path, at } => {
-            // Recording, the sound and its texts are one undo step.
+            // Recording, the sound and its texts are one undo step. So the window listens
+            // here, without the progress and the way to cancel that listening has elsewhere.
             editor.begin_step();
             let result = editor
                 .apply(Edit::AddComment {
@@ -1641,22 +1714,17 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
                     }
                 })
                 .map_err(|error| messages::edit(&error))
-                .and_then(|()| match editor.recognition_problem() {
-                    Some(problem) => Err(messages::recognition(&problem)),
-                    None => Ok(()),
+                .and_then(|()| match (editor.recognition_problem(), outcome.added) {
+                    (Some(problem), Some(Item::Sound(sound))) => Err(messages::recognition(
+                        &problem,
+                        SpeechSource::Comment(sound),
+                    )),
+                    _ => Ok(()),
                 });
             editor.end_step();
             let _ = std::fs::remove_file(&path);
             result
         }
-        Action::RecogniseComment { sound } => editor
-            .apply(Edit::RecogniseComment { sound })
-            .map(|_| ())
-            .map_err(|error| messages::edit(&error))
-            .and_then(|()| match editor.recognition_problem() {
-                Some(problem) => Err(messages::recognition(&problem)),
-                None => Ok(()),
-            }),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
@@ -1912,5 +1980,6 @@ impl Render for MainView {
             .child(self.controls(window, cx))
             .child(self.film_area(window, cx))
             .children(self.export.clone())
+            .children(self.speech.clone())
     }
 }

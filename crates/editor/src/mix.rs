@@ -2,11 +2,14 @@
 //! export both read it here, so that they sound the same.
 
 use crate::film::{Film, sample_of};
+use crate::loudness::STEP;
 use crate::media::audio::{Audio, CHANNELS};
+use crate::media::denoise::Cleaned;
 use crate::media::tempo::Stretched;
-use crate::{ClipKind, Item, Levels, Speed};
-use std::collections::HashMap;
+use crate::quieter::{Lowering, SPEECH_FROM};
+use crate::{ClipKind, Item, Levels, NoiseReduction, Speed};
 use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The mix never gets louder than this, a little below full scale.
@@ -43,15 +46,41 @@ struct Voice<'a> {
     /// The sample of the file as played at that speed that is heard at `from`.
     offset: u64,
     levels: Levels,
+    /// What brings it to the loudness of the other evened ones, before the volume.
+    even: f32,
     /// Over how many samples a clip blends with the one before and the one behind it,
     /// during the transitions.
     blend_in: u64,
     blend_out: u64,
+    /// Whether it can be someone speaking: a clip, an overlay or a comment.
+    speaks: bool,
+    /// Whether it gives way while one of those is heard speaking.
+    quieter: bool,
 }
 
 impl Voice<'_> {
-    /// How loud it is at a film sample between `from` and `to`.
+    /// Whether it goes on where `before` ends, in the same file at the same speed, as the
+    /// parts of a split clip do.
+    fn goes_on_from(&self, before: &Voice) -> bool {
+        self.source == before.source
+            && self.speed == before.speed
+            && self.from == before.to
+            && self
+                .offset
+                .abs_diff(before.offset + (before.to - before.from))
+                <= 1
+    }
+
+    /// How loud it is at a film sample between `from` and `to`, quieter during speech
+    /// aside, which comes last, in `add_up`.
     fn gain(&self, sample: u64) -> f32 {
+        // In this order: the evened loudness, then the person's volume and fades.
+        self.even * self.set_gain(sample)
+    }
+
+    /// What the person's volume and fades and the transitions make of it. Speech is judged
+    /// by this alone: evening would make speech of faint noise.
+    fn set_gain(&self, sample: u64) -> f32 {
         let ramp = |done: u64, length: u64| {
             if done < length {
                 done as f32 / length as f32
@@ -59,7 +88,7 @@ impl Voice<'_> {
                 1.0
             }
         };
-        self.levels.volume as f32 / 100.0
+        (self.levels.volume as f32 / 100.0)
             * ramp(sample - self.from, sample_of(self.levels.fade_in))
             * ramp(self.to - sample, sample_of(self.levels.fade_out))
             * ramp(sample - self.from, self.blend_in)
@@ -69,6 +98,7 @@ impl Voice<'_> {
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
+    let even = |item| film.gains.get(&item).map_or(1.0, |gain| gain.factor);
     // How long a clip blends with the one behind it, in samples.
     let blend = |index: usize| {
         let clips = &film.layout.clips;
@@ -92,8 +122,11 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
                 speed: clip.speed,
                 offset: sample_of(clip.film_length(clip.content.start)),
                 levels: clip.levels,
+                even: even(Item::Clip(clip.id)),
                 blend_in: index.checked_sub(1).map_or(0, blend),
                 blend_out: blend(index),
+                speaks: true,
+                quieter: false,
             }),
             ClipKind::Photo { .. } | ClipKind::TitleCard(_) => None,
         });
@@ -105,8 +138,12 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         speed: Speed::Normal,
         offset: sample_of(sound.content.start),
         levels: sound.levels,
+        even: even(Item::Sound(sound.id)),
         blend_in: 0,
         blend_out: 0,
+        speaks: sound.comment,
+        // Whatever the file says, a comment does not give way to itself.
+        quieter: sound.levels.quieter_during_speech && !sound.comment,
     });
     // Videos laid over the film are heard too.
     let overlays = film.layout.overlays.iter().filter_map(|overlay| {
@@ -120,8 +157,11 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
             speed: Speed::Normal,
             offset: 0,
             levels,
+            even: 1.0,
             blend_in: 0,
             blend_out: 0,
+            speaks: true,
+            quieter: false,
         })
     });
     clips
@@ -134,6 +174,61 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         })
         .filter(|voice| voice.from < voice.to && !film.missing.contains(voice.source))
         .collect()
+}
+
+/// The voices that may speak over a sound that gives way: none if no sound does.
+fn speakers(film: &Film) -> Vec<Voice<'_>> {
+    let mut voices = voices(film);
+    if !voices.iter().any(|voice| voice.quieter) {
+        return Vec::new();
+    }
+    // Who is silenced is not heard speaking.
+    voices.retain(|voice| voice.speaks && voice.levels.volume > 0);
+    voices
+}
+
+/// The files, each with its noise reduced as it is heard, whose loudness has to be known
+/// to tell where speech is.
+pub(crate) fn talkers(film: &Film) -> HashSet<(&Path, NoiseReduction)> {
+    let speakers = speakers(film);
+    speakers
+        .iter()
+        .map(|voice| (voice.source, voice.levels.noise))
+        .collect()
+}
+
+/// Where the quieter sounds of `film` give way: where a speaker is loud enough with its
+/// volume and fades, tenth by tenth of its file. A file that is still being measured is not
+/// taken for speech meanwhile.
+pub(crate) fn lowering(film: &Film) -> Lowering {
+    let least = 10f64.powf(SPEECH_FROM / 10.0);
+    let mut loud = Vec::new();
+    for voice in speakers(film) {
+        let measured = (film.machine.loudness).profile(voice.source, voice.levels.noise);
+        let Some(profile) = measured else {
+            continue;
+        };
+        let step = STEP as u64;
+        let first = voice.speed.content_samples(voice.offset) / step;
+        let end = voice
+            .speed
+            .content_samples(voice.offset + voice.to - voice.from)
+            .div_ceil(step);
+        // The film sample at which a sample of the file is heard.
+        let heard = |content: u64| {
+            let played = voice.speed.played_samples(content);
+            (voice.from + played.saturating_sub(voice.offset)).min(voice.to)
+        };
+        for tenth in first..end {
+            let (from, to) = (heard(tenth * step), heard((tenth + 1) * step));
+            let power = profile.speech(tenth as usize);
+            let gain = f64::from(voice.set_gain(from + (to - from) / 2));
+            if from < to && f64::from(power) * gain * gain >= least {
+                loud.push(from..to);
+            }
+        }
+    }
+    Lowering::new(loud)
 }
 
 /// Mixes the sound of a film. Stretches that follow each other are the fast case.
@@ -166,6 +261,13 @@ impl SoundMix {
                     voice.item == *item && voice.source == *source && voice.speed == *speed
                 })
         });
+        // A kept decoder goes on with the noise reduction that is chosen now.
+        for (item, (_, _, audio)) in &mut self.audios {
+            let voice = voices.iter().find(|voice| voice.item == *item);
+            if let (Some(voice), Some(audio)) = (voice, audio) {
+                audio.set_noise(voice.levels.noise);
+            }
+        }
         self.film = film;
         self.sum.clear();
         self.start = 0;
@@ -203,11 +305,26 @@ impl SoundMix {
         let mut unreadable = None;
         let mut broken = Vec::new();
         let mut piece = Vec::new();
-        for voice in voices(&self.film) {
+        let voices = voices(&self.film);
+        for voice in &voices {
             if voice.to <= new || voice.from >= to {
                 continue;
             }
             heard.push(voice.item);
+            // The decoder of what this goes on from is taken over. Starting anew gives
+            // the same samples, but at a changed speed takes long enough to be heard as
+            // a gap during playback.
+            if !self.audios.contains_key(&voice.item) {
+                let before = voices.iter().find(|before| {
+                    voice.goes_on_from(before) && self.audios.contains_key(&before.item)
+                });
+                if let Some(held) = before.and_then(|b| self.audios.remove(&b.item)) {
+                    self.audios.insert(voice.item, held);
+                    if let Some((_, _, Some(audio))) = self.audios.get_mut(&voice.item) {
+                        audio.set_noise(voice.levels.noise);
+                    }
+                }
+            }
             if let Entry::Vacant(entry) = self.audios.entry(voice.item) {
                 let audio = Audio::open(voice.source);
                 // A missing file is an error, a file without sound is not.
@@ -215,7 +332,14 @@ impl SoundMix {
                     unreadable.get_or_insert_with(|| voice.source.to_owned());
                     continue;
                 }
-                let audio = audio.map(|audio| Stretched::new(audio, voice.speed));
+                // The order of the steps: first the noise is taken out of the source's own
+                // sound, then it is stretched to its speed, then the volume and the
+                // fades are applied.
+                let audio = audio.map(|audio| {
+                    let mut audio = Stretched::new(Cleaned::new(audio), voice.speed);
+                    audio.set_noise(voice.levels.noise);
+                    audio
+                });
                 entry.insert((voice.source.to_owned(), voice.speed, audio));
             }
             if let Some((_, _, Some(audio))) = self.audios.get_mut(&voice.item) {
@@ -233,7 +357,12 @@ impl SoundMix {
                 for (sample, (sum, piece)) in
                     (begin..).zip(pairs.zip(piece.as_chunks::<CHANNELS>().0))
                 {
-                    let gain = voice.gain(sample);
+                    // The last step, after the person's volume and fades.
+                    let quieter = match voice.quieter {
+                        true => self.film.lowering.gain(sample),
+                        false => 1.0,
+                    };
+                    let gain = voice.gain(sample) * quieter;
                     for (sum, piece) in sum.iter_mut().zip(piece) {
                         *sum += piece * gain;
                     }
