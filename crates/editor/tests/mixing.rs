@@ -257,6 +257,7 @@ fn volume_and_fades_are_heard_for_sounds_and_clips() {
         volume: 50,
         fade_in: secs(1.0),
         fade_out: secs(2.0),
+        ..Levels::default()
     };
 
     editor
@@ -289,6 +290,7 @@ fn volume_and_fades_are_heard_for_sounds_and_clips() {
         volume: 200,
         fade_in: secs(0.0),
         fade_out: secs(1.0),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels {
@@ -390,6 +392,7 @@ fn sounds_are_kept_with_the_project_and_a_missing_one_can_be_found_again() {
         volume: 70,
         fade_in: secs(0.5),
         fade_out: secs(0.25),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels {
@@ -553,6 +556,7 @@ fn a_split_clip_keeps_the_fade_in_in_front_and_the_fade_out_behind() {
         volume: 50,
         fade_in: secs(1.0),
         fade_out: secs(1.0),
+        ..Levels::default()
     };
     editor
         .apply(Edit::SetLevels { item: clip, levels })
