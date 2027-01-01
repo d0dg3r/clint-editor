@@ -37,14 +37,22 @@ struct Held {
 pub struct Crop {
     chosen: Option<Chosen>,
     held: Option<Held>,
+    /// The film as it is, kept while a part is chosen, for when the editor cannot be asked.
+    film: Option<Film>,
 }
 
 impl Crop {
     /// The film as the preview is to show it.
-    pub(super) fn preview(&self, film: Film) -> Film {
+    pub(super) fn preview(&mut self, film: Film) -> Film {
         match &self.chosen {
-            Some(chosen) => film.choosing_part(chosen.clip),
-            None => film,
+            Some(chosen) => {
+                self.film = Some(film.clone());
+                film.choosing_part(chosen.clip)
+            }
+            None => {
+                self.film = None;
+                film
+            }
         }
     }
 
@@ -167,7 +175,17 @@ impl MainView {
         self.crop.held = None;
         self.end_adjusting(window, cx);
         self.crop.chosen = None;
-        self.film_changed(window, cx);
+        // While it works with files the editor is held, and waiting for it would freeze the
+        // window. What it does ends by reading the film anew.
+        if self.busy {
+            if let (Some(film), Some(transport)) = (self.crop.film.take(), &mut self.transport) {
+                transport.set_film(film);
+                self.set_playhead(self.playhead, window, cx);
+            }
+            cx.notify();
+        } else {
+            self.film_changed(window, cx);
+        }
     }
 
     /// Ends the choosing once something else is selected or shown, and follows a turn of the
