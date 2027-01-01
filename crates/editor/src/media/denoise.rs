@@ -127,7 +127,9 @@ impl Gate {
         Gate {
             forward: planner.plan_fft_forward(SIZE),
             inverse: planner.plan_fft_inverse(SIZE),
-            window: (0..SIZE).map(|n| 0.5 - 0.5 * (step * n as f32).cos()).collect(),
+            window: (0..SIZE)
+                .map(|n| 0.5 - 0.5 * (step * n as f32).cos())
+                .collect(),
             samples: VecDeque::new(),
             start: 0,
             powers: VecDeque::new(),
@@ -136,7 +138,13 @@ impl Gate {
         }
     }
 
-    fn add(&mut self, audio: &mut Audio, (more, floor): (f32, f32), position: i64, out: &mut [f32]) {
+    fn add(
+        &mut self,
+        audio: &mut Audio,
+        (more, floor): (f32, f32),
+        position: i64,
+        out: &mut [f32],
+    ) {
         let end = position + (out.len() / CHANNELS) as i64;
         // The frames that reach into what is wanted.
         let from = (position - HALF).div_euclid(HOP) + 1;

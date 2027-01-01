@@ -6,8 +6,8 @@ use crate::transport::clock;
 use crate::{mcp_allowed, mcp_question, messages};
 use editor::{
     Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
-    Effect, Item, Layout, Levels, Movement, Outcome, OverlayId, Place, ShownPart, SoundId, Speed,
-    Text, TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    Effect, Item, Layout, Movement, NoiseReduction, Outcome, OverlayId, Place, ShownPart, SoundId,
+    Speed, Text, TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -46,6 +46,9 @@ pub struct ChangeRequest {
     pub index: Option<usize>,
     pub pinned: Option<bool>,
     pub volume: Option<u32>,
+    /// For `set_levels`: how much steady noise is taken out of the recording of a clip or
+    /// sound: `off`, `light` or `strong`.
+    pub noise: Option<String>,
     pub effect: Option<String>,
     pub brightness: Option<i8>,
     pub contrast: Option<i8>,
@@ -331,13 +334,17 @@ fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Resu
                 Item::Sound(id) => layout.sound(id).map(|sound| sound.levels),
                 _ => None,
             };
-            Ok(Edit::SetLevels {
-                item,
-                levels: Levels {
-                    volume: need(request.volume, "volume")?,
-                    ..current.unwrap_or_default()
-                },
-            })
+            if request.volume.is_none() && request.noise.is_none() {
+                return Err(t!("mcp_want_levels").into_owned());
+            }
+            let mut levels = current.unwrap_or_default();
+            if let Some(volume) = request.volume {
+                levels.volume = volume;
+            }
+            if let Some(name) = request.noise.as_deref() {
+                levels.noise = noise(name)?;
+            }
+            Ok(Edit::SetLevels { item, levels })
         }
         "set_effect" => Ok(Edit::SetEffect {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
@@ -510,7 +517,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "copy" => &["item", "id", "items", "at_ms"],
         "duplicate" => &["clip", "items"],
         "move_clip" => &["clip", "items", "index"],
-        "set_levels" => &["item", "id", "volume"],
+        "set_levels" => &["item", "id", "volume", "noise"],
         "set_effect" => &["clip", "effect"],
         "set_adjustments" => &["clip", "brightness", "contrast", "saturation"],
         "set_length" => &["clip", "length_ms"],
@@ -751,6 +758,10 @@ fn named<T: DeserializeOwned>(name: &str, unknown: Cow<'_, str>) -> Result<T, St
 
 fn animation(name: &str) -> Result<Animation, String> {
     named(name, t!("mcp_unknown_animation"))
+}
+
+fn noise(name: &str) -> Result<NoiseReduction, String> {
+    named(name, t!("mcp_unknown_noise"))
 }
 
 fn effect(name: &str) -> Result<Effect, String> {

@@ -4,7 +4,8 @@ mod common;
 
 use common::sound::video_with_sound;
 use editor::{
-    CHANNELS, ClipId, Edit, Editor, Item, Levels, NoiseReduction, SAMPLE_RATE, SoundId, Speed,
+    CHANNELS, ClipId, Edit, Editor, Item, Levels, NoiseReduction, Player, SAMPLE_RATE, Size,
+    SoundId, Speed,
 };
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -72,9 +73,7 @@ fn reduce(editor: &mut Editor, item: Item, noise: NoiseReduction) {
         noise,
         ..Levels::default()
     };
-    editor
-        .apply(Edit::SetLevels { item, levels })
-        .unwrap();
+    editor.apply(Edit::SetLevels { item, levels }).unwrap();
 }
 
 /// The left channel of the whole film.
@@ -154,10 +153,7 @@ fn mains_hum_under_a_tone_gets_quieter_and_the_tone_keeps_its_level() {
     let dir = common::folder("noise_hum");
     let mains = [50.0, 150.0, 250.0];
     let source = wav(&dir.join("hum.wav"), 8, |n| {
-        tone(1000.0, 0.2, n)
-            + tone(50.0, 0.05, n)
-            + tone(150.0, 0.03, n)
-            + tone(250.0, 0.02, n)
+        tone(1000.0, 0.2, n) + tone(50.0, 0.05, n) + tone(150.0, 0.03, n) + tone(250.0, 0.02, n)
     });
     let (mut editor, sound) = film_with(&dir, 8, source);
     let second = 3 * SECOND..4 * SECOND;
@@ -170,7 +166,10 @@ fn mains_hum_under_a_tone_gets_quieter_and_the_tone_keeps_its_level() {
         let change: Vec<f64> = after.iter().zip(&before).map(|(a, b)| a - b).collect();
         println!("{strength:?}: tone, 50, 150, 250 Hz: {change:.1?} dB");
         assert!(change[0].abs() < 0.5);
-        assert!(change[1..].iter().all(|&change| change < -least), "{change:?}");
+        assert!(
+            change[1..].iter().all(|&change| change < -least),
+            "{change:?}"
+        );
     }
 }
 
@@ -182,7 +181,9 @@ fn speech(n: usize) -> f64 {
     let loud = (within / 0.02).min((0.25 - within) / 0.02).clamp(0.0, 1.0);
     // The fundamental goes from 130 to 170 Hz and back.
     let phase = TAU * 150.0 * t - 20.0 / 0.7 * (TAU * 0.7 * t).cos();
-    let harmonics: f64 = (1..=12).map(|k| (phase * f64::from(k)).sin() / f64::from(k)).sum();
+    let harmonics: f64 = (1..=12)
+        .map(|k| (phase * f64::from(k)).sin() / f64::from(k))
+        .sum();
     0.12 * loud * harmonics
 }
 
@@ -290,11 +291,17 @@ fn seeking_gives_what_playing_through_gives() {
         println!("{name}: seeking differs by {as_it_is:.1?} dB, cleaned by {cleaned:.1?} dB");
         if name == "pcm" {
             let same = apart(&[0.0], &[0.0]);
-            assert!(cleaned.iter().all(|&apart| apart == same), "not the same samples");
+            assert!(
+                cleaned.iter().all(|&apart| apart == same),
+                "not the same samples"
+            );
         } else {
             // The decoder itself is not exact after a seek; cleaning adds nothing to that.
             for (cleaned, as_it_is) in cleaned.iter().zip(&as_it_is) {
-                assert!(*cleaned <= as_it_is.max(-60.0) + 1.0, "{cleaned}, {as_it_is}");
+                assert!(
+                    *cleaned <= as_it_is.max(-60.0) + 1.0,
+                    "{cleaned}, {as_it_is}"
+                );
             }
         }
     }
@@ -334,7 +341,11 @@ fn nothing_is_heard_at_a_cut_made_by_splitting() {
             })
             .unwrap();
         let clips = &editor.layout().clips;
-        assert!(clips.iter().all(|c| c.levels.noise == NoiseReduction::Strong));
+        assert!(
+            clips
+                .iter()
+                .all(|c| c.levels.noise == NoiseReduction::Strong)
+        );
 
         let difference = apart(&whole(&editor), &unsplit);
         println!("{name}: split differs by {difference:.1} dB at most");
@@ -362,7 +373,9 @@ fn slower_and_faster_clips_are_cleaned_and_stay_in_step() {
         assert_eq!(before.len(), after.len());
 
         let onset = |samples: &[f32]| {
-            let loud = samples.chunks(48).position(|c| common::sound::peak(c) > 0.15);
+            let loud = samples
+                .chunks(48)
+                .position(|c| common::sound::peak(c) > 0.15);
             loud.expect("the burst") as f64 / 1000.0
         };
         let quiet = 0..(SECOND as f64 / speed.factor()) as usize;
@@ -377,4 +390,130 @@ fn slower_and_faster_clips_are_cleaned_and_stay_in_step() {
         assert!((onset(&after) - 2.0 / speed.factor()).abs() < 0.05);
         assert!(noise < -10.0, "{noise}");
     }
+}
+
+#[test]
+fn switching_is_heard_while_playing_without_a_new_start() {
+    let dir = common::folder("noise_live");
+    let mut hiss = noise(0.025);
+    let source = wav(&dir.join("noisy.wav"), 8, |n| tone(1000.0, 0.2, n) + hiss());
+    let (mut editor, sound) = film_with(&dir, 8, source);
+    let size = Size {
+        width: 64,
+        height: 36,
+    };
+    let mut player = Player::new(editor.film(), size);
+    let feed = player.sound_feed();
+    let pull = || {
+        let mut samples = vec![0.0; 480 * CHANNELS];
+        let count = feed.fill(&mut samples, Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(10));
+        samples.truncate(count * CHANNELS);
+        samples.into_iter().step_by(CHANNELS).collect::<Vec<f32>>()
+    };
+    let listen = |length: usize| {
+        let mut heard = Vec::new();
+        for _ in 0..500 {
+            heard.extend(pull());
+            if heard.len() >= length {
+                break;
+            }
+        }
+        assert!(heard.len() >= length, "only {} samples", heard.len());
+        heard
+    };
+    // The middle one of short pieces: what is made anew may not go on in phase.
+    let middle = |heard: &[f32]| {
+        let (mut tones, mut rests): (Vec<f64>, Vec<f64>) = (heard.as_chunks::<480>().0.iter())
+            .map(|piece| {
+                let (tones, rest) = tone_and_rest(piece, &[1000.0]);
+                (tones[0], rest)
+            })
+            .unzip();
+        tones.sort_by(f64::total_cmp);
+        rests.sort_by(f64::total_cmp);
+        (tones[tones.len() / 2], rests[rests.len() / 2])
+    };
+    player.play();
+    let (level, before) = middle(&listen(SECOND / 2));
+    let at = player.position();
+
+    reduce(&mut editor, Item::Sound(sound), NoiseReduction::Strong);
+    assert!(!player.set_film(editor.film()), "the picture is the same");
+    assert!(player.is_playing());
+    let after = listen(SECOND);
+
+    // Behind the little that was made before.
+    let (tone, rest) = middle(&after[SECOND / 2..SECOND]);
+    println!(
+        "while playing: tone {tone:.2} dB, noise {:+.1} dB",
+        rest - before
+    );
+    assert!(rest - before < -12.0, "{before} and {rest}");
+    assert!((tone - level).abs() < 0.5, "{level} and {tone}");
+    assert!(player.position() > at);
+}
+
+#[test]
+fn undo_and_redo_restore_it_and_a_saved_project_keeps_it() {
+    let dir = common::folder("noise_saved");
+    let mut hiss = noise(0.025);
+    let source = wav(&dir.join("noisy.wav"), 4, |n| tone(1000.0, 0.2, n) + hiss());
+    let (mut editor, sound) = film_with(&dir, 4, source);
+    let item = Item::Sound(sound);
+    let chosen = |editor: &Editor| editor.layout().sounds[0].levels.noise;
+    let as_it_was = whole(&editor);
+
+    reduce(&mut editor, item, NoiseReduction::Light);
+    let light = whole(&editor);
+    editor.undo();
+    assert_eq!(chosen(&editor), NoiseReduction::Off);
+    assert_eq!(whole(&editor), as_it_was);
+    editor.redo();
+    assert_eq!(chosen(&editor), NoiseReduction::Light);
+    assert_eq!(whole(&editor), light);
+
+    let project = dir.join("film.clint");
+    editor.save_as(&project).unwrap();
+    let text = std::fs::read_to_string(&project).unwrap();
+    assert!(text.contains(r#""version": 6"#), "{text}");
+    assert!(text.contains(r#""noise": "light""#), "{text}");
+
+    let mut again = Editor::new().unwrap();
+    again.open(&project).unwrap();
+    assert_eq!(chosen(&again), NoiseReduction::Light);
+    assert_eq!(whole(&again), light);
+
+    // As version 5 wrote it: without the field.
+    let older = text
+        .replace(r#""version": 6"#, r#""version": 5"#)
+        .lines()
+        .filter(|line| !line.contains("\"noise\""))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .replace("},\n      }", "}\n      }");
+    let older = older.replace(",\n      }", "\n      }");
+    std::fs::write(&project, older).unwrap();
+    again.open(&project).unwrap();
+    assert_eq!(chosen(&again), NoiseReduction::Off);
+}
+
+#[test]
+fn copies_keep_it() {
+    let dir = common::folder("noise_copies");
+    let (mut editor, clip) = noisy_video(&dir, 48_000, PCM);
+    reduce(&mut editor, Item::Clip(clip), NoiseReduction::Strong);
+
+    editor.apply(Edit::Duplicate { clips: vec![clip] }).unwrap();
+    editor.copy(&[Item::Clip(clip)]);
+    let end = editor.layout().length;
+    editor.apply(Edit::Paste { at: end }).unwrap();
+
+    let clips = &editor.layout().clips;
+    assert_eq!(clips.len(), 3);
+    assert!(
+        clips
+            .iter()
+            .all(|c| c.levels.noise == NoiseReduction::Strong)
+    );
 }

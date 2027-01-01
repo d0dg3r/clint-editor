@@ -171,11 +171,20 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
         },
         Edit::MoveClips { clips, to } => return move_question(before, clips, *to),
         Edit::SetLevels { item, levels } => {
-            let volume = t!("mcp_percent", number = levels.volume);
-            with(
-                change(item_at(before, *item)),
-                vec![value(t!("volume"), volume)],
-            )
+            let now = match *item {
+                Item::Clip(id) => before.clip(id).map(|clip| clip.levels),
+                Item::Sound(id) => before.sound(id).map(|sound| sound.levels),
+                _ => None,
+            };
+            let now = now.unwrap_or_default();
+            let changes = [
+                (now.volume != levels.volume)
+                    .then(|| value(t!("volume"), t!("mcp_percent", number = levels.volume))),
+                (now.noise != levels.noise)
+                    .then(|| value(t!("reduce_noise"), messages::noise_name(levels.noise))),
+            ];
+            let changes = changes.into_iter().flatten().collect();
+            with(change(item_at(before, *item)), changes)
         }
         Edit::SetEffect { clip, effect } => {
             let effect = messages::effect_name(*effect);

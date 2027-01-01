@@ -403,6 +403,10 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 listed["picture_size"] = json!(clip.shape.map(|size| [size.width, size.height]));
                 listed["borders"] = json!(clip.borders);
             }
+            // What `set_levels` changes, in the words it takes; only videos bring sound.
+            if matches!(clip.kind, ClipKind::Video { .. }) {
+                listed["noise"] = json!(clip.levels.noise);
+            }
             // What `set_movement` changes, in the words it takes.
             if matches!(clip.kind, ClipKind::Photo { .. }) {
                 listed["movement"] = match clip.movement {
@@ -419,6 +423,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "clip": sound.clip.map(|clip| clip.number()),
                 "start_ms": millis(sound.start),
                 "length_ms": millis(sound.length),
+                "noise": sound.levels.noise,
             })
         }).collect::<Vec<_>>(),
         "texts": layout.texts.iter().map(|text| {
@@ -1004,6 +1009,36 @@ mod tests {
 
         let levels = editor.layout().sounds[0].levels;
         assert_eq!((levels.volume, levels.fade_in.as_secs()), (40, 1));
+    }
+
+    #[test]
+    fn noise_reduction_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-noise-{}.wav", std::process::id()));
+        std::fs::write(&file, crate::mcp_rules_tests::second_of_silence()).unwrap();
+        let added = editor.apply(Edit::AddSound {
+            path: file.clone(),
+            at: Duration::ZERO,
+        });
+        let Ok(Some(Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
+        let read = |editor: &mut Editor| {
+            snapshot(&editor.layout(), Duration::ZERO)["sounds"][0]["noise"].clone()
+        };
+        assert_eq!(read(&mut editor), json!("off"));
+
+        let change = json!({
+            "kind": "set_levels", "item": "sound", "id": sound.number(), "noise": "strong",
+        });
+        let ask = waiting(&mut editor, change);
+        // Nothing happens before the person accepts.
+        assert_eq!(read(&mut editor), json!("off"));
+        accept(&mut editor, &ask);
+        std::fs::remove_file(file).unwrap();
+
+        assert_eq!(read(&mut editor), json!("strong"));
+        assert_eq!(editor.layout().sounds[0].levels.volume, 100);
     }
 
     /// What can be asked for is in what is read, and is named to the person.
