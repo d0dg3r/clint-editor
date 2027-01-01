@@ -44,6 +44,10 @@ _Avoid_: Title, text clip
 The rectangle of a video's or photo's picture that the film shows, the whole picture unless the user chooses one with "Crop" ("Ausschnitt"). It turns with the clip.
 _Avoid_: Zoom, region, crop (for the part itself; "Crop" under empty borders is how a picture fills the film)
 
+**Movement**:
+How a photo moves slowly while it is shown: it zooms in or out, or the view goes to the left or to the right. It stays within the shown part. A photo without one stands still. German: "Bewegung".
+_Avoid_: Animation, Ken Burns effect, pan and zoom
+
 **Transition**:
 The change from one clip to the next, during which both overlap. It shortens the film by its own duration.
 _Avoid_: Crossfade (as the general term)

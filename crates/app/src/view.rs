@@ -14,6 +14,7 @@ pub mod keys;
 mod levels;
 mod look;
 mod media;
+mod movement;
 mod overlay;
 mod panel;
 mod pin;

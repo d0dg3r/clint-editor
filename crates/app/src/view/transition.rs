@@ -127,9 +127,6 @@ impl MainView {
 
     /// Plays the transition behind a clip, from shortly before it to shortly after it.
     fn play_transition(&mut self, clip: ClipId, cx: &mut Context<Self>) {
-        if self.recording_holds() {
-            return;
-        }
         let Some((shown, transition)) = self
             .layout
             .clip(clip)
@@ -137,13 +134,22 @@ impl MainView {
         else {
             return;
         };
+        let from = (shown.end() - transition.length).saturating_sub(AROUND);
+        self.play_once(from, shown.end() + AROUND, cx);
+    }
+
+    /// Plays the film from one time to another, to show what has just been chosen.
+    pub(super) fn play_once(&mut self, from: Duration, to: Duration, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         let Some(transport) = &mut self.transport else {
             return;
         };
-        self.playhead = (shown.end() - transition.length).saturating_sub(AROUND);
+        self.playhead = from;
         transport.player.seek(self.playhead);
         transport.player.play();
-        transport.stop_at = Some(shown.end() + AROUND);
+        transport.stop_at = Some(to);
         self.remember_playhead();
         cx.notify();
     }

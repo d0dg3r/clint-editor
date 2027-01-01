@@ -128,6 +128,9 @@ impl MainView {
                 let title = clip_name(&clip);
                 let mut sections = vec![length];
                 sections.extend(self.framing_sections(&clip, cx));
+                if matches!(clip.kind, ClipKind::Photo { .. }) {
+                    sections.push(self.movement_section(&clip, cx));
+                }
                 if matches!(clip.kind, ClipKind::Video { .. }) {
                     sections.push(self.speed_section(&clip, cx));
                     sections.extend(self.level_sections(clip.levels));

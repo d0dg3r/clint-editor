@@ -105,6 +105,8 @@ impl Thumbnails {
                     frame: &frame,
                     orientation,
                     part: shown.turned(rotation),
+                    moving: false,
+                    uploaded: None,
                     borders: Borders::Black,
                     look,
                     number,

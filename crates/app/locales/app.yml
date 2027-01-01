@@ -430,6 +430,24 @@ crop_done:
 whole_picture:
   en: Whole picture
   de: Ganzes Bild
+movement:
+  en: Movement
+  de: Bewegung
+movement_none:
+  en: None
+  de: Keine
+movement_zoom_in:
+  en: Zoom in
+  de: Heranzoomen
+movement_zoom_out:
+  en: Zoom out
+  de: Wegzoomen
+movement_left:
+  en: To the left
+  de: Nach links
+movement_right:
+  en: To the right
+  de: Nach rechts
 empty_borders:
   en: Empty borders
   de: Leere Ränder
@@ -739,6 +757,12 @@ mcp_want_shown_part:
 mcp_want_whole_picture:
   en: Show the whole picture of a clip again.
   de: Von einem Clip wieder das ganze Bild zeigen.
+mcp_want_movement:
+  en: Let a photo zoom or pan slowly.
+  de: Ein Foto langsam zoomen oder schwenken lassen.
+mcp_want_no_movement:
+  en: Let a photo stand still again.
+  de: Ein Foto wieder stillstehen lassen.
 mcp_want_rotate:
   en: Turn a clip.
   de: Einen Clip drehen.
@@ -782,8 +806,8 @@ mcp_tool_read_project:
   en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
   de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
@@ -823,6 +847,9 @@ mcp_unknown_speed:
 mcp_unknown_ratio:
   en: That shape of the film is not offered.
   de: Diese Form des Films wird nicht angeboten.
+mcp_unknown_movement:
+  en: That movement is not offered.
+  de: Diese Bewegung wird nicht angeboten.
 mcp_unknown_borders:
   en: Those borders are not offered.
   de: Diese Ränder werden nicht angeboten.
