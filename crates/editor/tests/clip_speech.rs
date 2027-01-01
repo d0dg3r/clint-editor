@@ -1217,3 +1217,149 @@ fn a_stretch_over_noise_goes_while_what_is_said_stays() {
 
     assert_eq!(words(&editor), ["said"]);
 }
+
+/// A segment as the real program writes it: `offsets` are its guess, which is far off after
+/// a quiet stretch, and `t_dtw` is where each word ends, in hundredths of a second, or -1.
+fn segment_ending(offsets: (u64, u64), words: &[(&str, i64)]) -> serde_json::Value {
+    let offsets = serde_json::json!({ "from": offsets.0, "to": offsets.1 });
+    let text: String = words.iter().map(|(word, _)| format!(" {word}")).collect();
+    let tokens: Vec<_> = (words.iter())
+        .map(|(word, ends)| {
+            serde_json::json!({ "text": format!(" {word}"), "offsets": offsets, "t_dtw": ends })
+        })
+        .collect();
+    serde_json::json!({ "offsets": offsets, "text": text, "tokens": tokens })
+}
+
+/// A clip of eight seconds that is silent but for a tone from 3 to 4.5 s and from 6 to 7 s.
+fn two_remarks(dir: &Path) -> PathBuf {
+    let sound = format!("aevalsrc='if(between(t,3,4.5)+between(t,6,7),{SYLLABLES},0)':d=8:s=48000");
+    video_with(dir.join("remarks.mp4"), 8, &sound)
+}
+
+/// When each text comes and goes, in milliseconds.
+fn shown(editor: &Editor) -> Vec<(String, u64, u64)> {
+    (editor.layout().texts.iter())
+        .map(|placed| {
+            let from = placed.start.as_millis() as u64;
+            let to = (placed.start + placed.text.length).as_millis() as u64;
+            (placed.text.words.clone(), from, to)
+        })
+        .collect()
+}
+
+#[track_caller]
+fn assert_shown(editor: &Editor, expected: &[(&str, u64, u64)]) {
+    let shown = shown(editor);
+    let near = shown.len() == expected.len()
+        && (shown.iter().zip(expected)).all(|(shown, expected)| {
+            shown.0 == expected.0
+                && shown.1.abs_diff(expected.1) <= 60
+                && shown.2.abs_diff(expected.2) <= 60
+        });
+    assert!(near, "shown {shown:?}, expected {expected:?}");
+}
+
+/// What two_remarks gets when the program says `segments`.
+fn recognised(name: &str, segments: serde_json::Value) -> Editor {
+    let dir = common::folder(name);
+    let (mut editor, clip) = with_clip(&dir, two_remarks(&dir));
+    says(&dir, segments);
+    recognise(&mut editor, clip);
+    assert_eq!(editor.recognition_problem(), None);
+    editor
+}
+
+#[test]
+fn a_text_appears_with_its_words_after_a_quiet_stretch() {
+    let editor = recognised(
+        "clip_speech_times",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 360), ("morning.", 445)]),
+            segment_ending((4600, 8000), &[("Welcome", 695)]),
+        ]),
+    );
+
+    assert_shown(
+        &editor,
+        &[("Good morning.", 3000, 4450), ("Welcome", 6000, 6950)],
+    );
+}
+
+#[test]
+fn a_time_in_the_quiet_moves_to_the_sound_after_it() {
+    // The first word is put before anyone speaks.
+    let editor = recognised(
+        "clip_speech_times_early",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 120), ("morning.", 445)]),
+            segment_ending((4600, 8000), &[("Welcome", 695)]),
+        ]),
+    );
+
+    assert_shown(
+        &editor,
+        &[("Good morning.", 3000, 4450), ("Welcome", 6000, 6950)],
+    );
+}
+
+#[test]
+fn words_without_a_time_of_their_own_share_the_time_there_is() {
+    // The program puts several words at one moment, leaves one out, or goes backwards.
+    for (name, times) in [
+        ("same", [445, 445, 445]),
+        ("none", [-1, -1, 445]),
+        ("backwards", [600, 500, 445]),
+    ] {
+        let editor = recognised(
+            &format!("clip_speech_times_{name}"),
+            serde_json::json!([
+                segment_ending(
+                    (0, 4600),
+                    &[
+                        ("Good", times[0]),
+                        ("early", times[1]),
+                        ("morning.", times[2])
+                    ]
+                ),
+                segment_ending((4600, 8000), &[("Welcome", 695)]),
+            ]),
+        );
+
+        assert_shown(
+            &editor,
+            &[("Good early morning.", 3000, 4450), ("Welcome", 6000, 6950)],
+        );
+    }
+}
+
+#[test]
+fn a_last_word_without_an_end_still_ends() {
+    let editor = recognised(
+        "clip_speech_times_last",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 360), ("morning.", 445)]),
+            segment_ending((4600, 7200), &[("Welcome", -1)]),
+        ]),
+    );
+
+    assert_shown(
+        &editor,
+        &[("Good morning.", 3000, 4450), ("Welcome", 6000, 7200)],
+    );
+}
+
+#[test]
+fn the_program_is_asked_for_the_times_of_the_words() {
+    let dir = common::folder("clip_speech_times_asked");
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
+
+    recognise(&mut editor, clip);
+
+    let args = std::fs::read_to_string(dir.join("args")).unwrap();
+    // The attention it uses by default cannot tell where a word ends.
+    assert!(
+        args.contains("-dtw base ") && args.contains(" -nfa"),
+        "{args}"
+    );
+}

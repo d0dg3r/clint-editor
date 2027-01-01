@@ -4,6 +4,7 @@
 of=""
 model=""
 file=""
+args="$*"
 while [ $# -gt 0 ]; do
     case "$1" in
         -of|--output-file) of=$2; shift 2 ;;
@@ -13,6 +14,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 here=$(dirname "$model")
+echo "$args" > "$here/args"
 cp "$file" "$here/heard.wav" || exit 1
 if [ -f "$here/says.json" ]; then
     cp "$here/says.json" "${of}.json"

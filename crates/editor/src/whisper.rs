@@ -8,6 +8,8 @@ use crate::loudness::{STEP, SpeechBand};
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::speech_lines::{Word, divide, join_close};
 use crate::speech_look::SpeechLook;
+use crate::speech_times;
+use crate::speech_times::{FINE, Said};
 use crate::text::Typesetter;
 use crate::{ClipId, ClipKind, EditError, Editor, SHOWN_LENGTH, SILENT, SoundId, Text, TextId};
 use serde::Deserialize;
@@ -141,6 +143,15 @@ struct WhisperSegment {
 struct WhisperToken {
     offsets: WhisperOffsets,
     text: String,
+    /// Where it ends, in hundredths of a second, or -1. Only with `-dtw`.
+    t_dtw: Option<i64>,
+}
+
+impl WhisperToken {
+    fn ends(&self) -> Option<Duration> {
+        let hundredths = u64::try_from(self.t_dtw?).ok()?;
+        Some(Duration::from_millis(hundredths * 10))
+    }
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -373,9 +384,10 @@ fn annotation(text: &str) -> bool {
         || !text.chars().any(char::is_alphanumeric)
 }
 
-/// The words of a segment with their times, from its tokens where they tell them apart, and
-/// otherwise by how long each word is.
-fn words_of(segment: &WhisperSegment) -> Vec<Word> {
+/// The words of a segment, from its tokens where they tell them apart, and otherwise by how
+/// long each word is: each with its times as Whisper guesses them, and with what it says of
+/// where the word ends.
+fn words_of(segment: &WhisperSegment) -> Vec<(Word, Said)> {
     let text = segment.text.trim();
     let (from, to) = (segment.offsets.from, segment.offsets.to);
     if text.is_empty() || annotation(text) || to <= from {
@@ -390,16 +402,18 @@ fn words_of(segment: &WhisperSegment) -> Vec<Word> {
             _ => spoken.push(vec![token]),
         }
     }
-    let times: Vec<(u64, u64)> = if spoken.len() == words.len() {
+    // The token of a word that is heard last: punctuation is often timed at the end of the
+    // pause behind a word.
+    let said = |tokens: &[&WhisperToken]| {
+        (tokens.iter())
+            .rposition(|token| token.text.chars().any(char::is_alphanumeric))
+            .unwrap_or(tokens.len() - 1)
+    };
+    let told = spoken.len() == words.len();
+    let times: Vec<(u64, u64)> = if told {
         spoken
             .iter()
-            .map(|tokens| {
-                // Punctuation is often timed at the end of the pause behind a word.
-                let said = (tokens.iter().rev())
-                    .find(|token| token.text.chars().any(char::is_alphanumeric))
-                    .unwrap_or(&tokens[tokens.len() - 1]);
-                (tokens[0].offsets.from, said.offsets.to)
-            })
+            .map(|tokens| (tokens[0].offsets.from, tokens[said(tokens)].offsets.to))
             .collect()
     } else {
         let all: u64 = words.iter().map(|word| word.chars().count() as u64).sum();
@@ -413,16 +427,41 @@ fn words_of(segment: &WhisperSegment) -> Vec<Word> {
             })
             .collect()
     };
-    (words.iter().zip(times))
-        .map(|(word, (start, end))| {
+    (words.iter().zip(times).enumerate())
+        .map(|(index, (word, (start, end)))| {
             let start = start.clamp(from, to);
-            Word {
+            let end = Duration::from_millis(end.clamp(start, to));
+            let tokens = told.then(|| &spoken[index]);
+            let heard = Said {
+                letters: word.chars().count(),
+                first: tokens.and_then(|tokens| tokens[0].ends()),
+                end: tokens.and_then(|tokens| tokens[said(tokens)].ends()),
+                guess: end,
+            };
+            let word = Word {
                 words: (*word).to_owned(),
                 from: Duration::from_millis(start),
-                to: Duration::from_millis(end.clamp(start, to)),
+                to: end,
                 glued: false,
-            }
+            };
+            (word, heard)
         })
+        .collect()
+}
+
+/// The stretches with their words, each said when `speech_times` finds it. A program that
+/// says of no word where it ends keeps its own guesses.
+fn timed(stretches: Vec<Vec<(Word, Said)>>, powers: &[f32]) -> Vec<Vec<Word>> {
+    let lengths: Vec<usize> = stretches.iter().map(Vec::len).collect();
+    let (mut words, said): (Vec<Word>, Vec<Said>) = stretches.into_iter().flatten().unzip();
+    if said.iter().any(|said| said.end.is_some()) {
+        for (word, times) in words.iter_mut().zip(speech_times::times(&said, powers)) {
+            (word.from, word.to) = (times.start, times.end);
+        }
+    }
+    let mut words = words.into_iter();
+    (lengths.into_iter())
+        .map(|length| words.by_ref().take(length).collect())
         .collect()
 }
 
@@ -451,19 +490,17 @@ impl SpeechJob {
         let program = self.whisper_program()?;
         let model = self.whisper_model_file(cancel, &mut progress)?;
         let segments = run_whisper(&program, &model, &recording.0, cancel, &mut progress)?;
-        let stretches: Vec<Vec<Word>> = segments
+        let stretches = segments
             .iter()
-            .filter(|segment| stands_out(&powers, segment.offsets))
-            .map(|segment| {
-                let mut words = words_of(segment);
-                for word in &mut words {
-                    word.from += self.content.start;
-                    word.to += self.content.start;
-                }
-                words
-            })
+            .filter(|segment| stands_out(&powers.tenths, segment.offsets))
+            .map(words_of)
             .filter(|words| !words.is_empty())
             .collect();
+        let mut stretches = timed(stretches, &powers.fine);
+        for word in stretches.iter_mut().flatten() {
+            word.from += self.content.start;
+            word.to += self.content.start;
+        }
         match stretches.is_empty() {
             true => nothing,
             false => Ok(heard(stretches)),
@@ -471,13 +508,12 @@ impl SpeechJob {
     }
 
     /// Writes the used part of the source's own sound, neither louder nor stretched, as a
-    /// WAV file. The power in the band of speech of each tenth of a second of it, `None`
-    /// if there is nothing to hear in it.
+    /// WAV file. Its power in the band of speech, `None` if there is nothing to hear in it.
     fn write_recording(
         &self,
         to: &Path,
         cancel: &AtomicBool,
-    ) -> Result<Option<Vec<f32>>, RecognitionError> {
+    ) -> Result<Option<Powers>, RecognitionError> {
         if !self.source.is_file() {
             return Err(RecognitionError::Failed);
         }
@@ -491,7 +527,12 @@ impl SpeechJob {
         let mut file = io::BufWriter::new(File::create(to).map_err(failed)?);
         file.write_all(&wav_header(bytes)).map_err(failed)?;
         let mut heard = false;
-        let (mut band, mut powers) = (SpeechBand::new(), Vec::new());
+        let mut band = SpeechBand::new();
+        let mut powers = Powers {
+            tenths: Vec::new(),
+            fine: Vec::new(),
+        };
+        let fine = sample_of(FINE) as usize * CHANNELS;
         while at < end {
             if cancel.load(Ordering::Relaxed) {
                 return Err(RecognitionError::Cancelled);
@@ -500,7 +541,15 @@ impl SpeechJob {
             let mut samples = vec![0.0_f32; count * CHANNELS];
             audio.add(at, &mut samples);
             // Read a second at a time, so the tenths fall on the same places.
-            powers.extend((samples.chunks(STEP * CHANNELS)).map(|tenth| band.power(tenth)));
+            for tenth in samples.chunks(STEP * CHANNELS) {
+                let mut sum = 0.0;
+                for stretch in tenth.chunks(fine) {
+                    let power = band.power(stretch);
+                    powers.fine.push(power);
+                    sum += power * stretch.len() as f32;
+                }
+                powers.tenths.push(sum / tenth.len() as f32);
+            }
             let mono: Vec<u8> = samples
                 .as_chunks::<CHANNELS>()
                 .0
@@ -570,6 +619,14 @@ impl SpeechJob {
             Err(RecognitionError::ModelCheck)
         }
     }
+}
+
+/// The power of a recording in the band of speech.
+struct Powers {
+    /// Of each tenth of a second of it.
+    tenths: Vec<f32>,
+    /// Of each `FINE` stretch of it.
+    fine: Vec<f32>,
 }
 
 /// Whether something in the stretch at `offsets` is louder than the quiet tenth of the
@@ -687,7 +744,8 @@ fn run_whisper(
         .arg(sound)
         .args(["-l", "auto", "-ojf", "-of"])
         .arg(&prefix)
-        .args(["-np", "-pp"])
+        // Where each word ends, which the attention it takes by default cannot tell.
+        .args(["-dtw", "base", "-nfa", "-np", "-pp"])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

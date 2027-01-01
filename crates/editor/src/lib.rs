@@ -34,6 +34,7 @@ mod snap;
 mod sounds;
 mod speech_lines;
 mod speech_look;
+mod speech_times;
 mod speed;
 mod text;
 mod texts;
