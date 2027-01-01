@@ -7,7 +7,7 @@ use crate::media::audio::{Audio, CHANNELS};
 use crate::media::denoise::Cleaned;
 use crate::media::tempo::Stretched;
 use crate::quieter::{Lowering, SPEECH_FROM};
-use crate::{ClipKind, Item, Levels, Speed};
+use crate::{ClipKind, Item, Levels, NoiseReduction, Speed};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -170,9 +170,14 @@ fn speakers(film: &Film) -> Vec<Voice<'_>> {
     voices
 }
 
-/// The files whose loudness has to be known to tell where speech is heard.
-pub(crate) fn talkers(film: &Film) -> HashSet<&Path> {
-    speakers(film).iter().map(|voice| voice.source).collect()
+/// The files, each with its noise reduced as it is heard, whose loudness has to be known
+/// to tell where speech is.
+pub(crate) fn talkers(film: &Film) -> HashSet<(&Path, NoiseReduction)> {
+    let speakers = speakers(film);
+    speakers
+        .iter()
+        .map(|voice| (voice.source, voice.levels.noise))
+        .collect()
 }
 
 /// Where the quieter sounds of `film` give way: where a speaker is loud enough as the
@@ -182,7 +187,8 @@ pub(crate) fn lowering(film: &Film) -> Lowering {
     let least = 10f64.powf(SPEECH_FROM / 10.0);
     let mut loud = Vec::new();
     for voice in speakers(film) {
-        let Some(profile) = film.machine.loudness.profile(voice.source) else {
+        let measured = (film.machine.loudness).profile(voice.source, voice.levels.noise);
+        let Some(profile) = measured else {
             continue;
         };
         let step = STEP as u64;

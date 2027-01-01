@@ -205,6 +205,24 @@ fn a_short_knock_does_not_lower_the_music() {
 }
 
 #[test]
+fn noise_that_is_reduced_away_does_not_lower_the_music() {
+    let dir = common::folder("quieter_reduced");
+    // Loud enough to lower the music as it was recorded.
+    let (mut editor, music) = film(&dir, 16, "0.12*(2*random(0)-1)");
+    let clip = Item::Clip(editor.layout().clips[0].id);
+    quieter(&mut editor, music);
+    assert_db(&part_of(&mut editor, music), 8.0, -12.0);
+
+    set(&mut editor, clip, |levels| {
+        levels.noise = editor::NoiseReduction::Strong;
+    });
+
+    assert_db(&part_of(&mut editor, music), 8.0, 0.0);
+    assert!(editor.undo());
+    assert_db(&part_of(&mut editor, music), 8.0, -12.0);
+}
+
+#[test]
 fn it_is_off_until_switched_on() {
     let dir = common::folder("quieter_off");
     let (mut editor, music) = film(&dir, 8, &speech(0.3, &[(2.0, 6.0)]));
