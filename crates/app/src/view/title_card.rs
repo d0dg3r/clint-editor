@@ -5,21 +5,11 @@ use super::chooser;
 use super::colours::{CARDS, Part};
 use super::edit_menu::edit_menu;
 use super::panel::Section;
-use crate::messages;
+use crate::messages::{self, style_name};
 use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::*;
 use rust_i18n::t;
-
-pub(super) fn style_name(style: TextStyle) -> String {
-    match style {
-        TextStyle::Plain => t!("style_plain"),
-        TextStyle::Box => t!("style_box"),
-        TextStyle::LowerThird => t!("style_lower_third"),
-        TextStyle::Big => t!("style_big"),
-    }
-    .into_owned()
-}
 
 /// The controls of the panel that keep a state of their own.
 pub struct TitleCardControls {

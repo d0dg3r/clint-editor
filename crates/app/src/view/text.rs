@@ -280,7 +280,7 @@ impl MainView {
     pub(super) fn text_sections(&self, text: &Text, cx: &mut Context<Self>) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
             chooser(("text-style", i), text.style == style)
-                .label(super::title_card::style_name(style))
+                .label(messages::style_name(style))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.click_text(window, cx, |text| text.restyle(style));
                 }))

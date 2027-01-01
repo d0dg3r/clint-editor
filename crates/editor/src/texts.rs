@@ -82,7 +82,7 @@ impl Text {
     }
 
     /// The nearest to it that can be shown.
-    fn within(mut self) -> Text {
+    pub fn within(mut self) -> Text {
         let number = |value: f32, or: f32| if value.is_finite() { value } else { or };
         self.position = self
             .position

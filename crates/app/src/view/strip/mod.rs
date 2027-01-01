@@ -179,10 +179,7 @@ pub fn kind_name(kind: &ClipKind) -> String {
 }
 
 /// A length such as "2.5 s".
-pub fn seconds(length: Duration) -> String {
-    let number = crate::messages::decimal(&format!("{:.1}", length.as_secs_f64()));
-    t!("seconds", number = number).into_owned()
-}
+pub use crate::messages::seconds;
 
 impl MainView {
     /// The trim bar, while a clip is selected, and the film strip below it.

@@ -2,10 +2,11 @@
 
 use editor::{
     EditError, ExportError, OpenError, PictureError, ProjectError, RecognitionError, RenderError,
-    SaveState, SoundError,
+    SaveState, SoundError, TextStyle,
 };
 use rust_i18n::t;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// A number with a decimal point, written the way the language does.
 pub fn decimal(number: &str) -> String {
@@ -137,4 +138,21 @@ pub fn export(error: &ExportError, target: &Path) -> String {
 pub fn missing_for_export(missing: &[PathBuf]) -> String {
     let files: Vec<String> = missing.iter().map(|path| file_name(path)).collect();
     t!("error_export_missing", files = files.join(", ")).into_owned()
+}
+
+/// A length of time as the window shows it, such as "0.5 s".
+pub fn seconds(length: Duration) -> String {
+    let number = decimal(&format!("{:.1}", length.as_secs_f64()));
+    t!("seconds", number = number).into_owned()
+}
+
+/// What a style is called.
+pub fn style_name(style: TextStyle) -> String {
+    match style {
+        TextStyle::Plain => t!("style_plain"),
+        TextStyle::Box => t!("style_box"),
+        TextStyle::LowerThird => t!("style_lower_third"),
+        TextStyle::Big => t!("style_big"),
+    }
+    .into_owned()
 }

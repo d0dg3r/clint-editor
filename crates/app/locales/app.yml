@@ -733,24 +733,39 @@ mcp_want_title_card:
 mcp_want_set_title_card:
   en: "Change a title card to \"%{words}\"."
   de: "Eine Titelkarte in «%{words}» ändern."
-mcp_want_colour_title_card:
-  en: "Give the title card \"%{words}\" other colours."
-  de: "Der Titelkarte «%{words}» andere Farben geben."
-mcp_want_colour_text:
-  en: "Give the text \"%{words}\" other colours."
-  de: "Dem Text «%{words}» andere Farben geben."
-mcp_want_font_title_card:
-  en: "Give the title card \"%{words}\" another font."
-  de: "Der Titelkarte «%{words}» eine andere Schrift geben."
-mcp_want_font_text:
-  en: "Give the text \"%{words}\" another font."
-  de: "Dem Text «%{words}» eine andere Schrift geben."
-mcp_want_font_and_colour_title_card:
-  en: "Give the title card \"%{words}\" another font and other colours."
-  de: "Der Titelkarte «%{words}» eine andere Schrift und andere Farben geben."
-mcp_want_font_and_colour_text:
-  en: "Give the text \"%{words}\" another font and other colours."
-  de: "Dem Text «%{words}» eine andere Schrift und andere Farben geben."
+mcp_want_change_title_card:
+  en: "Change the title card \"%{words}\"."
+  de: "Die Titelkarte «%{words}» ändern."
+mcp_want_change_text:
+  en: "Change the text \"%{words}\"."
+  de: "Den Text «%{words}» ändern."
+mcp_want_style:
+  en: "It is to have the style \"%{style}\"."
+  de: "Der Stil soll «%{style}» sein."
+mcp_want_font:
+  en: It is to have another font.
+  de: Die Schrift soll eine andere sein.
+mcp_want_colours:
+  en: It is to have other colours.
+  de: Die Farben sollen andere sein.
+mcp_want_opacity:
+  en: "It is to be %{percent} % opaque."
+  de: "Die Deckkraft soll %{percent} % sein."
+mcp_want_shown_for:
+  en: "It is to be shown for %{length}."
+  de: "Die Anzeigedauer soll %{length} sein."
+mcp_want_fade_in:
+  en: "It is to fade in over %{length}."
+  de: "Die Einblendung soll %{length} dauern."
+mcp_want_fade_out:
+  en: "It is to fade out over %{length}."
+  de: "Die Ausblendung soll %{length} dauern."
+mcp_want_size:
+  en: It is to be another size.
+  de: Die Größe soll eine andere sein.
+mcp_want_position:
+  en: It is to be moved to another place.
+  de: Er soll an eine andere Stelle.
 mcp_want_add_text:
   en: "Add the text \"%{words}\" at %{time}."
   de: "Den Text «%{words}» bei %{time} hinzufügen."
@@ -940,6 +955,15 @@ mcp_cannot_name_user:
 mcp_change_missing:
   en: "Missing %{name}."
   de: "%{name} fehlt."
+mcp_change_field:
+  en: "`%{kind}` does not take %{names}."
+  de: "`%{kind}` nimmt %{names} nicht."
+mcp_only_photos_move:
+  en: Only a photo can move.
+  de: Nur ein Foto kann sich bewegen.
+mcp_title_card_whole:
+  en: A title card is always shown whole.
+  de: Eine Titelkarte wird immer ganz gezeigt.
 mcp_unknown_background:
   en: A text background is a colour or `none`.
   de: Ein Texthintergrund ist eine Farbe oder `none`.

@@ -11,8 +11,8 @@ use editor::{
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::hash::Hash;
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 /// What an agent asks to change. Fields that a kind does not need may be left out.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct ChangeRequest {
     /// What to do, such as `add_text`, `delete`, `duplicate` or `split`. `copy` takes
@@ -88,7 +88,7 @@ pub struct ChangeRequest {
 }
 
 /// A colour, or the word `none`.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 #[serde(untagged)]
 pub enum TextBackground {
@@ -97,7 +97,7 @@ pub enum TextBackground {
 }
 
 /// One thing in the film, such as `clip` 3.
-#[derive(Debug, Deserialize, JsonSchema)]
+#[derive(Debug, Serialize, Deserialize, JsonSchema)]
 #[schemars(crate = "rmcp::schemars")]
 pub struct Named {
     pub item: String,
@@ -126,6 +126,7 @@ pub fn edit_of(
     layout: &Layout,
     playhead: Duration,
 ) -> Result<Edit, String> {
+    only_what_belongs(request)?;
     match request.kind.as_str() {
         "add_comment" => Ok(Edit::AddComment {
             path: path(request)?,
@@ -363,14 +364,23 @@ pub fn edit_of(
         "rotate" => Ok(Edit::Rotate {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
         }),
-        "set_shown_part" => Ok(Edit::SetShownPart {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
-            part: request.part.map_or(ShownPart::WHOLE, ShownPart::new),
-        }),
-        "set_movement" => Ok(Edit::SetMovement {
-            clip: clip_id(layout, need(request.clip, "clip")?)?,
-            movement: movement(request.movement.as_deref().unwrap_or(""))?,
-        }),
+        "set_shown_part" => {
+            let clip = clip_id(layout, need(request.clip, "clip")?)?;
+            if layout.clip(clip).ok_or_else(gone)?.source().is_none() {
+                return Err(t!("mcp_title_card_whole").into_owned());
+            }
+            let part = request.part.map_or(ShownPart::WHOLE, ShownPart::new);
+            Ok(Edit::SetShownPart { clip, part })
+        }
+        "set_movement" => {
+            let clip = clip_id(layout, need(request.clip, "clip")?)?;
+            let kind = &layout.clip(clip).ok_or_else(gone)?.kind;
+            if !matches!(kind, editor::ClipKind::Photo { .. }) {
+                return Err(t!("mcp_only_photos_move").into_owned());
+            }
+            let movement = movement(request.movement.as_deref().unwrap_or(""))?;
+            Ok(Edit::SetMovement { clip, movement })
+        }
         "set_speed" => Ok(Edit::SetSpeed {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             speed: speed(request.speed.as_deref().unwrap_or(""))?,
@@ -414,6 +424,124 @@ pub fn edit_of(
     }
 }
 
+/// The fields a kind of change takes, `None` for a kind that is not offered.
+fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
+    const TITLE_CARD: &[&str] = &[
+        "at_ms",
+        "clip",
+        "words",
+        "style",
+        "background",
+        "text_colour",
+        "text_background",
+        "font",
+    ];
+    Some(match kind {
+        "add_comment" | "insert_media" | "add_sound" | "add_overlay" => &["path", "at_ms"],
+        "add_media" => &["path"],
+        "recognise_comment" | "recognize_comment" => &["sound"],
+        // All but the first: a new card has no number yet.
+        "insert_title_card" => &[
+            "at_ms",
+            "words",
+            "style",
+            "background",
+            "text_colour",
+            "text_background",
+            "font",
+        ],
+        // All but the first: a card is where it is.
+        "set_title_card" => TITLE_CARD.split_at(1).1,
+        "add_text" => &[
+            "at_ms",
+            "words",
+            "style",
+            "font",
+            "animation",
+            "text_colour",
+            "text_background",
+        ],
+        "set_text" => &[
+            "text",
+            "words",
+            "style",
+            "font",
+            "animation",
+            "text_colour",
+            "text_background",
+            "length_ms",
+            "opacity",
+            "fade_in_ms",
+            "fade_out_ms",
+            "scale",
+            "position_x",
+            "position_y",
+        ],
+        "move_text" => &["text", "to_ms"],
+        "set_overlay" => &[
+            "overlay",
+            "length_ms",
+            "volume",
+            "opacity",
+            "fade_in_ms",
+            "fade_out_ms",
+            "size",
+            "corner",
+            "position_x",
+            "position_y",
+        ],
+        "move_overlay" => &["overlay", "to_ms"],
+        "raise_overlay" | "lower_overlay" => &["overlay"],
+        "delete" => &["item", "id", "items"],
+        "trim" => &["clip", "edge", "to_ms"],
+        "split" => &["at_ms"],
+        "copy" => &["item", "id", "items", "at_ms"],
+        "duplicate" => &["clip", "items"],
+        "move_clip" => &["clip", "items", "index"],
+        "set_levels" => &["item", "id", "volume"],
+        "set_effect" => &["clip", "effect"],
+        "set_adjustments" => &["clip", "brightness", "contrast", "saturation"],
+        "set_length" => &["clip", "length_ms"],
+        "set_aspect_ratio" => &["ratio"],
+        "set_borders" => &["clip", "borders"],
+        "rotate" => &["clip"],
+        "set_shown_part" => &["clip", "part"],
+        "set_movement" => &["clip", "movement"],
+        "set_speed" => &["clip", "speed"],
+        "set_transition" => &["clip", "transition", "length_ms"],
+        "set_transition_kind" => &["clip", "transition"],
+        "pin_sound" => &["sound", "pinned"],
+        "move_sound" => &["sound", "to_ms"],
+        "trim_sound" => &["sound", "edge", "to_ms"],
+        "relocate" => &["from", "to"],
+        _ => return None,
+    })
+}
+
+/// Refuses a field that the change would leave alone: the agent would think that it had
+/// asked for something.
+fn only_what_belongs(request: &ChangeRequest) -> Result<(), String> {
+    let Some(taken) = fields_of(&request.kind) else {
+        return Ok(());
+    };
+    let asked = serde_json::to_value(request).map_err(|error| error.to_string())?;
+    let given = asked.as_object().into_iter().flatten();
+    let other: Vec<&str> = given
+        .filter(|(name, value)| *name != "kind" && !value.is_null())
+        .map(|(name, _)| name.as_str())
+        .filter(|name| !taken.contains(name))
+        .collect();
+    match other.is_empty() {
+        true => Ok(()),
+        false => Err(t!(
+            "mcp_change_field",
+            kind = request.kind,
+            names = other.join(", ")
+        )
+        .into_owned()),
+    }
+}
+
 /// What the window shows before the person accepts or refuses, about a film laid out as
 /// `layout`.
 fn describe(edit: &Edit, layout: &Layout) -> String {
@@ -436,10 +564,23 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
         ),
         Edit::RecogniseComment { .. } => t!("mcp_want_recognise_comment"),
         Edit::InsertTitleCard { card, .. } => {
-            t!("mcp_want_title_card", words = card.text.clone())
+            let sentence = t!("mcp_want_title_card", words = card.text.clone());
+            let more = card_changes(&TitleCard::default(), card);
+            format!("{sentence}{more}").into()
         }
-        Edit::SetTitleCard { card, .. } => {
-            t!("mcp_want_set_title_card", words = card.text.clone())
+        Edit::SetTitleCard { clip, card } => {
+            let now = layout.clip(*clip).and_then(|clip| match &clip.kind {
+                editor::ClipKind::TitleCard(card) => Some(card),
+                _ => None,
+            });
+            let now = now.unwrap_or(card);
+            let words = card.text.clone();
+            let sentence = match now.text == words {
+                true => t!("mcp_want_change_title_card", words = words),
+                false => t!("mcp_want_set_title_card", words = words),
+            };
+            let more = card_changes(now, card);
+            format!("{sentence}{more}").into()
         }
         Edit::AddText { at, text } => {
             let sentence = t!(
@@ -447,14 +588,22 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
                 words = text.words.clone(),
                 time = clock(*at)
             );
-            let animated = animation_wanted(Animation::None, text.animation);
-            format!("{sentence}{animated}").into()
+            let mut plain = Text::default();
+            plain.restyle(TextStyle::default());
+            let more = text_changes(&plain, &text.clone().within());
+            format!("{sentence}{more}").into()
         }
         Edit::SetText { text, to } => {
-            let sentence = t!("mcp_want_set_text", words = to.words.clone());
-            let before = layout.text(*text).map(|placed| placed.text.animation);
-            let animated = animation_wanted(before.unwrap_or_default(), to.animation);
-            format!("{sentence}{animated}").into()
+            let to = to.clone().within();
+            let now = layout.text(*text).map(|placed| &placed.text);
+            let now = now.unwrap_or(&to);
+            let words = to.words.clone();
+            let sentence = match now.words == words {
+                true => t!("mcp_want_change_text", words = words),
+                false => t!("mcp_want_set_text", words = words),
+            };
+            let more = text_changes(now, &to);
+            format!("{sentence}{more}").into()
         }
         Edit::MoveText { to, .. } => t!("mcp_want_move_text", time = clock(*to)),
         Edit::AddOverlay { path, at } => t!(
@@ -536,50 +685,44 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: D
             .into_owned();
         }
     }
-    if let Some(sentence) = look_consent(edit, layout) {
-        return sentence;
-    }
     describe(edit, layout)
 }
 
-/// The consent for a change that gives words other colours or another font: it says that
-/// it does.
-fn look_consent(edit: &Edit, layout: &Layout) -> Option<String> {
-    let sentence = match edit {
-        Edit::SetText { text, to } => {
-            let now = &layout.text(*text)?.text;
-            if now.words != to.words {
-                return None;
-            }
-            let words = to.words.clone();
-            let sentence = match (now.font != to.font, now.colours != to.colours) {
-                (true, true) => t!("mcp_want_font_and_colour_text", words = words),
-                (true, false) => t!("mcp_want_font_text", words = words),
-                (false, true) => t!("mcp_want_colour_text", words = words),
-                (false, false) => return None,
-            };
-            let animated = animation_wanted(now.animation, to.animation);
-            format!("{sentence}{animated}").into()
-        }
-        Edit::SetTitleCard { clip, card } => {
-            let editor::ClipKind::TitleCard(now) = &layout.clip(*clip)?.kind else {
-                return None;
-            };
-            if now.text != card.text {
-                return None;
-            }
-            let words = card.text.clone();
-            let coloured = now.colours != card.colours || now.background != card.background;
-            match (now.font != card.font, coloured) {
-                (true, true) => t!("mcp_want_font_and_colour_title_card", words = words),
-                (true, false) => t!("mcp_want_font_title_card", words = words),
-                (false, true) => t!("mcp_want_colour_title_card", words = words),
-                (false, false) => return None,
-            }
-        }
-        _ => return None,
-    };
-    Some(sentence.into_owned())
+/// What the sentence about a text adds: everything but its words that is to change.
+fn text_changes(now: &Text, to: &Text) -> String {
+    let length = |length: Duration| messages::seconds(length);
+    let changes = [
+        (now.style != to.style)
+            .then(|| t!("mcp_want_style", style = messages::style_name(to.style))),
+        (now.font != to.font).then(|| t!("mcp_want_font")),
+        (now.colours != to.colours).then(|| t!("mcp_want_colours")),
+        (now.opacity != to.opacity).then(|| t!("mcp_want_opacity", percent = to.opacity)),
+        (now.length != to.length).then(|| t!("mcp_want_shown_for", length = length(to.length))),
+        (now.fade_in != to.fade_in).then(|| t!("mcp_want_fade_in", length = length(to.fade_in))),
+        (now.fade_out != to.fade_out)
+            .then(|| t!("mcp_want_fade_out", length = length(to.fade_out))),
+        (now.scale != to.scale).then(|| t!("mcp_want_size")),
+        (now.position != to.position).then(|| t!("mcp_want_position")),
+    ];
+    let animated = animation_wanted(now.animation, to.animation);
+    format!("{}{animated}", sentences(changes))
+}
+
+/// The same for a title card.
+fn card_changes(now: &TitleCard, to: &TitleCard) -> String {
+    let coloured = now.colours != to.colours || now.background != to.background;
+    sentences([
+        (now.style != to.style)
+            .then(|| t!("mcp_want_style", style = messages::style_name(to.style))),
+        (now.font != to.font).then(|| t!("mcp_want_font")),
+        coloured.then(|| t!("mcp_want_colours")),
+    ])
+}
+
+/// The sentences there are, each after a space.
+fn sentences<const N: usize>(changes: [Option<Cow<'_, str>>; N]) -> String {
+    let said = changes.into_iter().flatten();
+    said.map(|sentence| format!(" {sentence}")).collect()
 }
 
 /// The consent for moving clips: it names where they go, `to` other clips being in front of
@@ -762,10 +905,8 @@ fn title_card(request: &ChangeRequest, mut card: TitleCard) -> Result<TitleCard,
     if let Some(words) = &request.words {
         card.text = words.clone();
     }
-    if request.style.is_some()
-        && let Ok(style) = text_style(request.style.as_deref())
-    {
-        card.restyle(style);
+    if request.style.is_some() {
+        card.restyle(text_style(request.style.as_deref())?);
     }
     if let Some(background) = request.background {
         card.background = background;
@@ -1096,7 +1237,7 @@ mod tests {
         assert!(consent.contains("Hello"), "{consent}");
         assert_eq!(
             consent,
-            t!("mcp_want_colour_text", words = "Hello").into_owned()
+            "Change the text \"Hello\". It is to have the style \"Big\". It is to have other colours."
         );
         editor.apply(edit).unwrap();
         let chosen = editor.layout().texts[0].text.colours;
@@ -1117,7 +1258,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            t!("mcp_want_colour_title_card", words = "").into_owned()
+            "Change the title card \"\". It is to have other colours."
         );
         let Edit::SetTitleCard { card, .. } = edit else {
             panic!("not a change of the card");
@@ -1142,7 +1283,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            t!("mcp_want_font_text", words = "Hello").into_owned()
+            "Change the text \"Hello\". It is to have another font."
         );
         editor.apply(edit).unwrap();
         assert_eq!(editor.layout().texts[0].text.font, TextFont::Handwriting);
@@ -1153,7 +1294,7 @@ mod tests {
         let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            t!("mcp_want_font_and_colour_text", words = "Hello").into_owned()
+            "Change the text \"Hello\". It is to have another font. It is to have other colours."
         );
 
         // An animation asked for along with it is named as well.
@@ -1161,10 +1302,10 @@ mod tests {
             "kind": "set_text", "text": text, "font": "serif", "animation": "pop",
         }));
         let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
-        let font = t!("mcp_want_font_text", words = "Hello").into_owned();
-        let animated = animation_wanted(Animation::None, Animation::Pop);
-        assert!(!animated.is_empty());
-        assert_eq!(consent, format!("{font}{animated}"));
+        assert_eq!(
+            consent,
+            "Change the text \"Hello\". It is to have another font. It is to pop up and shrink away."
+        );
 
         let change = request(serde_json::json!({
             "kind": "set_title_card", "clip": clip, "font": "typewriter",
@@ -1172,7 +1313,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            t!("mcp_want_font_title_card", words = "").into_owned()
+            "Change the title card \"\". It is to have another font."
         );
         let Edit::SetTitleCard { card, .. } = edit else {
             panic!("not a change of the card");
@@ -1192,5 +1333,115 @@ mod tests {
             "kind": "add_text", "at_ms": 0, "words": "x", "font": "comic",
         }));
         assert!(asked(&change, &mut editor, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn everything_that_changes_of_a_text_is_said_to_the_person() {
+        let mut editor = film();
+        let id = editor.layout().texts[0].id.number();
+        let mut consent = |json: serde_json::Value| {
+            asked(&request(json), &mut editor, Duration::ZERO)
+                .unwrap()
+                .1
+        };
+
+        let said = consent(serde_json::json!({
+            "kind": "set_text", "text": id, "text_colour": [1, 2, 3], "opacity": 0,
+            "length_ms": 500,
+        }));
+        for part in ["Hello", "other colours", "0 % opaque", "shown for 0.5 s"] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+
+        let said = consent(serde_json::json!({
+            "kind": "set_text", "text": id, "words": "Bye", "style": "big", "font": "serif",
+            "fade_in_ms": 500, "fade_out_ms": 1000, "scale": 2.0, "position_x": 0.1,
+        }));
+        for part in [
+            "to \"Bye\"",
+            "style \"Big\"",
+            "another font",
+            "fade in over 0.5 s",
+            "fade out over 1.0 s",
+            "another size",
+            "another place",
+        ] {
+            assert!(said.contains(part), "{part}: {said}");
+        }
+        assert!(!said.contains("opaque"), "{said}");
+        // Beyond what can be shown, so nothing of it changes.
+        let said = consent(serde_json::json!({"kind": "set_text", "text": id, "opacity": 300}));
+        assert!(!said.contains("opaque"), "{said}");
+    }
+
+    #[test]
+    fn what_a_new_text_or_title_card_looks_like_is_said_to_the_person() {
+        let mut editor = film();
+        for json in [
+            serde_json::json!({"kind": "add_text", "at_ms": 0, "words": "x",
+                "style": "box", "font": "serif", "text_colour": [1, 2, 3]}),
+            serde_json::json!({"kind": "insert_title_card", "at_ms": 0, "words": "x",
+                "style": "box", "font": "serif", "background": [1, 2, 3]}),
+        ] {
+            let said = asked(&request(json), &mut editor, Duration::ZERO)
+                .unwrap()
+                .1;
+            for part in ["style \"Box\"", "another font", "other colours"] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_style_that_a_title_card_does_not_have_is_refused() {
+        let mut editor = film();
+        let clip = editor.layout().clips[0].id.number();
+        for json in [
+            serde_json::json!({"kind": "set_title_card", "clip": clip, "style": "huge"}),
+            serde_json::json!({"kind": "insert_title_card", "at_ms": 0, "style": "huge"}),
+        ] {
+            let said = asked(&request(json), &mut editor, Duration::ZERO);
+
+            assert!(said.is_err(), "{said:?}");
+        }
+    }
+
+    #[test]
+    fn a_field_that_does_not_belong_to_the_change_is_refused() {
+        let mut editor = film();
+        let id = editor.layout().texts[0].id.number();
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": id, "words": "Bye", "background": [1, 2, 3],
+        }));
+
+        let said = asked(&change, &mut editor, Duration::ZERO).map(|(_, consent)| consent);
+
+        assert!(
+            matches!(&said, Err(why) if why.contains("background") && why.contains("set_text")),
+            "{said:?}"
+        );
+    }
+
+    #[test]
+    fn what_cannot_move_or_be_cut_out_is_said_to_the_agent() {
+        let mut editor = film();
+        let clip = editor.layout().clips[0].id.number();
+        for (json, why) in [
+            (
+                serde_json::json!({"kind": "set_movement", "clip": clip, "movement": "left"}),
+                "Only a photo",
+            ),
+            (
+                serde_json::json!({"kind": "set_shown_part", "clip": clip}),
+                "title card",
+            ),
+        ] {
+            let said = asked(&request(json), &mut editor, Duration::ZERO).map(|(_, said)| said);
+
+            assert!(
+                matches!(&said, Err(error) if error.contains(why)),
+                "{said:?}"
+            );
+        }
     }
 }
