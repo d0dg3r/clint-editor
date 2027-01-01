@@ -7,15 +7,16 @@
 use crate::render::Size;
 
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, LayoutRun, Metrics, Shaping, SwashCache, SwashContent,
+    Attrs, Buffer, Family, Font, FontSystem, LayoutRun, Metrics, Shaping, SwashCache, SwashContent,
     Weight, Wrap, fontdb,
 };
 pub use font::TextFont;
 pub use sample::{FontSample, FontSamples};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
 
 mod font;
@@ -227,19 +228,48 @@ const NEUTRAL: [&[u8]; 3] = [
 /// chosen font.
 struct Faces {
     fonts: FontSystem,
+    /// The chosen font; `None` for the neutral one, which the others make up for.
+    chosen: Option<Arc<Font>>,
     glyphs: SwashCache,
 }
 
 impl Faces {
     fn new(font: TextFont) -> Faces {
         let mut database = fontdb::Database::new();
-        for file in NEUTRAL.into_iter().chain(font.face().file) {
+        let face = font.face();
+        for file in NEUTRAL.into_iter().chain(face.file) {
             database.load_font_source(fontdb::Source::Binary(Arc::new(file)));
         }
+        // A fixed language: the system's would choose other shapes for some letters.
+        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), database);
+        let chosen = face.file.and_then(|_| {
+            let id = fonts
+                .db()
+                .faces()
+                .find(|info| info.families.iter().any(|(name, _)| name == face.family))?
+                .id;
+            fonts.get_font(id, Weight(face.weight))
+        });
         Faces {
-            // A fixed language: the system's would choose other shapes for some letters.
-            fonts: FontSystem::new_with_locale_and_db("en-US".into(), database),
+            fonts,
+            chosen,
             glyphs: SwashCache::new(),
+        }
+    }
+
+    /// Whether the chosen font has a shape for a letter as a whole. One it would put
+    /// together from the letter and separate accents comes out with them out of place.
+    fn has_whole(&self, letter: &str) -> bool {
+        let Some(chosen) = &self.chosen else {
+            return true;
+        };
+        let mut characters = letter.chars();
+        match (characters.next(), characters.next()) {
+            (Some(only), None) => {
+                only.is_whitespace() || chosen.as_swash().charmap().map(only) != 0
+            }
+            // Line breaks and the like are not letters.
+            _ => letter.chars().all(char::is_whitespace),
         }
     }
 
@@ -459,47 +489,38 @@ impl Typesetter {
         // A word longer than a line is broken.
         buffer.set_wrap(Wrap::WordOrGlyph);
         buffer.set_size(Some(width), None);
-        let attributes = Attrs::new()
-            .family(Family::Name(font.face().family))
-            .weight(Weight(font.face().weight));
-        buffer.set_text(words, &attributes, Shaping::Advanced, None);
-        let fonts = &mut self.faces(font).fonts;
-        buffer.shape_until_scroll(fonts, false);
-        // A face set larger for its small letters takes what it lacks from another one,
-        // which is to be as large as usual.
+        // Letters spelled in pieces, as macOS writes them, are put together first, so that
+        // a text looks the same however it was typed.
+        let words: String = words.nfc().collect();
         let face = font.face();
-        if face.size == 1.0 {
-            return buffer;
-        }
-        let mut lacked = HashSet::new();
-        for run in buffer.layout_runs() {
-            for glyph in run.glyphs {
-                let from = fonts.db().face(glyph.font_id);
-                if from
-                    .is_some_and(|from| from.families.iter().all(|(name, _)| name != face.family))
-                {
-                    lacked.extend(run.text[glyph.start..glyph.end].chars());
+        let attributes = Attrs::new()
+            .family(Family::Name(face.family))
+            .weight(Weight(face.weight));
+        // The neutral font is also set at its usual size where another one is larger.
+        let neutral = TextFont::Neutral.face();
+        let usual = Attrs::new()
+            .family(Family::Name(neutral.family))
+            .weight(Weight(neutral.weight))
+            .metrics(Metrics::new(size / face.size, (line_height * size).round()));
+        let faces = self.faces(font);
+        let mut lacked = false;
+        let spans: Vec<(&str, Attrs<'_>)> = words
+            .graphemes(true)
+            .map(|letter| {
+                if faces.has_whole(letter) {
+                    (letter, attributes.clone())
+                } else {
+                    lacked = true;
+                    (letter, usual.clone())
                 }
-            }
-        }
-        if !lacked.is_empty() {
-            let usual = attributes
-                .clone()
-                .metrics(Metrics::new(size / face.size, (line_height * size).round()));
-            let spans = words.graphemes(true).map(|character| {
-                let other = character.chars().any(|c| lacked.contains(&c));
-                (
-                    character,
-                    if other {
-                        usual.clone()
-                    } else {
-                        attributes.clone()
-                    },
-                )
-            });
+            })
+            .collect();
+        if lacked {
             buffer.set_rich_text(spans, &attributes, Shaping::Advanced, None);
-            buffer.shape_until_scroll(fonts, false);
+        } else {
+            buffer.set_text(&words, &attributes, Shaping::Advanced, None);
         }
+        buffer.shape_until_scroll(&mut faces.fonts, false);
         buffer
     }
 }

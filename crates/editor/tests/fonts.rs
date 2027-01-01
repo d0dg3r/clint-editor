@@ -7,6 +7,8 @@ use editor::{
     AspectRatio, ClipKind, Edit, Editor, FontSamples, Item, Size, Text, TextFont, TextId,
     TextStyle, TitleCard,
 };
+use std::path::Path;
+use unicode_normalization::UnicodeNormalization;
 
 const TEAL: [u8; 3] = [0x1f, 0x5c, 0x63];
 const PREVIEW: Size = Size {
@@ -108,6 +110,83 @@ fn every_font_has_a_shape_for_every_latin_letter_of_the_neutral_one() {
             })
             .collect();
         assert_eq!(lacking, "", "{font:?}");
+    }
+}
+
+/// Whether the font's file has a shape for this one character, read from the file itself.
+fn in_file(font: TextFont, letter: char) -> bool {
+    let file = match font {
+        TextFont::Neutral => "NotoSans-SemiBold",
+        TextFont::Serif => "NotoSerif-SemiBold",
+        TextFont::Handwriting => "Caveat-Variable",
+        TextFont::Poster => "Anton-Regular",
+        TextFont::Rounded => "Nunito-Variable",
+        TextFont::Typewriter => "CourierPrime-Bold",
+    };
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("fonts/{file}.ttf"));
+    let data = std::fs::read(path).unwrap();
+    let face = ttf_parser::Face::parse(&data, 0).unwrap();
+    face.glyph_index(letter).is_some()
+}
+
+#[test]
+fn every_letter_comes_whole_from_one_font_however_it_is_spelled() {
+    let mut samples = FontSamples::new();
+    let letters = letters(&mut samples);
+
+    for font in TextFont::ALL {
+        let (mut spelled, mut pieced) = (String::new(), String::new());
+        for &letter in &letters {
+            let composed = letter.to_string();
+            let decomposed: String = composed.nfd().collect();
+            let shown = samples.sample(font, &composed, HEIGHT);
+            if composed != decomposed && samples.sample(font, &decomposed, HEIGHT) != shown {
+                spelled.push(letter);
+            }
+            // A letter the font has no shape for is the neutral font's, accents and all.
+            if !in_file(font, letter)
+                && shown != samples.sample(TextFont::Neutral, &composed, HEIGHT)
+            {
+                pieced.push(letter);
+            }
+        }
+        assert_eq!(
+            spelled, "",
+            "{font:?} draws these differently when decomposed"
+        );
+        assert_eq!(pieced, "", "{font:?} pieces these together");
+    }
+}
+
+#[test]
+fn an_accent_no_letter_is_made_with_comes_with_its_letter_from_the_neutral_font() {
+    let mut samples = FontSamples::new();
+
+    for font in TextFont::ALL {
+        for letter in ["q\u{302}", "\u{1ECB}\u{302}"] {
+            let neutral = samples.sample(TextFont::Neutral, letter, HEIGHT);
+            assert_eq!(
+                samples.sample(font, letter, HEIGHT),
+                neutral,
+                "{font:?} {letter}"
+            );
+        }
+    }
+}
+
+#[test]
+fn letters_spelled_in_pieces_leave_the_others_their_size() {
+    let mut samples = FontSamples::new();
+    let words = "Ẩn Ưu Ärger A B a o u";
+    let decomposed: String = words.nfd().collect();
+
+    for font in TextFont::ALL {
+        let composed = samples.sample(font, words, HEIGHT);
+        assert_eq!(
+            samples.sample(font, &decomposed, HEIGHT),
+            composed,
+            "{font:?}"
+        );
     }
 }
 
