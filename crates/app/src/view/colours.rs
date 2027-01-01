@@ -161,21 +161,17 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let words = move |colours: &mut Colours| match part {
+        if let (Part::Card, Some(colour)) = (part, colour) {
+            self.change_card(window, cx, |card| card.background = colour);
+            return;
+        }
+        self.change_words(window, cx, |colours, _| match part {
             Part::Words => colours.text = colour,
             Part::Behind => {
                 colours.background = Some(colour.map_or(Background::Without, Background::Colour));
             }
             Part::Card => {}
-        };
-        if self.selected_text().is_some() {
-            self.change_text(window, cx, |text| words(&mut text.colours));
-        } else {
-            self.change_card(window, cx, |card| match (part, colour) {
-                (Part::Card, Some(colour)) => card.background = colour,
-                _ => words(&mut card.colours),
-            });
-        }
+        });
     }
 
     /// Opens the choice of a colour; the one of another colour is closed.

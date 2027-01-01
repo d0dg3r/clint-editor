@@ -12,8 +12,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-/// How much of the film is played before and after a transition to show it.
-const AROUND: Duration = Duration::from_millis(500);
+/// How much of the film is played before and after what has just been chosen, to show it.
+pub(super) const AROUND: Duration = Duration::from_millis(500);
 
 /// How long the clip at this place takes to change from the one before it.
 pub(super) fn incoming(layout: &Layout, index: usize) -> Duration {

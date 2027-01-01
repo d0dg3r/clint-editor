@@ -8,7 +8,7 @@ use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
-use crate::text::{Colours, TextFont, TextStyle};
+use crate::text::{Colours, Setting, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
@@ -173,6 +173,18 @@ pub struct TitleCard {
 }
 
 impl TitleCard {
+    /// How its words are to be drawn: at the place and size of the style.
+    pub(crate) fn setting(&self) -> Setting<'_> {
+        Setting {
+            words: &self.text,
+            style: self.style,
+            position: None,
+            scale: 1.0,
+            colours: self.colours,
+            font: self.font,
+        }
+    }
+
     /// Starts the words anew from a style: with its colours. The card keeps its own.
     pub fn restyle(&mut self, style: TextStyle) {
         self.style = style;

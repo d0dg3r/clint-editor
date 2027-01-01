@@ -535,6 +535,30 @@ style_box:
 style_lower_third:
   en: Lower third
   de: Bauchbinde
+style_big:
+  en: Big
+  de: Groß
+font:
+  en: Font
+  de: Schrift
+font_neutral:
+  en: Neutral
+  de: Neutral
+font_serif:
+  en: Serif
+  de: Serife
+font_handwriting:
+  en: Handwriting
+  de: Handschrift
+font_poster:
+  en: Poster
+  de: Plakat
+font_rounded:
+  en: Rounded
+  de: Rund
+font_typewriter:
+  en: Typewriter
+  de: Schreibmaschine
 animation:
   en: Animation
   de: Animation
@@ -550,12 +574,57 @@ animation_typewriter:
 animation_pop:
   en: Pop
   de: Aufploppen
-style_big:
-  en: Big
-  de: Groß
 background:
   en: Background
   de: Hintergrund
+text_colour:
+  en: Text colour
+  de: Textfarbe
+text_background:
+  en: Text background
+  de: Texthintergrund
+other_colour:
+  en: Other colour
+  de: Andere Farbe
+hue:
+  en: Hue
+  de: Farbton
+colour_none:
+  en: None
+  de: Keine
+colour_white:
+  en: White
+  de: Weiß
+colour_sun:
+  en: Yellow
+  de: Gelb
+colour_coral:
+  en: Red
+  de: Rot
+colour_sky:
+  en: Light blue
+  de: Hellblau
+colour_lime:
+  en: Light green
+  de: Hellgrün
+colour_teal:
+  en: Teal
+  de: Petrol
+colour_red:
+  en: Brick red
+  de: Ziegelrot
+colour_blue:
+  en: Night blue
+  de: Nachtblau
+colour_green:
+  en: Olive
+  de: Olivgrün
+colour_yellow:
+  en: Mustard
+  de: Senfgelb
+colour_black:
+  en: Black
+  de: Schwarz
 transition:
   en: Transition
   de: Übergang
@@ -670,6 +739,18 @@ mcp_want_colour_title_card:
 mcp_want_colour_text:
   en: "Give the text \"%{words}\" other colours."
   de: "Dem Text «%{words}» andere Farben geben."
+mcp_want_font_title_card:
+  en: "Give the title card \"%{words}\" another font."
+  de: "Der Titelkarte «%{words}» eine andere Schrift geben."
+mcp_want_font_text:
+  en: "Give the text \"%{words}\" another font."
+  de: "Dem Text «%{words}» eine andere Schrift geben."
+mcp_want_font_and_colour_title_card:
+  en: "Give the title card \"%{words}\" another font and other colours."
+  de: "Der Titelkarte «%{words}» eine andere Schrift und andere Farben geben."
+mcp_want_font_and_colour_text:
+  en: "Give the text \"%{words}\" another font and other colours."
+  de: "Dem Text «%{words}» eine andere Schrift und andere Farben geben."
 mcp_want_add_text:
   en: "Add the text \"%{words}\" at %{time}."
   de: "Den Text «%{words}» bei %{time} hinzufügen."
@@ -862,6 +943,9 @@ mcp_change_missing:
 mcp_unknown_background:
   en: A text background is a colour or `none`.
   de: Ein Texthintergrund ist eine Farbe oder `none`.
+mcp_unknown_font:
+  en: That font is not offered.
+  de: Diese Schrift wird nicht angeboten.
 mcp_unknown_style:
   en: That text style is not offered.
   de: Dieser Textstil wird nicht angeboten.
@@ -970,90 +1054,6 @@ play_keys:
 pause_keys:
   en: Pause (Space)
   de: Pause (Leertaste)
-font:
-  en: Font
-  de: Schrift
-font_neutral:
-  en: Neutral
-  de: Neutral
-font_serif:
-  en: Serif
-  de: Serife
-font_handwriting:
-  en: Handwriting
-  de: Handschrift
-font_display:
-  en: Poster
-  de: Plakat
-font_rounded:
-  en: Rounded
-  de: Rund
-font_typewriter:
-  en: Typewriter
-  de: Schreibmaschine
-mcp_want_font_title_card:
-  en: "Give the title card \"%{words}\" another font."
-  de: "Der Titelkarte «%{words}» eine andere Schrift geben."
-mcp_want_font_text:
-  en: "Give the text \"%{words}\" another font."
-  de: "Dem Text «%{words}» eine andere Schrift geben."
-mcp_want_font_and_colour_title_card:
-  en: "Give the title card \"%{words}\" another font and other colours."
-  de: "Der Titelkarte «%{words}» eine andere Schrift und andere Farben geben."
-mcp_want_font_and_colour_text:
-  en: "Give the text \"%{words}\" another font and other colours."
-  de: "Dem Text «%{words}» eine andere Schrift und andere Farben geben."
-mcp_unknown_font:
-  en: That font is not offered.
-  de: Diese Schrift wird nicht angeboten.
-text_colour:
-  en: Text colour
-  de: Textfarbe
-text_background:
-  en: Text background
-  de: Texthintergrund
-other_colour:
-  en: Other colour
-  de: Andere Farbe
-hue:
-  en: Hue
-  de: Farbton
-colour_none:
-  en: None
-  de: Keine
-colour_white:
-  en: White
-  de: Weiß
-colour_sun:
-  en: Yellow
-  de: Gelb
-colour_coral:
-  en: Red
-  de: Rot
-colour_sky:
-  en: Light blue
-  de: Hellblau
-colour_lime:
-  en: Light green
-  de: Hellgrün
-colour_teal:
-  en: Teal
-  de: Petrol
-colour_red:
-  en: Brick red
-  de: Ziegelrot
-colour_blue:
-  en: Night blue
-  de: Nachtblau
-colour_green:
-  en: Olive
-  de: Olivgrün
-colour_yellow:
-  en: Mustard
-  de: Senfgelb
-colour_black:
-  en: Black
-  de: Schwarz
 cut:
   en: Cut
   de: Ausschneiden

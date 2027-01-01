@@ -161,9 +161,9 @@ fn picking_a_style_keeps_the_chosen_font() {
     text.restyle(TextStyle::Box);
     assert_eq!(text.font, TextFont::Rounded);
 
-    let mut title = card(TextFont::Display);
+    let mut title = card(TextFont::Poster);
     title.restyle(TextStyle::LowerThird);
-    assert_eq!(title.font, TextFont::Display);
+    assert_eq!(title.font, TextFont::Poster);
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn a_project_from_before_fonts_could_be_chosen_has_the_neutral_one() {
 fn copies_and_parts_keep_their_font() {
     let (mut editor, _) = with_text(words("Hamburg", TextFont::Rounded));
     let clip = editor.layout().clips[0].id;
-    let card = card(TextFont::Display);
+    let card = card(TextFont::Poster);
     editor.apply(Edit::SetTitleCard { clip, card }).unwrap();
 
     editor.apply(Edit::Split { at: ms(1500) }).unwrap();
@@ -239,7 +239,7 @@ fn copies_and_parts_keep_their_font() {
         let ClipKind::TitleCard(card) = &clip.kind else {
             panic!("not a title card");
         };
-        assert_eq!(card.font, TextFont::Display);
+        assert_eq!(card.font, TextFont::Poster);
     }
     assert!(layout.texts.len() > 1);
     assert!(

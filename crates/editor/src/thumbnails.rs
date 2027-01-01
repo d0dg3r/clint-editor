@@ -5,7 +5,6 @@ use crate::look::Look;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::{ClipPicture, Renderer, Source};
-use crate::text::Setting;
 use crate::{Borders, Film, Picture, PictureError, ShownPart, Size, TitleCard};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,15 +29,7 @@ impl Thumbnails {
 
     /// A title card as it looks in the film.
     pub fn title_card(&self, card: &TitleCard, size: Size) -> Result<Picture, PictureError> {
-        let setting = Setting {
-            words: &card.text,
-            style: card.style,
-            position: None,
-            scale: 1.0,
-            colours: card.colours,
-            font: card.font,
-        };
-        let words = self.renderer.text(&setting, size);
+        let words = self.renderer.text(&card.setting(), size);
         let picture = ClipPicture {
             background: card.background,
             source: None,

@@ -2,7 +2,7 @@
 //! like the rest of the project model.
 
 use crate::anchor::{Anchor, lanes, with_copies};
-use crate::animation::{Animation, Motion};
+use crate::animation::{Animated, Animation};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
@@ -167,12 +167,10 @@ impl PlacedText {
     }
 
     /// What its animation does to it at a film time.
-    pub(crate) fn motion_at(&self, time: Duration) -> Motion {
+    pub(crate) fn animated_at(&self, time: Duration) -> Animated {
         let into = time.saturating_sub(self.start);
         let characters = characters(&self.text.words);
-        self.text
-            .animation
-            .motion(characters, into, self.text.length)
+        self.text.animation.at(characters, into, self.text.length)
     }
 
     /// How opaque it is at a film time, from 0 to 1. 0 outside of it.

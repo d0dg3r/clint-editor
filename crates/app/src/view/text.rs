@@ -7,16 +7,16 @@ use super::colours::Part;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
+use super::transition::AROUND;
 use crate::messages;
-use editor::{Animation, Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextId, TextStyle};
+use editor::{
+    Animation, Colours, Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextFont, TextId, TextStyle,
+};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
-
-/// How much of the film is played before and after a text appears to show how it does.
-const AROUND: Duration = Duration::from_millis(500);
 
 fn animation_name(animation: Animation) -> String {
     match animation {
@@ -183,6 +183,33 @@ impl MainView {
         }
     }
 
+    /// A change by one click: a step of its own.
+    fn click_text(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Text),
+    ) {
+        self.end_adjusting(window, cx);
+        self.change_text(window, cx, change);
+        self.end_adjusting(window, cx);
+    }
+
+    /// Changes the colours or the font of the words of what is selected, a text or a title
+    /// card, as part of the step under way.
+    pub(super) fn change_words(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Colours, &mut TextFont),
+    ) {
+        if self.selected_text().is_some() {
+            self.change_text(window, cx, |text| change(&mut text.colours, &mut text.font));
+        } else {
+            self.change_card(window, cx, |card| change(&mut card.colours, &mut card.font));
+        }
+    }
+
     /// Moves the playhead into the selected text if it is elsewhere, so that what is being
     /// changed is seen.
     pub(super) fn show_selected_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -202,17 +229,12 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.end_adjusting(window, cx);
-        self.change_text(window, cx, |text| text.animation = animation);
-        self.end_adjusting(window, cx);
+        self.click_text(window, cx, |text| text.animation = animation);
         self.play_animation(cx);
     }
 
     /// Plays how the selected text appears, from shortly before it to shortly after.
     fn play_animation(&mut self, cx: &mut Context<Self>) {
-        if self.recording_holds() {
-            return;
-        }
         let Some((start, appeared)) = self
             .selected_text()
             .filter(|text| text.text.animation != Animation::None)
@@ -220,15 +242,8 @@ impl MainView {
         else {
             return;
         };
-        let Some(transport) = &mut self.transport else {
-            return;
-        };
-        self.playhead = start.saturating_sub(AROUND);
-        transport.player.seek(self.playhead);
-        transport.player.play();
-        transport.stop_at = Some(start + appeared + AROUND);
-        self.remember_playhead();
-        cx.notify();
+        let from = start.saturating_sub(AROUND);
+        self.play_once(from, start + appeared + AROUND, cx);
     }
 
     /// Brings the field and sliders up to date with the selected text. Call before each
@@ -267,9 +282,7 @@ impl MainView {
             chooser(("text-style", i), text.style == style)
                 .label(super::title_card::style_name(style))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.end_adjusting(window, cx);
-                    this.change_text(window, cx, |text| text.restyle(style));
-                    this.end_adjusting(window, cx);
+                    this.click_text(window, cx, |text| text.restyle(style));
                 }))
         });
         let styles = div().flex().flex_wrap().gap_2().children(styles);
@@ -308,7 +321,7 @@ impl MainView {
                 body: self.colour_choice(Part::Words, cx),
             },
             Section {
-                title: t!("background").into_owned(),
+                title: t!("text_background").into_owned(),
                 body: self.colour_choice(Part::Behind, cx),
             },
         ];

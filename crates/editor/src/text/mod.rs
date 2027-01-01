@@ -6,8 +6,6 @@
 
 use crate::render::Size;
 
-mod font;
-mod sample;
 use cosmic_text::{
     Attrs, Buffer, Family, FontSystem, LayoutRun, Metrics, Shaping, SwashCache, SwashContent,
     Weight, Wrap, fontdb,
@@ -18,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
+
+mod font;
+mod sample;
 
 /// How a text looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -256,9 +257,7 @@ impl Faces {
             glyphs: SwashCache::new(),
         }
     }
-}
 
-impl Faces {
     /// Adds how much the letters of a line cover, its left end on the baseline at `origin`.
     fn ink(&mut self, run: &LayoutRun<'_>, origin: (f32, f32), cover: &mut Cover) {
         for glyph in run.glyphs {

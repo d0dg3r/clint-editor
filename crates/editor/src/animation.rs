@@ -36,7 +36,7 @@ impl Animation {
 
 /// What an animation does to a text at one moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Motion {
+pub(crate) struct Animated {
     pub opacity: f32,
     /// How far below its place it is, as a fraction of the picture's shorter side.
     pub below: f32,
@@ -46,9 +46,9 @@ pub(crate) struct Motion {
     pub typed: Option<usize>,
 }
 
-impl Motion {
+impl Animated {
     /// A text that has appeared and is not leaving.
-    pub(crate) const STILL: Motion = Motion {
+    pub(crate) const STILL: Animated = Animated {
         opacity: 1.0,
         below: 0.0,
         scale: 1.0,
@@ -72,7 +72,7 @@ impl Animation {
     }
 
     /// The state `into` a text of `characters` that is shown for `length`.
-    pub(crate) fn motion(self, characters: usize, into: Duration, length: Duration) -> Motion {
+    pub(crate) fn at(self, characters: usize, into: Duration, length: Duration) -> Animated {
         let appearing = self.appearing(characters, length);
         // Rise and pop leave the way they came, in reverse.
         let from_an_end = match self {
@@ -80,31 +80,31 @@ impl Animation {
             _ => into.min(length.saturating_sub(into)),
         };
         if from_an_end >= appearing {
-            return Motion::STILL;
+            return Animated::STILL;
         }
         let done = from_an_end.as_secs_f32() / appearing.as_secs_f32();
         match self {
-            Animation::None => Motion::STILL,
-            Animation::Rise => Motion {
+            Animation::None => Animated::STILL,
+            Animation::Rise => Animated {
                 opacity: done,
                 below: HEIGHT * (1.0 - done).powi(3),
-                ..Motion::STILL
+                ..Animated::STILL
             },
             Animation::Pop => {
                 // Past its size by a tenth, and back.
                 let left = done - 1.0;
                 let jump = 1.0 + 2.70158 * left.powi(3) + 1.70158 * left.powi(2);
-                Motion {
+                Animated {
                     opacity: (3.0 * done).min(1.0),
                     scale: 0.3 + 0.7 * jump,
-                    ..Motion::STILL
+                    ..Animated::STILL
                 }
             }
             Animation::Typewriter => {
                 let written = from_an_end.as_nanos() * characters as u128 / appearing.as_nanos();
-                Motion {
+                Animated {
                     typed: Some(written as usize),
-                    ..Motion::STILL
+                    ..Animated::STILL
                 }
             }
         }

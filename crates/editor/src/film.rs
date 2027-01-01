@@ -1,7 +1,7 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
-use crate::animation::Motion;
+use crate::animation::Animated;
 use crate::frame_rate::{FrameRate, SLACK};
 use crate::framing::Borders;
 use crate::look::Look;
@@ -516,14 +516,7 @@ impl Pictures {
 
     /// Draws the words of a title card, unless they are drawn already.
     fn draw_card(&mut self, id: ClipId, card: &TitleCard) {
-        let setting = Setting {
-            words: &card.text,
-            style: card.style,
-            position: None,
-            scale: 1.0,
-            colours: card.colours,
-            font: card.font,
-        };
+        let setting = card.setting();
         let size = self.size;
         if !self
             .card_words
@@ -538,7 +531,7 @@ impl Pictures {
 
     /// Draws the texts shown at a film time, and says how opaque each is and how its
     /// animation moves it, from back to front.
-    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32, Motion)> {
+    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32, Animated)> {
         let layout = self.film.layout.clone();
         let size = self.size;
         let mut shown = Vec::new();
@@ -557,7 +550,7 @@ impl Pictures {
                 self.texts
                     .insert(text.id, Drawn::new(renderer, &setting, size));
             }
-            shown.push((text.id, opacity, text.motion_at(time)));
+            shown.push((text.id, opacity, text.animated_at(time)));
         }
         self.texts
             .retain(|id, _| shown.iter().any(|(shown, ..)| shown == id));
@@ -623,11 +616,11 @@ impl Pictures {
             Some(_) => self.draw_texts(time + SLACK),
             None => Vec::new(),
         };
-        let texts = texts.iter().filter_map(|&(id, opacity, motion)| {
+        let texts = texts.iter().filter_map(|&(id, opacity, animated)| {
             let layer = self.texts.get(&id)?.layer.as_ref()?;
             Some(Lettering {
                 layer,
-                motion,
+                animated,
                 opacity,
             })
         });

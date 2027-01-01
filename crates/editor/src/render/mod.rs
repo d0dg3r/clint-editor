@@ -1,7 +1,7 @@
 //! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
 //! Preview and export both use it.
 
-use crate::animation::Motion;
+use crate::animation::Animated;
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
 use crate::media::frame::{Curve, Frame, Orientation, Plane};
@@ -157,8 +157,8 @@ struct Over {
 /// A text layer and how it is to be laid on the picture.
 pub(crate) struct Lettering<'a> {
     pub(crate) layer: &'a TextLayer,
-    pub(crate) motion: Motion,
-    /// From 0 to 1, beside that of the motion.
+    pub(crate) animated: Animated,
+    /// From 0 to 1, beside that of the animated.
     pub(crate) opacity: f32,
 }
 
@@ -377,11 +377,9 @@ impl Gpu {
                 frame,
                 orientation,
                 part,
-                moving,
                 uploaded,
                 borders,
-                look,
-                number,
+                ..
             } = source;
             let (width, height) = frame.size();
             if !self.fits(width, height) {
@@ -393,18 +391,7 @@ impl Gpu {
             let planes = self.planes(frame, uploaded);
             let draw = |cover| {
                 let rect = place(shape, cover, size);
-                self.layer(
-                    frame,
-                    &planes,
-                    orientation,
-                    part,
-                    moving,
-                    rect,
-                    look,
-                    number,
-                    size,
-                    None,
-                )
+                self.layer(&source, &planes, rect, size, None)
             };
             layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
@@ -413,7 +400,7 @@ impl Gpu {
         }
         let words = words.map(|layer| Lettering {
             layer,
-            motion: Motion::STILL,
+            animated: Animated::STILL,
             opacity: 1.0,
         });
         let words = self.text_bindings(words.as_slice(), size)?;
@@ -449,18 +436,19 @@ impl Gpu {
                 if !self.fits(width, height) {
                     return Err(RenderError::UnsupportedSize);
                 }
-                Ok(self.layer(
-                    overlay.frame,
-                    &self.planes(overlay.frame, None),
-                    overlay.orientation,
-                    WHOLE,
-                    false,
-                    overlay.rect,
-                    Look::default(),
-                    0,
-                    film,
-                    Some(overlay.opacity),
-                ))
+                let source = Source {
+                    frame: overlay.frame,
+                    orientation: overlay.orientation,
+                    part: WHOLE,
+                    moving: false,
+                    uploaded: None,
+                    borders: Borders::Black,
+                    look: Look::default(),
+                    number: 0,
+                };
+                let planes = self.planes(overlay.frame, None);
+                let opacity = Some(overlay.opacity);
+                Ok(self.layer(&source, &planes, overlay.rect, film, opacity))
             })
             .collect()
     }
@@ -516,25 +504,28 @@ impl Gpu {
         planes
     }
 
-    /// Describes how to draw its `part` into `rect`, fractions of the
+    /// Describes how to draw the source's `part` into `rect`, fractions of the
     /// film.
     /// `overlay` is the opacity of an overlay, which also shows through where it is
     /// transparent; the picture of a clip does not.
-    #[allow(clippy::too_many_arguments)]
     fn layer(
         &self,
-        frame: &Frame,
+        source: &Source<'_>,
         views: &[wgpu::TextureView],
-        orientation: Orientation,
-        part: [f32; 4],
-        moving: bool,
         rect: [f32; 4],
-        look: Look,
-        number: u64,
         film: Size,
         overlay: Option<f32>,
     ) -> wgpu::BindGroup {
         let gpu = self;
+        let &Source {
+            frame,
+            orientation,
+            part,
+            moving,
+            look,
+            number,
+            ..
+        } = source;
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
         let kg = 1.0 - kr - kb;
@@ -629,7 +620,7 @@ impl Gpu {
         let gpu = self;
         let Lettering {
             layer: text,
-            motion,
+            animated,
             opacity,
         } = *lettering;
         let picture = self.upload_texture(
@@ -641,18 +632,18 @@ impl Gpu {
         let (width, height) = (film.width as f32, film.height as f32);
         let (own_width, own_height) = (text.size.width as f32, text.size.height as f32);
         // About its middle, and from below.
-        let grown = (motion.scale - 1.0) / 2.0;
-        let below = motion.below * width.min(height);
-        let written = written(text, motion.typed);
+        let grown = (animated.scale - 1.0) / 2.0;
+        let below = animated.below * width.min(height);
+        let written = written(text, animated.typed);
         let (behind, behind_colour) = text.behind.unwrap_or_default();
         let uniform = Over {
             rect: [
                 (text.left as f32 - grown * own_width) / width,
                 (text.top as f32 - grown * own_height + below) / height,
-                own_width * motion.scale / width,
-                own_height * motion.scale / height,
+                own_width * animated.scale / width,
+                own_height * animated.scale / height,
             ],
-            opacity: opacity * motion.opacity,
+            opacity: opacity * animated.opacity,
             top: written.top / own_height,
             bottom: written.bottom / own_height,
             cut: written.cut / own_width,

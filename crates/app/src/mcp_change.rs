@@ -12,6 +12,8 @@ use editor::{
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::hash::Hash;
 use std::path::PathBuf;
@@ -55,7 +57,7 @@ pub struct ChangeRequest {
     pub borders: Option<String>,
     pub transition: Option<String>,
     pub style: Option<String>,
-    /// The font of a text or title card: `neutral`, `serif`, `handwriting`, `display`,
+    /// The font of a text or title card: `neutral`, `serif`, `handwriting`, `poster`,
     /// `rounded` or `typewriter`. A `style` keeps the chosen font.
     pub font: Option<String>,
     /// How a text appears and leaves: none, rise, typewriter or pop.
@@ -776,8 +778,7 @@ fn title_card(request: &ChangeRequest, mut card: TitleCard) -> Result<TitleCard,
 /// Takes over the font that the request names.
 fn font(request: &ChangeRequest, font: &mut TextFont) -> Result<(), String> {
     if let Some(name) = &request.font {
-        *font = serde_json::from_value(name.as_str().into())
-            .map_err(|_| t!("mcp_unknown_font").into_owned())?;
+        *font = named(name, t!("mcp_unknown_font"))?;
     }
     Ok(())
 }
@@ -807,14 +808,14 @@ fn text_style(name: Option<&str>) -> Result<TextStyle, String> {
     }
 }
 
+/// The value that the project file, and with it MCP, knows by this name; `unknown` for
+/// any other.
+fn named<T: DeserializeOwned>(name: &str, unknown: Cow<'_, str>) -> Result<T, String> {
+    serde_json::from_value(name.into()).map_err(|_| unknown.into_owned())
+}
+
 fn animation(name: &str) -> Result<Animation, String> {
-    match name {
-        "none" => Ok(Animation::None),
-        "rise" => Ok(Animation::Rise),
-        "typewriter" => Ok(Animation::Typewriter),
-        "pop" => Ok(Animation::Pop),
-        _ => Err(t!("mcp_unknown_animation").into_owned()),
-    }
+    named(name, t!("mcp_unknown_animation"))
 }
 
 /// What the sentence about a text adds when its animation is to change from `from`.
@@ -871,11 +872,7 @@ fn ratio(name: &str) -> Result<AspectRatio, String> {
 fn movement(name: &str) -> Result<Option<Movement>, String> {
     match name {
         "none" => Ok(None),
-        "zoom_in" => Ok(Some(Movement::ZoomIn)),
-        "zoom_out" => Ok(Some(Movement::ZoomOut)),
-        "left" => Ok(Some(Movement::Left)),
-        "right" => Ok(Some(Movement::Right)),
-        _ => Err(t!("mcp_unknown_movement").into_owned()),
+        _ => named(name, t!("mcp_unknown_movement")).map(Some),
     }
 }
 

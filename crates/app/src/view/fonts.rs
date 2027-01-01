@@ -31,7 +31,7 @@ fn name(font: TextFont) -> String {
         TextFont::Neutral => t!("font_neutral"),
         TextFont::Serif => t!("font_serif"),
         TextFont::Handwriting => t!("font_handwriting"),
-        TextFont::Display => t!("font_display"),
+        TextFont::Poster => t!("font_poster"),
         TextFont::Rounded => t!("font_rounded"),
         TextFont::Typewriter => t!("font_typewriter"),
     }
@@ -83,12 +83,9 @@ impl MainView {
                 .w_full()
                 .children(written)
                 .on_click(cx.listener(move |this, _, window, cx| {
+                    // A step of its own.
                     this.end_adjusting(window, cx);
-                    if this.selected_text().is_some() {
-                        this.change_text(window, cx, |text| text.font = font);
-                    } else {
-                        this.change_card(window, cx, |card| card.font = font);
-                    }
+                    this.change_words(window, cx, |_, chosen| *chosen = font);
                     this.end_adjusting(window, cx);
                 }));
             // Its width is given, as the chosen button would be narrower and the rows would

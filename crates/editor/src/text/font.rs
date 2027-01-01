@@ -11,7 +11,7 @@ pub enum TextFont {
     Serif,
     Handwriting,
     /// Heavy and narrow, for headlines.
-    Display,
+    Poster,
     Rounded,
     Typewriter,
 }
@@ -21,7 +21,7 @@ impl TextFont {
         TextFont::Neutral,
         TextFont::Serif,
         TextFont::Handwriting,
-        TextFont::Display,
+        TextFont::Poster,
         TextFont::Rounded,
         TextFont::Typewriter,
     ];
@@ -60,7 +60,7 @@ impl TextFont {
                     Some(include_bytes!("../../fonts/Caveat-Variable.ttf")),
                 )
             },
-            TextFont::Display => face(
+            TextFont::Poster => face(
                 "Anton",
                 400,
                 Some(include_bytes!("../../fonts/Anton-Regular.ttf")),
