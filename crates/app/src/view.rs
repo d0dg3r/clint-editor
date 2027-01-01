@@ -529,9 +529,25 @@ impl MainView {
         let Some(ask) = self.agent_ask.take() else {
             return;
         };
+        let Some(editor) = self.editor.clone() else {
+            let failed = Verdict::Failed(t!("error_graphics").into_owned());
+            let _ = ask.reply.send(failed);
+            return;
+        };
+        // From the film as it is now: it may have changed since the question.
+        let edit = match ask.edit(&lock(&editor).layout()) {
+            Ok(edit) => edit,
+            Err(said) => {
+                self.message = Some(said.clone());
+                let _ = ask.reply.send(Verdict::Failed(said));
+                self.show_next_agent_ask(window, cx);
+                cx.notify();
+                return;
+            }
+        };
         // Copying may copy a recording and open a video, so it is an action.
-        if matches!(ask.edit, Edit::CopyTo { .. }) {
-            let Ask { edit, reply, .. } = ask;
+        if matches!(edit, Edit::CopyTo { .. }) {
+            let reply = ask.reply;
             self.perform(
                 async move { Ok(Some(Action::AgentCopy { edit, reply })) },
                 window,
@@ -540,7 +556,6 @@ impl MainView {
             self.show_next_agent_ask(window, cx);
             return;
         }
-        let edit = ask.edit.clone();
         let verdict = match self.edit(window, cx, {
             let edit = edit.clone();
             move |editor| editor.apply(edit)

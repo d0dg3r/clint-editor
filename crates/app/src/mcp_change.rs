@@ -311,13 +311,21 @@ pub fn edit_of(
             let to = need(request.index, "index")?;
             Ok(Edit::MoveClips { clips, to })
         }
-        "set_levels" => Ok(Edit::SetLevels {
-            item: item(layout, request)?,
-            levels: Levels {
-                volume: request.volume.unwrap_or(100),
-                ..Levels::default()
-            },
-        }),
+        "set_levels" => {
+            let item = item(layout, request)?;
+            let current = match item {
+                Item::Clip(id) => layout.clip(id).map(|clip| clip.levels),
+                Item::Sound(id) => layout.sound(id).map(|sound| sound.levels),
+                _ => None,
+            };
+            Ok(Edit::SetLevels {
+                item,
+                levels: Levels {
+                    volume: request.volume.unwrap_or(100),
+                    ..current.unwrap_or_default()
+                },
+            })
+        }
         "set_effect" => Ok(Edit::SetEffect {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             effect: match request.effect.as_deref() {

@@ -26,10 +26,21 @@ use tokio_util::sync::CancellationToken;
 
 /// A change an agent wants. The film stays as it is until the person answers.
 pub struct Ask {
-    pub edit: Edit,
+    pub request: ChangeRequest,
+    /// The playhead when it was asked for, which the person was told.
+    pub playhead: Duration,
     /// What the window shows before the person accepts or refuses.
     pub consent: String,
     pub reply: oneshot::Sender<Verdict>,
+}
+
+impl Ask {
+    /// The edit to carry out once the person accepts, for a film laid out as `layout`.
+    /// It is made anew from what was asked, so that only what that names changes, and
+    /// not what was changed while the person read the question.
+    pub fn edit(&self, layout: &Layout) -> Result<Edit, String> {
+        mcp_change::edit_of(&self.request, layout, self.playhead)
+    }
 }
 
 /// What the person answered, or what became of an accepted change.
@@ -277,14 +288,15 @@ impl ClintServer {
         };
         let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
         let asked = mcp_change::asked(&request, &mut lock(editor), playhead);
-        let (edit, consent) = match asked {
-            Ok(asked) => asked,
+        let consent = match asked {
+            Ok((_, consent)) => consent,
             Err(reason) => return Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         };
         let (reply, answer) = oneshot::channel();
         if asks
             .send(Ask {
-                edit,
+                request,
+                playhead,
                 consent,
                 reply,
             })
@@ -793,6 +805,128 @@ mod tests {
     fn asked_for(editor: &mut Editor, request: serde_json::Value) -> (Edit, String) {
         let request: ChangeRequest = serde_json::from_value(request).unwrap();
         mcp_change::asked(&request, editor, Duration::ZERO).unwrap()
+    }
+
+    /// A change that waits for the person, asked for as an agent does.
+    fn waiting(editor: &mut Editor, request: serde_json::Value) -> Ask {
+        let request: ChangeRequest = serde_json::from_value(request).unwrap();
+        let playhead = Duration::ZERO;
+        let (_, consent) = mcp_change::asked(&request, editor, playhead).unwrap();
+        let (reply, _) = oneshot::channel();
+        Ask {
+            request,
+            playhead,
+            consent,
+            reply,
+        }
+    }
+
+    fn accept(editor: &mut Editor, ask: &Ask) {
+        let edit = ask.edit(&editor.layout()).unwrap();
+        editor.apply(edit).unwrap();
+    }
+
+    #[test]
+    fn an_accepted_change_leaves_what_was_changed_meanwhile() {
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let text = editor::Text {
+            words: "Hello".into(),
+            ..Default::default()
+        };
+        editor.apply(Edit::AddText { at: playhead, text }).unwrap();
+        let clip = editor.layout().clips[0].id.number();
+        let text = editor.layout().texts[0].id.number();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        let at = Duration::ZERO;
+        editor
+            .apply(Edit::AddOverlay { path: picture, at })
+            .unwrap();
+        let overlay = editor.layout().overlays[0].id.number();
+
+        // Several wait at once: each names one thing.
+        let changes = [
+            json!({"kind": "set_text", "text": text, "font": "serif"}),
+            json!({"kind": "set_text", "text": text, "text_colour": [1, 2, 3]}),
+            json!({"kind": "set_title_card", "clip": clip, "font": "rounded"}),
+            json!({"kind": "set_title_card", "clip": clip, "background": [4, 5, 6]}),
+            json!({"kind": "set_overlay", "overlay": overlay, "opacity": 50}),
+            json!({"kind": "set_overlay", "overlay": overlay, "size": 0.5}),
+            json!({"kind": "set_adjustments", "clip": clip, "brightness": 10}),
+            json!({"kind": "set_adjustments", "clip": clip, "contrast": 20}),
+        ];
+        let asks: Vec<Ask> = (changes.into_iter())
+            .map(|change| waiting(&mut editor, change))
+            .collect();
+        for ask in &asks {
+            accept(&mut editor, ask);
+        }
+
+        let layout = editor.layout();
+        let text = &layout.texts[0].text;
+        assert_eq!(text.font, TextFont::Serif);
+        assert_eq!(text.colours.text, Some([1, 2, 3]));
+        let ClipKind::TitleCard(card) = &layout.clips[0].kind else {
+            panic!("no card");
+        };
+        assert_eq!(card.font, TextFont::Rounded);
+        assert_eq!(card.background, [4, 5, 6]);
+        let settings = &layout.overlays[0].settings;
+        assert_eq!((settings.opacity, settings.size), (50, 0.5));
+        let adjustments = layout.clips[0].look.adjustments;
+        assert_eq!((adjustments.brightness, adjustments.contrast), (10, 20));
+    }
+
+    #[test]
+    fn a_change_of_something_gone_meanwhile_is_refused() {
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let clip = editor.layout().clips[0].id;
+        let change = json!({"kind": "set_title_card", "clip": clip.number(), "words": "x"});
+        let ask = waiting(&mut editor, change);
+
+        editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
+
+        assert_eq!(
+            ask.edit(&editor.layout()).map(drop),
+            Err(t!("error_gone").into_owned())
+        );
+    }
+
+    #[test]
+    fn loudness_asked_for_keeps_the_fades() {
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let clip = editor.layout().clips[0].id;
+        let item = Item::Clip(clip);
+        let levels = editor::Levels {
+            fade_in: Duration::from_secs(1),
+            ..Default::default()
+        };
+        editor.apply(Edit::SetLevels { item, levels }).unwrap();
+
+        let change = json!({
+            "kind": "set_levels", "item": "clip", "id": clip.number(), "volume": 40,
+        });
+        let ask = waiting(&mut editor, change);
+        accept(&mut editor, &ask);
+
+        let levels = editor.layout().clips[0].levels;
+        assert_eq!((levels.volume, levels.fade_in.as_secs()), (40, 1));
     }
 
     /// What can be asked for is in what is read, and is named to the person.
