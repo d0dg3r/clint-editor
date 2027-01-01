@@ -37,8 +37,10 @@ impl ShownPart {
     /// Left, top, width and height as fractions of the picture. A part that is too small or
     /// reaches beyond the picture is made large enough and moved inside.
     pub fn new([left, top, width, height]: [f32; 4]) -> ShownPart {
-        // `max` first: it also replaces what is no number.
-        let side = |length: f32| length.max(Self::SMALLEST).min(1.0);
+        let side = |length: f32| match length.is_nan() {
+            true => Self::SMALLEST,
+            false => length.clamp(Self::SMALLEST, 1.0),
+        };
         let (width, height) = (side(width), side(height));
         let start = |at: f32, length: f32| at.max(0.0).min(1.0 - length);
         let steps = |share: f32| (share * STEPS).round() as u16;

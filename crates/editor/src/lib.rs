@@ -502,7 +502,7 @@ impl Editor {
         // Older projects did not note it.
         let shape = match clip.shape {
             Some(shape) => shape,
-            None => self.import(&source.to_owned()).ok()?.shape,
+            None => self.import(source).ok()?.shape,
         };
         let shape = match clip.rotation % 2 {
             0 => shape,
