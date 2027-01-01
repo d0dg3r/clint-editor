@@ -139,6 +139,7 @@ impl MainView {
                         let item = Item::Clip(clip.id);
                         sections.extend(self.level_sections(item, source, clip.levels, cx));
                     }
+                    sections.extend(self.clip_speech_section(&clip, cx));
                 }
                 let look = self.look_sections(&clip, window, cx);
                 sections.extend(look.map(|(title, body)| Section { title, body }));

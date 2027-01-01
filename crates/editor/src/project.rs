@@ -656,7 +656,7 @@ impl Project {
             sounds.extend(self.copy_sounds(clip, copy));
         }
         for &(clip, copy) in copies {
-            self.copy_texts(clip, copy, &sounds);
+            self.copy_texts(clip, copy, copies, &sounds);
             self.copy_overlays(clip, copy);
         }
     }
@@ -763,6 +763,7 @@ impl Project {
         for anchor in self.anchors_mut() {
             anchor.follow(&split);
         }
+        self.split_speech(shown.id, id);
         Some(id)
     }
 
@@ -885,7 +886,7 @@ impl Project {
                     .find(|(original, _)| *original == anchor.clip());
                 copy.map_or(anchor, |&(_, copy)| anchor.in_copy(copy))
             };
-            self.add_copies(copied, in_copy, at, at_home);
+            self.add_copies(copied, in_copy, &copies, at, at_home);
             return Ok(Item::Clip(copies[0].1));
         }
         // What is not a clip is alone, and gets an anchor of its own if it had one.
@@ -902,7 +903,7 @@ impl Project {
         } else {
             None
         };
-        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), at, at_home);
+        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), &[], at, at_home);
         added.ok_or(EditError::Gone)
     }
 
@@ -914,6 +915,7 @@ impl Project {
         &mut self,
         copied: &Project,
         anchored: impl Fn(Anchor) -> Anchor,
+        clips: &[(ClipId, ClipId)],
         at: Duration,
         at_home: bool,
     ) -> Option<Item> {
@@ -935,7 +937,8 @@ impl Project {
             let id = TextId(self.new_number());
             // Words taken from a sound that came along belong to its copy.
             let from_sound = text.sound_among(&sounds);
-            let copy = text.renamed(id, anchored(text.anchor), from_sound);
+            let from_clip = text.clip_among(clips);
+            let copy = text.renamed(id, anchored(text.anchor), from_sound, from_clip);
             self.texts.push(copy);
             added = Some(Item::Text(id));
         }
@@ -1116,7 +1119,8 @@ impl Project {
         if clip.is_still() {
             return None;
         }
-        clip.speed = speed;
+        let old = std::mem::replace(&mut clip.speed, speed);
+        self.stretch_speech(id, old, speed);
         Some(())
     }
 

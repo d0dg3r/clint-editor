@@ -77,7 +77,7 @@ pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 pub use update::{Release, Updates};
 pub use waveforms::{PEAKS_PER_SECOND, Waveform, Waveforms};
-pub use whisper::RecognitionError;
+pub use whisper::{Heard, RecognitionError, SpeechJob, SpeechProgress, SpeechSource};
 
 use claim::Claim;
 use film::Machine;
@@ -112,6 +112,12 @@ pub enum Edit {
     /// Runs recognition on a comment sound. The texts of that recognition are replaced.
     /// An ordinary sound is left as it is. Failure leaves the previous texts.
     RecogniseComment { sound: SoundId },
+    /// Writes what is said in the used part of a video clip as texts at the lower edge.
+    /// The texts written from this clip's speech before are replaced.
+    RecogniseClip { clip: ClipId },
+    /// Writes what a `SpeechJob` heard, which is the second half of both edits above for
+    /// whoever lets the listening run on another thread.
+    WriteSpeech(Box<Heard>),
     /// Pins a sound to the clip it starts over, so that it moves and is deleted with it, or
     /// lets it keep its film time again. Neither moves the sound.
     PinSound { sound: SoundId, pinned: bool },
@@ -328,6 +334,11 @@ impl std::fmt::Display for PictureError {
 
 impl std::error::Error for PictureError {}
 
+/// Whether the file has a sound at all, so that speech can be looked for in it.
+pub fn has_sound(path: &Path) -> bool {
+    Audio::open(path).is_some()
+}
+
 /// Below this the recording is treated as silence.
 const SILENT: f32 = 1e-4;
 
@@ -511,6 +522,8 @@ impl Editor {
             | Edit::AddComment { .. }
             | Edit::AddOverlay { .. }
             | Edit::RecogniseComment { .. }
+            | Edit::RecogniseClip { .. }
+            | Edit::WriteSpeech(_)
             | Edit::Relocate { .. } => Ok(Outcome::Unknown),
             // Both would keep a recording of what they paste.
             Edit::Paste { at } => match &self.copied {
@@ -722,8 +735,22 @@ impl Editor {
                 self.recognition_problem = None;
                 self.layout().sound(sound).ok_or(EditError::Gone)?;
                 if self.project.is_comment(sound) {
-                    self.recognise_comment(sound);
+                    self.recognise(SpeechSource::Comment(sound))?;
                 }
+                Ok(None)
+            }
+            Edit::RecogniseClip { clip } => {
+                self.recognition_problem = None;
+                let layout = self.layout();
+                let found = layout.clip(clip).ok_or(EditError::Gone)?;
+                if matches!(found.kind, ClipKind::Video { .. }) {
+                    self.recognise(SpeechSource::Clip(clip))?;
+                }
+                Ok(None)
+            }
+            Edit::WriteSpeech(heard) => {
+                self.recognition_problem = None;
+                self.write_speech(&heard)?;
                 Ok(None)
             }
             Edit::SetTransition { clip, transition } => {

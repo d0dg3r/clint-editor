@@ -44,6 +44,21 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 what = sound_at(before, *sound)
             )
         }
+        Edit::RecogniseClip { clip } => {
+            let sentence = t!("mcp_want_recognise_clip", what = clip_at(before, *clip));
+            let written = (before.texts.iter())
+                .filter(|text| text.from_clip == Some(*clip))
+                .count();
+            match written {
+                0 => sentence,
+                count => with(
+                    sentence,
+                    vec![t!("mcp_replaced", count = count).into_owned()],
+                ),
+            }
+        }
+        // No request names it: it is what the window does when listening ends.
+        Edit::WriteSpeech(_) => Default::default(),
         Edit::InsertTitleCard { playhead, card } => {
             let sentence = t!(
                 "mcp_want_title_card",

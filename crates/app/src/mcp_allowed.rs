@@ -27,7 +27,7 @@ fn takes(request: &ChangeRequest) -> Option<&'static [Kind]> {
             &[Video, Photo]
         }
         "set_movement" => &[Photo],
-        "set_speed" => &[Video],
+        "set_speed" | "recognise_clip" | "recognize_clip" => &[Video],
         "set_length" => &[Photo, TitleCard],
         // Only a video has a sound of its own.
         "set_levels" if request.item.as_deref() == Some("clip") => &[Video],
@@ -105,6 +105,12 @@ pub fn right_kind(request: &ChangeRequest, layout: &Layout) -> Result<(), String
                 Some(sound) if !sound.comment => refused(t!("mcp_not_a_comment")),
                 _ => Ok(()),
             }
+        }
+        "recognise_clip" | "recognize_clip"
+            if (clip.and_then(PlacedClip::source))
+                .is_some_and(|video| !editor::has_sound(video)) =>
+        {
+            refused(t!("mcp_clip_has_no_sound"))
         }
         "set_overlay" => {
             let image = (layout.overlays.iter())
