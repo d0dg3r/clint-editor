@@ -264,7 +264,7 @@ fn a_project_from_before_opens_with_whole_pictures() {
     // A whole picture is not written, so the file is as version 4 wrote it.
     let text = std::fs::read_to_string(&project).unwrap();
     assert!(!text.contains("shown"), "{text}");
-    std::fs::write(&project, text.replace("\"version\": 5", "\"version\": 4")).unwrap();
+    std::fs::write(&project, text.replace("\"version\": 6", "\"version\": 4")).unwrap();
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();

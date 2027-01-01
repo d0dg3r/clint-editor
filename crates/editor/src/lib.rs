@@ -14,6 +14,7 @@ mod history;
 mod import;
 mod log;
 mod look;
+mod loudness;
 mod media;
 mod mix;
 mod movement;
@@ -48,6 +49,7 @@ pub use framing::{AspectRatio, Borders};
 pub use import::Added;
 pub use log::{fault, report, start_log};
 pub use look::{Adjustments, Effect, Look};
+pub use loudness::Measuring;
 pub use media::audio::{CHANNELS, SAMPLE_RATE};
 pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
@@ -130,6 +132,9 @@ pub enum Edit {
     },
     /// Sets how loud a clip or a sound is.
     SetLevels { item: Item, levels: Levels },
+    /// Brings all videos on the main track to the same loudness, or leaves each as it was
+    /// recorded again. One clip or sound is switched by `SetLevels`.
+    EvenLoudness { on: bool },
     /// Puts a title card behind the clip shown at the playhead, at the end if there is
     /// none. It is shown for three seconds.
     InsertTitleCard { playhead: Duration, card: TitleCard },
@@ -414,11 +419,13 @@ impl Editor {
             renderer: Arc::new(Renderer::new()?),
             devices: Mutex::new(Devices::default()),
             photos: Arc::default(),
+            loudness: Default::default(),
             decoding,
         });
         let nothing = Film {
             layout: Arc::default(),
             missing: Arc::default(),
+            gains: Arc::default(),
             project_number: 0,
             machine: machine.clone(),
         };
@@ -772,6 +779,10 @@ impl Editor {
                     .ok_or(EditError::Gone)?;
                 Ok(None)
             }
+            Edit::EvenLoudness { on } => {
+                self.project.even_loudness(on);
+                Ok(None)
+            }
             Edit::Trim { clip, edge, to } => {
                 self.project
                     .trim_clip(clip, edge, to)
@@ -1047,6 +1058,13 @@ impl Editor {
         self.machine.renderer.text_area(&text.setting(), size)
     }
 
+    /// How the measuring of loudness goes, which `film` starts where it is needed.
+    pub fn loudness(&self) -> Measuring {
+        Measuring {
+            measurements: self.machine.loudness.clone(),
+        }
+    }
+
     /// A maker of the loudness curves of sounds, to be used on another thread.
     pub fn waveforms(&self) -> Waveforms {
         Waveforms::default()
@@ -1056,11 +1074,16 @@ impl Editor {
         self.project.layout()
     }
 
-    /// The film as it is now, to play or export it.
+    /// The film as it is now, to play or export it. A loudness that is not known yet is
+    /// measured meanwhile, see `loudness`; a film taken afterwards sounds evened.
     pub fn film(&self) -> Film {
+        let layout = self.project.layout();
+        let missing = self.missing().into_iter().collect();
+        let gains = self.machine.loudness.gains(&layout, &missing);
         Film {
-            layout: Arc::new(self.project.layout()),
-            missing: Arc::new(self.missing().into_iter().collect()),
+            layout: Arc::new(layout),
+            missing: Arc::new(missing),
+            gains: Arc::new(gains),
             project_number: self.project_number,
             machine: self.machine.clone(),
         }

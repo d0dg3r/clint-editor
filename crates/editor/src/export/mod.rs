@@ -186,7 +186,13 @@ impl ExportJob {
 
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
         let sound = work.path.join("sound.raw");
-        write_sound(&self.film, &sound, cancel)?;
+        // Nothing is left out because it is still being measured.
+        let measured = self.film.with_every_loudness(cancel);
+        let measured = measured.map_err(|path| ExportError::Sound(SoundError { path }))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(ExportError::Cancelled);
+        }
+        write_sound(&measured, &sound, cancel)?;
         let film = work.path.join("film.mp4");
         let sound_rate = self.preset.sound_bit_rate();
         let mut pictures = self.film.pictures(size);

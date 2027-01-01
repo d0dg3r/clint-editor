@@ -84,6 +84,9 @@ const ADD_ROOM: Pixels = px(1100.);
 pub struct MainView {
     /// The MCP server of this window, while the person has turned MCP on. Dropped before
     /// the editor, so that a reader never outlives the project lock.
+    /// How the measuring of loudness goes, and whether the window waits for it.
+    measuring: Option<editor::Measuring>,
+    waiting_for_loudness: bool,
     mcp: Option<WindowMcp>,
     /// The receiver of the MCP server that is on now, so a stopped server cannot drop a later ask.
     agent_asks: Option<Arc<Mutex<Receiver<Ask>>>>,
@@ -264,6 +267,7 @@ impl MainView {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let save = editor.as_ref().map(Editor::save_status);
+        let measuring = editor.as_ref().map(Editor::loudness);
         let mut sound_problem = None;
         let transport = editor.as_ref().map(|editor| {
             let (transport, silent_because) = Transport::new(editor.film());
@@ -285,6 +289,8 @@ impl MainView {
             });
         }
         let mut this = Self {
+            measuring,
+            waiting_for_loudness: false,
             mcp: None,
             agent_asks: None,
             agent_ask: None,
@@ -656,6 +662,7 @@ impl MainView {
         self.strip
             .hold_thumbnails(self.look.dragging || self.crop.holds());
         self.watch_saving(cx);
+        self.watch_loudness(cx);
         self.leave_gone_items();
         // A drag of clips ends with them.
         let gone = |clips: Vec<ClipId>| clips.iter().any(|&id| self.layout.clip(id).is_none());
@@ -1087,6 +1094,48 @@ impl MainView {
             this.update(cx, |_, cx| cx.notify()).ok();
         })
         .detach();
+    }
+
+    /// Once the loudness that is being measured is known, the film sounds evened.
+    fn watch_loudness(&mut self, cx: &mut Context<Self>) {
+        let Some(measuring) = self.measuring.clone() else {
+            return;
+        };
+        if self.waiting_for_loudness || !measuring.is_busy() {
+            return;
+        }
+        self.waiting_for_loudness = true;
+        let wait = cx
+            .background_executor()
+            .spawn(async move { measuring.wait() });
+        cx.spawn(async move |this, cx| {
+            wait.await;
+            this.update(cx, |this, cx| {
+                this.waiting_for_loudness = false;
+                this.loudness_known(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Hands the player the film as it sounds now. Only the sound is other than before, so
+    /// nothing pauses.
+    fn loudness_known(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        // An action holds the editor; the film is read anew when it is done.
+        if self.busy {
+            return;
+        }
+        let film = self.crop.preview(lock(&editor).film());
+        if let Some(transport) = &mut self.transport {
+            transport.set_film(film);
+        }
+        // A file may have changed meanwhile.
+        self.watch_loudness(cx);
+        cx.notify();
     }
 
     fn choose_media(&mut self, window: &mut Window, cx: &mut Context<Self>) {
