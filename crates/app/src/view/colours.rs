@@ -12,6 +12,7 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rust_i18n::t;
+use std::borrow::Cow;
 
 /// The colours offered behind a title card; a new card has the first.
 pub(super) const CARDS: [[u8; 3]; 7] = [
@@ -102,20 +103,26 @@ fn mixed(hue: f32, saturation: f32, lightness: f32) -> [u8; 3] {
 
 /// What the offered colour is called.
 fn name(part: Part, colour: [u8; 3]) -> String {
-    let offered: &[[u8; 3]] = if part == Part::Words { &WORDS } else { &CARDS };
-    let at = offered.iter().position(|c| *c == colour);
-    let names = if part == Part::Words {
-        [
+    offered(part)
+        .into_iter()
+        .find(|(known, _)| *known == colour)
+        .map_or_else(|| t!("other_colour").into_owned(), |(_, name)| name.into())
+}
+
+/// The colours offered for `part`, each with its name.
+fn offered(part: Part) -> Vec<([u8; 3], Cow<'static, str>)> {
+    if part == Part::Words {
+        let names = [
             t!("colour_white"),
             t!("colour_black"),
             t!("colour_sun"),
             t!("colour_coral"),
             t!("colour_sky"),
             t!("colour_lime"),
-            t!("other_colour"),
-        ]
+        ];
+        WORDS.into_iter().zip(names).collect()
     } else {
-        [
+        let names = [
             t!("colour_teal"),
             t!("colour_red"),
             t!("colour_blue"),
@@ -123,9 +130,15 @@ fn name(part: Part, colour: [u8; 3]) -> String {
             t!("colour_yellow"),
             t!("colour_black"),
             t!("colour_white"),
-        ]
-    };
-    names[at.unwrap_or_default()].clone().into_owned()
+        ];
+        CARDS.into_iter().zip(names).collect()
+    }
+}
+
+/// A colour of words, or of a card or the box behind words, as a person is told it.
+pub(crate) fn colour_said(words: bool, colour: [u8; 3]) -> String {
+    let part = if words { Part::Words } else { Part::Card };
+    crate::messages::colour_name(&offered(part), colour)
 }
 
 impl MainView {

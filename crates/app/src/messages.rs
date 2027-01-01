@@ -1,10 +1,11 @@
 //! Turns the editor's errors into sentences for the user.
 
 use editor::{
-    EditError, ExportError, OpenError, PictureError, ProjectError, RecognitionError, RenderError,
-    SaveState, SoundError, TextStyle,
+    EditError, Effect, ExportError, Movement, OpenError, PictureError, ProjectError,
+    RecognitionError, RenderError, SaveState, SoundError, TextFont, TextStyle, TransitionKind,
 };
 use rust_i18n::t;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -144,6 +145,76 @@ pub fn missing_for_export(missing: &[PathBuf]) -> String {
 pub fn seconds(length: Duration) -> String {
     let number = decimal(&format!("{:.1}", length.as_secs_f64()));
     t!("seconds", number = number).into_owned()
+}
+
+/// What is shown of a colour: its name if the panel offers it for this, and what it is
+/// otherwise. `offered` are the panel's colours and their names.
+pub fn colour_name(offered: &[([u8; 3], Cow<'_, str>)], colour: [u8; 3]) -> String {
+    match offered.iter().find(|(known, _)| *known == colour) {
+        Some((_, name)) => name.to_string(),
+        None => {
+            let [r, g, b] = colour;
+            format!("#{r:02X}{g:02X}{b:02X}")
+        }
+    }
+}
+
+/// What it is called.
+pub fn transition_name(kind: TransitionKind) -> String {
+    match kind {
+        TransitionKind::Fade => t!("transition_fade"),
+        TransitionKind::ThroughBlack => t!("transition_through_black"),
+        TransitionKind::Wipe => t!("transition_wipe"),
+        TransitionKind::SlideIn => t!("transition_slide_in"),
+        TransitionKind::Push => t!("transition_push"),
+        TransitionKind::Circle => t!("transition_circle"),
+        TransitionKind::Zoom => t!("transition_zoom"),
+        TransitionKind::Blur => t!("transition_blur"),
+    }
+    .into_owned()
+}
+
+/// What it is called.
+pub fn effect_name(effect: Option<Effect>) -> String {
+    match effect {
+        None => t!("effect_none"),
+        Some(Effect::BlackAndWhite) => t!("effect_black_and_white"),
+        Some(Effect::Sepia) => t!("effect_sepia"),
+        Some(Effect::Warm) => t!("effect_warm"),
+        Some(Effect::Cool) => t!("effect_cool"),
+        Some(Effect::Vivid) => t!("effect_vivid"),
+        Some(Effect::Faded) => t!("effect_faded"),
+        Some(Effect::FilmNoir) => t!("effect_film_noir"),
+        Some(Effect::OldFilm) => t!("effect_old_film"),
+        Some(Effect::Soft) => t!("effect_soft"),
+        Some(Effect::Dream) => t!("effect_dream"),
+    }
+    .into_owned()
+}
+
+/// What it is called.
+pub fn font_name(font: TextFont) -> String {
+    match font {
+        TextFont::Neutral => t!("font_neutral"),
+        TextFont::Serif => t!("font_serif"),
+        TextFont::Handwriting => t!("font_handwriting"),
+        TextFont::Poster => t!("font_poster"),
+        TextFont::Rounded => t!("font_rounded"),
+        TextFont::Typewriter => t!("font_typewriter"),
+    }
+    .into_owned()
+}
+
+/// What a movement of a photo is called.
+pub fn movement_name(movement: Option<Movement>) -> String {
+    match movement {
+        None => t!("movement_none"),
+        Some(Movement::ZoomIn) => t!("movement_zoom_in"),
+        Some(Movement::ZoomOut) => t!("movement_zoom_out"),
+        Some(Movement::Left) => t!("movement_left"),
+        Some(Movement::Right) => t!("movement_right"),
+    }
+    .into_owned()
 }
 
 /// What a style is called.

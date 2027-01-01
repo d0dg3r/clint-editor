@@ -38,8 +38,8 @@ impl Ask {
     /// The edit to carry out once the person accepts, for a film laid out as `layout`.
     /// It is made anew from what was asked, so that only what that names changes, and
     /// not what was changed while the person read the question.
-    pub fn edit(&self, layout: &Layout) -> Result<Edit, String> {
-        mcp_change::edit_of(&self.request, layout, self.playhead)
+    pub fn edit(&self, editor: &mut Editor) -> Result<Edit, String> {
+        mcp_change::edit_for(&self.request, editor, self.playhead)
     }
 }
 
@@ -834,7 +834,7 @@ mod tests {
     }
 
     fn accept(editor: &mut Editor, ask: &Ask) {
-        let edit = ask.edit(&editor.layout()).unwrap();
+        let edit = ask.edit(editor).unwrap();
         editor.apply(edit).unwrap();
     }
 
@@ -858,8 +858,13 @@ mod tests {
             .join(REFERENCE);
         let at = Duration::ZERO;
         editor
-            .apply(Edit::AddOverlay { path: picture, at })
+            .apply(Edit::AddOverlay {
+                path: picture.clone(),
+                at,
+            })
             .unwrap();
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let photo = editor.layout().clips[1].id.number();
         let overlay = editor.layout().overlays[0].id.number();
 
         // Several wait at once: each names one thing.
@@ -870,8 +875,8 @@ mod tests {
             json!({"kind": "set_title_card", "clip": clip, "background": [4, 5, 6]}),
             json!({"kind": "set_overlay", "overlay": overlay, "opacity": 50}),
             json!({"kind": "set_overlay", "overlay": overlay, "size": 0.5}),
-            json!({"kind": "set_adjustments", "clip": clip, "brightness": 10}),
-            json!({"kind": "set_adjustments", "clip": clip, "contrast": 20}),
+            json!({"kind": "set_adjustments", "clip": photo, "brightness": 10}),
+            json!({"kind": "set_adjustments", "clip": photo, "contrast": 20}),
         ];
         let asks: Vec<Ask> = (changes.into_iter())
             .map(|change| waiting(&mut editor, change))
@@ -891,7 +896,7 @@ mod tests {
         assert_eq!(card.background, [4, 5, 6]);
         let settings = &layout.overlays[0].settings;
         assert_eq!((settings.opacity, settings.size), (50, 0.5));
-        let adjustments = layout.clips[0].look.adjustments;
+        let adjustments = layout.clips[1].look.adjustments;
         assert_eq!((adjustments.brightness, adjustments.contrast), (10, 20));
     }
 
@@ -910,7 +915,7 @@ mod tests {
         editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
 
         assert_eq!(
-            ask.edit(&editor.layout()).map(drop),
+            ask.edit(&mut editor).map(drop),
             Err(t!("error_gone").into_owned())
         );
     }
@@ -918,13 +923,15 @@ mod tests {
     #[test]
     fn loudness_asked_for_keeps_the_fades() {
         let mut editor = Editor::new().unwrap();
-        let playhead = Duration::ZERO;
-        let card = TitleCard::default();
-        editor
-            .apply(Edit::InsertTitleCard { playhead, card })
-            .unwrap();
-        let clip = editor.layout().clips[0].id;
-        let item = Item::Clip(clip);
+        let file = std::env::temp_dir().join(format!("clint-loud-{}.wav", std::process::id()));
+        std::fs::write(&file, crate::mcp_rules_tests::second_of_silence()).unwrap();
+        let added = editor.apply(Edit::AddSound {
+            path: file.clone(),
+            at: Duration::ZERO,
+        });
+        let Ok(Some(item @ Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
         let levels = editor::Levels {
             fade_in: Duration::from_secs(1),
             ..Default::default()
@@ -932,12 +939,13 @@ mod tests {
         editor.apply(Edit::SetLevels { item, levels }).unwrap();
 
         let change = json!({
-            "kind": "set_levels", "item": "clip", "id": clip.number(), "volume": 40,
+            "kind": "set_levels", "item": "sound", "id": sound.number(), "volume": 40,
         });
         let ask = waiting(&mut editor, change);
         accept(&mut editor, &ask);
+        std::fs::remove_file(file).unwrap();
 
-        let levels = editor.layout().clips[0].levels;
+        let levels = editor.layout().sounds[0].levels;
         assert_eq!((levels.volume, levels.fade_in.as_secs()), (40, 1));
     }
 
@@ -960,14 +968,21 @@ mod tests {
 
         // Nothing happens before the person accepts.
         assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
-        assert_eq!(consent, t!("mcp_want_shown_part"));
+        assert_eq!(
+            consent,
+            "Change the photo at 0:02.0. Crop: 50 % wide and 40 % high, \
+             10 % from the left and 20 % from the top."
+        );
         editor.apply(edit).unwrap();
         let listed = snapshot(&editor.layout(), Duration::ZERO);
         assert_eq!(listed["clips"][0]["part"], json!([0.1, 0.2, 0.5, 0.4]));
 
         let back = json!({"kind": "set_shown_part", "clip": clip.number()});
         let (edit, consent) = asked_for(&mut editor, back);
-        assert_eq!(consent, t!("mcp_want_whole_picture"));
+        assert_eq!(
+            consent,
+            "Change the photo at 0:02.0. Crop: the whole picture."
+        );
         editor.apply(edit).unwrap();
         assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
     }
@@ -993,11 +1008,17 @@ mod tests {
             );
             // Nothing happens before the person accepts.
             assert_eq!(movement(&editor), before);
-            let want = match name {
-                "none" => t!("mcp_want_no_movement"),
-                _ => t!("mcp_want_movement"),
+            let said = match name {
+                "zoom_in" => "Zoom in",
+                "zoom_out" => "Zoom out",
+                "left" => "To the left",
+                "right" => "To the right",
+                _ => "None",
             };
-            assert_eq!(consent, want);
+            assert_eq!(
+                consent,
+                format!("Change the photo at 0:02.0. Movement: {said}.")
+            );
             editor.apply(edit).unwrap();
             assert_eq!(movement(&editor), name);
         }

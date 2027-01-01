@@ -223,6 +223,27 @@ pub enum Edit {
     Relocate { from: PathBuf, to: PathBuf },
 }
 
+/// What `Editor::try_out` found an edit would do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// It would leave the film as it is.
+    Nothing,
+    /// The film would be laid out like this.
+    Changes(Box<Layout>),
+    /// It reads files, which was not done.
+    Unknown,
+}
+
+impl Outcome {
+    /// How the film would be laid out, where that is known and differs.
+    pub fn layout(&self) -> Option<&Layout> {
+        match self {
+            Outcome::Changes(layout) => Some(layout),
+            Outcome::Nothing | Outcome::Unknown => None,
+        }
+    }
+}
+
 /// Why an edit was not carried out. The project is unchanged then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EditError {
@@ -463,12 +484,14 @@ impl Editor {
         }
     }
 
-    /// Whether `edit` could be carried out now, tried on a copy of the project: the film,
-    /// undo and what was copied stay as they are. Of an edit that reads files only what is
-    /// known without reading them is looked at, so that one may still fail.
-    pub fn check(&mut self, edit: &Edit) -> Result<(), EditError> {
+    /// Whether `edit` could be carried out now, and what would come of it, tried on a
+    /// copy of the project: the film, undo and what was copied stay as they are. Of an
+    /// edit that reads files only what is known without reading them is looked at, so
+    /// that one may still fail.
+    pub fn try_out(&mut self, edit: &Edit) -> Result<Outcome, EditError> {
         let mut trial = self.project.clone();
         let has_clip = |at| trial.layout().clip_at(at).is_some();
+        let changed = |after: &Project| Outcome::Changes(Box::new(after.layout()));
         match edit {
             Edit::AddOverlay { .. } if trial.layout().clips.is_empty() => Err(EditError::NoClip),
             Edit::AddComment { at, .. } if !has_clip(*at) => Err(EditError::NoClip),
@@ -478,25 +501,32 @@ impl Editor {
             | Edit::AddComment { .. }
             | Edit::AddOverlay { .. }
             | Edit::RecogniseComment { .. }
-            | Edit::Relocate { .. } => Ok(()),
+            | Edit::Relocate { .. } => Ok(Outcome::Unknown),
             // Both would keep a recording of what they paste.
             Edit::Paste { at } => match &self.copied {
                 Some(copied) => {
                     let at_home = self.copied_from == self.project_number;
-                    trial.paste(copied, *at, None, at_home).map(drop)
+                    trial.paste(copied, *at, None, at_home)?;
+                    Ok(changed(&trial))
                 }
-                None => Ok(()),
+                None => Ok(Outcome::Nothing),
             },
             Edit::CopyTo { items, at } => {
                 let copied = trial.copy_of(items).ok_or(EditError::Gone)?;
-                trial.paste(&copied, *at, None, true).map(drop)
+                trial.paste(&copied, *at, None, true)?;
+                Ok(changed(&trial))
             }
             // The others change the project alone: carried out on the copy.
             _ => {
                 std::mem::swap(&mut self.project, &mut trial);
                 let result = self.carry_out(edit.clone());
-                self.project = trial;
-                result.map(drop)
+                // Now the other way round: `trial` is what came of it.
+                std::mem::swap(&mut self.project, &mut trial);
+                result?;
+                Ok(match trial == self.project {
+                    true => Outcome::Nothing,
+                    false => changed(&trial),
+                })
             }
         }
     }

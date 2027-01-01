@@ -4,6 +4,7 @@
 use super::MainView;
 use super::chooser;
 use super::panel::Section;
+use crate::messages::movement_name;
 use editor::{ClipId, Edit, Film, Movement, PlacedClip};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::*;
@@ -15,13 +16,7 @@ impl MainView {
         let id = clip.id;
         let all = std::iter::once(None).chain(Movement::ALL.into_iter().map(Some));
         let choices = all.enumerate().map(|(i, movement)| {
-            let name = match movement {
-                None => t!("movement_none"),
-                Some(Movement::ZoomIn) => t!("movement_zoom_in"),
-                Some(Movement::ZoomOut) => t!("movement_zoom_out"),
-                Some(Movement::Left) => t!("movement_left"),
-                Some(Movement::Right) => t!("movement_right"),
-            };
+            let name = movement_name(movement);
             let button = chooser(("movement", i), clip.movement == movement);
             // "Left" alone does not say whether the view or the photo goes there.
             let button = match movement {
@@ -29,12 +24,9 @@ impl MainView {
                 Some(Movement::Right) => button.tooltip(t!("movement_right_hint").into_owned()),
                 _ => button,
             };
-            button
-                .label(name.into_owned())
-                .disabled(self.busy)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.choose_movement(id, movement, window, cx)
-                }))
+            button.label(name).disabled(self.busy).on_click(cx.listener(
+                move |this, _, window, cx| this.choose_movement(id, movement, window, cx),
+            ))
         });
         Section {
             title: t!("movement").into_owned(),

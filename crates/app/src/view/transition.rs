@@ -5,6 +5,7 @@ use super::MainView;
 use super::chooser;
 use super::panel::Section;
 use super::strip::seconds;
+use crate::messages::transition_name;
 use editor::{ClipId, Edit, Editor, Item, Layout, TRANSITION_LENGTH, Transition, TransitionKind};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
@@ -21,20 +22,6 @@ pub(super) fn incoming(layout: &Layout, index: usize) -> Duration {
     before
         .and_then(|clip| clip.transition)
         .map_or(Duration::ZERO, |t| t.length)
-}
-
-pub(super) fn kind_name(kind: TransitionKind) -> String {
-    match kind {
-        TransitionKind::Fade => t!("transition_fade"),
-        TransitionKind::ThroughBlack => t!("transition_through_black"),
-        TransitionKind::Wipe => t!("transition_wipe"),
-        TransitionKind::SlideIn => t!("transition_slide_in"),
-        TransitionKind::Push => t!("transition_push"),
-        TransitionKind::Circle => t!("transition_circle"),
-        TransitionKind::Zoom => t!("transition_zoom"),
-        TransitionKind::Blur => t!("transition_blur"),
-    }
-    .into_owned()
 }
 
 pub struct TransitionSlider {
@@ -78,7 +65,7 @@ impl MainView {
             .map(|(i, kind)| {
                 let chosen = current.is_some_and(|t| t.kind == kind);
                 chooser(("transition-kind", i), chosen)
-                    .label(kind_name(kind))
+                    .label(transition_name(kind))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_transition(clip, kind, window, cx)
                     }))

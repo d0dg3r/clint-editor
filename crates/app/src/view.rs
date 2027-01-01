@@ -5,6 +5,7 @@
 mod about;
 mod close;
 mod colours;
+pub(crate) use colours::colour_said;
 mod crash;
 mod crop;
 mod edit_menu;
@@ -536,7 +537,7 @@ impl MainView {
             return;
         };
         // From the film as it is now: it may have changed since the question.
-        let edit = match ask.edit(&lock(&editor).layout()) {
+        let edit = match ask.edit(&mut lock(&editor)) {
             Ok(edit) => edit,
             Err(said) => {
                 self.message = Some(said.clone());

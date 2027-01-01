@@ -3,6 +3,7 @@
 
 use super::preview::render_image;
 use super::{MainView, lock};
+use crate::messages::effect_name;
 use editor::{Adjustments, ClipId, Edit, Effect, Look, PlacedClip, ShownPart, Size, Thumbnails};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -121,23 +122,6 @@ impl LookPanel {
 /// No effect first, then all of them.
 fn choices() -> impl Iterator<Item = Option<Effect>> {
     std::iter::once(None).chain(Effect::ALL.map(Some))
-}
-
-fn effect_name(effect: Option<Effect>) -> String {
-    match effect {
-        None => t!("effect_none"),
-        Some(Effect::BlackAndWhite) => t!("effect_black_and_white"),
-        Some(Effect::Sepia) => t!("effect_sepia"),
-        Some(Effect::Warm) => t!("effect_warm"),
-        Some(Effect::Cool) => t!("effect_cool"),
-        Some(Effect::Vivid) => t!("effect_vivid"),
-        Some(Effect::Faded) => t!("effect_faded"),
-        Some(Effect::FilmNoir) => t!("effect_film_noir"),
-        Some(Effect::OldFilm) => t!("effect_old_film"),
-        Some(Effect::Soft) => t!("effect_soft"),
-        Some(Effect::Dream) => t!("effect_dream"),
-    }
-    .into_owned()
 }
 
 impl MainView {

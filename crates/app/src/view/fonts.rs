@@ -2,11 +2,11 @@
 //! the editor, from the same files the film is drawn with.
 
 use super::{MainView, chooser};
+use crate::messages::font_name;
 use editor::{FontSamples, TextFont};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
-use rust_i18n::t;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,18 +26,6 @@ pub struct FontControls {
     names: RefCell<HashMap<(TextFont, [u8; 3]), Name>>,
 }
 
-fn name(font: TextFont) -> String {
-    match font {
-        TextFont::Neutral => t!("font_neutral"),
-        TextFont::Serif => t!("font_serif"),
-        TextFont::Handwriting => t!("font_handwriting"),
-        TextFont::Poster => t!("font_poster"),
-        TextFont::Rounded => t!("font_rounded"),
-        TextFont::Typewriter => t!("font_typewriter"),
-    }
-    .into_owned()
-}
-
 /// The size on the screen of so many pixels of a name.
 fn shown(pixels: DevicePixels) -> Pixels {
     px(i32::from(pixels) as f32 / SHARPNESS as f32)
@@ -51,7 +39,7 @@ impl FontControls {
             let sample = self
                 .samples
                 .borrow_mut()
-                .sample(font, &name(font), height)?;
+                .sample(font, &font_name(font), height)?;
             let [r, g, b] = colour;
             // GPUI takes blue, green, red.
             let bytes = sample.cover.iter().flat_map(|&a| [b, g, r, a]).collect();
@@ -94,7 +82,7 @@ impl MainView {
                 .id(("font-name", i))
                 .w(width + px(26.))
                 .child(button)
-                .tooltip(move |window, cx| Tooltip::new(name(font)).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(font_name(font)).build(window, cx))
         });
         div()
             .flex()

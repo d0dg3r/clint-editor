@@ -296,7 +296,7 @@ pub enum Item {
 }
 
 /// Where everything lies in film time.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Layout {
     /// The main track, in order. The clips follow each other without gaps; during a
     /// transition two of them overlap.

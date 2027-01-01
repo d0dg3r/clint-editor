@@ -2,20 +2,18 @@
 //! Setting a comment or asking for recognition waits for consent, like every other change.
 //! The agent cannot start the microphone.
 
-use crate::messages;
 use crate::transport::clock;
+use crate::{mcp_allowed, mcp_question, messages};
 use editor::{
     Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
-    Effect, Item, Layout, Levels, Movement, OverlayId, Place, ShownPart, SoundId, Speed, Text,
-    TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    Effect, Item, Layout, Levels, Movement, Outcome, OverlayId, Place, ShownPart, SoundId, Speed,
+    Text, TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
-use std::collections::HashSet;
-use std::hash::Hash;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -110,23 +108,35 @@ pub fn asked(
     editor: &mut Editor,
     playhead: Duration,
 ) -> Result<(Edit, String), String> {
-    let layout = &editor.layout();
-    let edit = edit_of(request, layout, playhead)?;
-    let consent = consent_of(request, &edit, layout, playhead);
-    // What would fail is refused now, with the reason, and the person is not asked.
-    editor
-        .check(&edit)
+    let edit = edit_for(request, editor, playhead)?;
+    let layout = editor.layout();
+    // What would fail or change nothing is said now, and the person is not asked.
+    let outcome = editor
+        .try_out(&edit)
         .map_err(|error| messages::edit(&error))?;
+    if outcome == Outcome::Nothing {
+        return Err(t!("mcp_change_nothing").into_owned());
+    }
+    let consent = consent_of(request, &edit, &layout, outcome.layout(), playhead);
     Ok((edit, consent))
 }
 
-/// The edit this request names, if the film can name everything it needs.
-pub fn edit_of(
+/// The edit this request names, if the film takes it as it is asked for.
+pub fn edit_for(
     request: &ChangeRequest,
-    layout: &Layout,
+    editor: &mut Editor,
     playhead: Duration,
 ) -> Result<Edit, String> {
+    let edit = edit_of(request, &editor.layout(), playhead)?;
+    mcp_allowed::lands_where_asked(request, &edit, editor)?;
+    Ok(edit)
+}
+
+/// The edit this request names, if the film can name everything it needs.
+fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Result<Edit, String> {
     only_what_belongs(request)?;
+    mcp_allowed::right_kind(request, layout)?;
+    mcp_allowed::within_range(request, layout)?;
     match request.kind.as_str() {
         "add_comment" => Ok(Edit::AddComment {
             path: path(request)?,
@@ -324,7 +334,7 @@ pub fn edit_of(
             Ok(Edit::SetLevels {
                 item,
                 levels: Levels {
-                    volume: request.volume.unwrap_or(100),
+                    volume: need(request.volume, "volume")?,
                     ..current.unwrap_or_default()
                 },
             })
@@ -366,18 +376,11 @@ pub fn edit_of(
         }),
         "set_shown_part" => {
             let clip = clip_id(layout, need(request.clip, "clip")?)?;
-            if layout.clip(clip).ok_or_else(gone)?.source().is_none() {
-                return Err(t!("mcp_title_card_whole").into_owned());
-            }
             let part = request.part.map_or(ShownPart::WHOLE, ShownPart::new);
             Ok(Edit::SetShownPart { clip, part })
         }
         "set_movement" => {
             let clip = clip_id(layout, need(request.clip, "clip")?)?;
-            let kind = &layout.clip(clip).ok_or_else(gone)?.kind;
-            if !matches!(kind, editor::ClipKind::Photo { .. }) {
-                return Err(t!("mcp_only_photos_move").into_owned());
-            }
             let movement = movement(request.movement.as_deref().unwrap_or(""))?;
             Ok(Edit::SetMovement { clip, movement })
         }
@@ -388,6 +391,13 @@ pub fn edit_of(
         "set_transition" => {
             let clip = clip_id(layout, need(request.clip, "clip")?)?;
             let transition = match request.transition.as_deref() {
+                // There is no transition that would have the length.
+                None | Some("") | Some("none") if request.length_ms.is_some() => {
+                    return Err(
+                        t!("mcp_change_field", kind = request.kind, names = "length_ms")
+                            .into_owned(),
+                    );
+                }
                 None | Some("") | Some("none") => None,
                 Some(name) => Some(Transition {
                     kind: transition_kind(name)?,
@@ -544,136 +554,14 @@ fn only_what_belongs(request: &ChangeRequest) -> Result<(), String> {
     }
 }
 
-/// What the window shows before the person accepts or refuses, about a film laid out as
-/// `layout`.
-fn describe(edit: &Edit, layout: &Layout) -> String {
-    match edit {
-        Edit::AddMedia(path) => t!("mcp_want_add_media", file = messages::file_name(path)),
-        Edit::InsertMedia { path, playhead } => t!(
-            "mcp_want_insert_media",
-            file = messages::file_name(path),
-            time = clock(*playhead)
-        ),
-        Edit::AddSound { path, at } => t!(
-            "mcp_want_add_sound",
-            file = messages::file_name(path),
-            time = clock(*at)
-        ),
-        Edit::AddComment { path, at } => t!(
-            "mcp_want_add_comment",
-            file = messages::file_name(path),
-            time = clock(*at)
-        ),
-        Edit::RecogniseComment { .. } => t!("mcp_want_recognise_comment"),
-        Edit::InsertTitleCard { card, .. } => {
-            let sentence = t!("mcp_want_title_card", words = card.text.clone());
-            let more = card_changes(&TitleCard::default(), card);
-            format!("{sentence}{more}").into()
-        }
-        Edit::SetTitleCard { clip, card } => {
-            let now = layout.clip(*clip).and_then(|clip| match &clip.kind {
-                editor::ClipKind::TitleCard(card) => Some(card),
-                _ => None,
-            });
-            let now = now.unwrap_or(card);
-            let words = card.text.clone();
-            let sentence = match now.text == words {
-                true => t!("mcp_want_change_title_card", words = words),
-                false => t!("mcp_want_set_title_card", words = words),
-            };
-            let more = card_changes(now, card);
-            format!("{sentence}{more}").into()
-        }
-        Edit::AddText { at, text } => {
-            let sentence = t!(
-                "mcp_want_add_text",
-                words = text.words.clone(),
-                time = clock(*at)
-            );
-            let mut plain = Text::default();
-            plain.restyle(TextStyle::default());
-            let more = text_changes(&plain, &text.clone().within());
-            format!("{sentence}{more}").into()
-        }
-        Edit::SetText { text, to } => {
-            let to = to.clone().within();
-            let now = layout.text(*text).map(|placed| &placed.text);
-            let now = now.unwrap_or(&to);
-            let words = to.words.clone();
-            let sentence = match now.words == words {
-                true => t!("mcp_want_change_text", words = words),
-                false => t!("mcp_want_set_text", words = words),
-            };
-            let more = text_changes(now, &to);
-            format!("{sentence}{more}").into()
-        }
-        Edit::MoveText { to, .. } => t!("mcp_want_move_text", time = clock(*to)),
-        Edit::AddOverlay { path, at } => t!(
-            "mcp_want_add_overlay",
-            file = messages::file_name(path),
-            time = clock(*at)
-        ),
-        Edit::SetOverlay { .. } => t!("mcp_want_set_overlay"),
-        Edit::MoveOverlay { to, .. } => t!("mcp_want_move_overlay", time = clock(*to)),
-        Edit::RaiseOverlay { .. } => t!("mcp_want_raise_overlay"),
-        Edit::LowerOverlay { .. } => t!("mcp_want_lower_overlay"),
-        Edit::Delete(items) => match items[..] {
-            [item, ..] if named_once(items) == 1 => {
-                t!("mcp_want_delete", what = item_name(item))
-            }
-            _ => t!("mcp_want_delete_several", count = named_once(items)),
-        },
-        Edit::Trim { .. } => t!("mcp_want_trim"),
-        Edit::Split { at } => t!("mcp_want_split", time = clock(*at)),
-        Edit::Duplicate { clips } => match named_once(clips) {
-            1 => t!("mcp_want_duplicate"),
-            count => t!("mcp_want_duplicate_clips", count = count),
-        },
-        Edit::Paste { at } => t!("mcp_want_paste", time = clock(*at)),
-        Edit::CopyTo { items, at } => match items[..] {
-            [Item::Clip(_), ..] if named_once(items) == 1 => {
-                t!("mcp_want_copy_clip", time = clock(*at))
-            }
-            [item, ..] if named_once(items) == 1 => {
-                t!("mcp_want_copy", what = item_name(item), time = clock(*at))
-            }
-            _ => t!(
-                "mcp_want_copy_clips",
-                count = named_once(items),
-                time = clock(*at)
-            ),
-        },
-        Edit::MoveClips { clips, to } => return move_consent(layout, clips, *to),
-        Edit::SetLevels { .. } => t!("mcp_want_levels"),
-        Edit::SetEffect { .. } => t!("mcp_want_effect"),
-        Edit::SetAdjustments { .. } => t!("mcp_want_adjustments"),
-        Edit::SetLength { .. } => t!("mcp_want_set_length"),
-        Edit::SetAspectRatio(_) => t!("mcp_want_aspect"),
-        Edit::SetBorders { .. } => t!("mcp_want_borders"),
-        Edit::Rotate { .. } => t!("mcp_want_rotate"),
-        Edit::SetShownPart { part, .. } if *part == ShownPart::WHOLE => {
-            t!("mcp_want_whole_picture")
-        }
-        Edit::SetShownPart { .. } => t!("mcp_want_shown_part"),
-        Edit::SetMovement { movement: None, .. } => t!("mcp_want_no_movement"),
-        Edit::SetMovement { .. } => t!("mcp_want_movement"),
-        Edit::SetSpeed { .. } => t!("mcp_want_speed"),
-        Edit::SetTransition { .. } | Edit::SetTransitionKind { .. } => t!("mcp_want_transition"),
-        Edit::PinSound { pinned: true, .. } => t!("mcp_want_pin"),
-        Edit::PinSound { pinned: false, .. } => t!("mcp_want_unpin"),
-        Edit::MoveSound { to, .. } => t!("mcp_want_move_sound", time = clock(*to)),
-        Edit::TrimSound { .. } => t!("mcp_want_trim_sound"),
-        Edit::Relocate { from, .. } => t!("mcp_want_relocate", file = messages::file_name(from)),
-    }
-    .into_owned()
-}
-
-fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: Duration) -> String {
-    if let Edit::CopyTo { items, at } = edit
-        && *at >= layout.length
-    {
-        return copy_past_the_end(layout, items, *at);
-    }
+/// What the window shows before the person accepts or refuses.
+fn consent_of(
+    request: &ChangeRequest,
+    edit: &Edit,
+    layout: &Layout,
+    after: Option<&Layout>,
+    playhead: Duration,
+) -> String {
     if let Edit::AddComment { path, at } = edit {
         let named_elsewhere = request
             .at_ms
@@ -687,108 +575,7 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: D
             .into_owned();
         }
     }
-    describe(edit, layout)
-}
-
-/// What the sentence about a text adds: everything but its words that is to change.
-fn text_changes(now: &Text, to: &Text) -> String {
-    let length = |length: Duration| messages::seconds(length);
-    let changes = [
-        (now.style != to.style)
-            .then(|| t!("mcp_want_style", style = messages::style_name(to.style))),
-        (now.font != to.font).then(|| t!("mcp_want_font")),
-        (now.colours != to.colours).then(|| t!("mcp_want_colours")),
-        (now.opacity != to.opacity).then(|| t!("mcp_want_opacity", percent = to.opacity)),
-        (now.length != to.length).then(|| t!("mcp_want_shown_for", length = length(to.length))),
-        (now.fade_in != to.fade_in).then(|| t!("mcp_want_fade_in", length = length(to.fade_in))),
-        (now.fade_out != to.fade_out)
-            .then(|| t!("mcp_want_fade_out", length = length(to.fade_out))),
-        (now.scale != to.scale).then(|| t!("mcp_want_size")),
-        (now.position != to.position).then(|| t!("mcp_want_position")),
-    ];
-    let animated = animation_wanted(now.animation, to.animation);
-    format!("{}{animated}", sentences(changes))
-}
-
-/// The same for a title card.
-fn card_changes(now: &TitleCard, to: &TitleCard) -> String {
-    let coloured = now.colours != to.colours || now.background != to.background;
-    let changes = [
-        (now.style != to.style)
-            .then(|| t!("mcp_want_style", style = messages::style_name(to.style))),
-        (now.font != to.font).then(|| t!("mcp_want_font")),
-        coloured.then(|| t!("mcp_want_colours")),
-    ];
-    let animated = animation_wanted(now.animation, to.animation);
-    format!("{}{animated}", sentences(changes))
-}
-
-/// The sentences there are, each after a space.
-fn sentences<const N: usize>(changes: [Option<Cow<'_, str>>; N]) -> String {
-    let said = changes.into_iter().flatten();
-    said.map(|sentence| format!(" {sentence}")).collect()
-}
-
-/// The consent for moving clips: it names where they go, `to` other clips being in front of
-/// them then.
-fn move_consent(layout: &Layout, clips: &[ClipId], to: usize) -> String {
-    let count = named_once(clips);
-    let others: Vec<_> = (layout.clips.iter())
-        .filter(|clip| !clips.contains(&clip.id))
-        .collect();
-    let said = match to.checked_sub(1) {
-        None if count == 1 => t!("mcp_want_move_clip_start"),
-        None => t!("mcp_want_move_clips_start", count = count),
-        Some(_) if to >= others.len() => match count {
-            1 => t!("mcp_want_move_clip_end"),
-            count => t!("mcp_want_move_clips_end", count = count),
-        },
-        // Named by a time at which the clip in front is shown.
-        Some(before) => {
-            let time = clock(others[before].start + others[before].length / 2);
-            match count {
-                1 => t!("mcp_want_move_clip", time = time),
-                count => t!("mcp_want_move_clips", count = count, time = time),
-            }
-        }
-    };
-    said.into_owned()
-}
-
-/// The consent for a copy asked for behind the end of a film: it names where the copy
-/// really goes. Clips come at the end, and so does what needs a clip; a sound that is not
-/// pinned lies where it was asked for.
-fn copy_past_the_end(layout: &Layout, items: &[Item], at: Duration) -> String {
-    match items {
-        [Item::Clip(_), ..] if named_once(items) == 1 => t!("mcp_want_copy_clip_end").into_owned(),
-        [Item::Clip(_), ..] => {
-            t!("mcp_want_copy_clips_end", count = named_once(items)).into_owned()
-        }
-        &[item, ..] => {
-            let free = matches!(item, Item::Sound(id)
-                if layout.sound(id).is_some_and(|sound| sound.clip.is_none()));
-            let at = if free { at } else { layout.length };
-            let items = items.to_vec();
-            describe(&Edit::CopyTo { items, at }, layout)
-        }
-        [] => t!("mcp_change_unknown").into_owned(),
-    }
-}
-
-/// How many different things are named.
-fn named_once<T: Eq + Hash>(named: &[T]) -> usize {
-    named.iter().collect::<HashSet<_>>().len()
-}
-
-fn item_name(item: Item) -> String {
-    match item {
-        Item::Clip(_) => t!("mcp_item_clip"),
-        Item::Text(_) => t!("mcp_item_text"),
-        Item::Sound(_) => t!("mcp_item_sound"),
-        Item::Overlay(_) => t!("mcp_item_overlay"),
-        Item::Transition(_) => t!("mcp_item_transition"),
-    }
-    .into_owned()
+    mcp_question::question(edit, layout, after)
 }
 
 fn path(request: &ChangeRequest) -> Result<PathBuf, String> {
@@ -966,20 +753,6 @@ fn animation(name: &str) -> Result<Animation, String> {
     named(name, t!("mcp_unknown_animation"))
 }
 
-/// What the sentence about a text adds when its animation is to change from `from`.
-fn animation_wanted(from: Animation, to: Animation) -> String {
-    if from == to {
-        return String::new();
-    }
-    let sentence = match to {
-        Animation::None => t!("mcp_want_animation_none"),
-        Animation::Rise => t!("mcp_want_animation_rise"),
-        Animation::Typewriter => t!("mcp_want_animation_typewriter"),
-        Animation::Pop => t!("mcp_want_animation_pop"),
-    };
-    format!(" {sentence}")
-}
-
 fn effect(name: &str) -> Result<Effect, String> {
     match name {
         "black_and_white" => Ok(Effect::BlackAndWhite),
@@ -1092,8 +865,8 @@ mod tests {
         let (_, adding) = asked(&add, &mut editor, Duration::ZERO).unwrap();
 
         assert!(matches!(edit, Edit::SetText { to, .. } if to.animation == Animation::Typewriter));
-        assert!(consent.ends_with("typed letter by letter."), "{consent}");
-        assert!(adding.ends_with("pop up and shrink away."), "{adding}");
+        assert!(consent.ends_with("Animation: Typewriter."), "{consent}");
+        assert!(adding.ends_with("Animation: Pop."), "{adding}");
     }
 
     #[test]
@@ -1144,19 +917,8 @@ mod tests {
 
     /// A second of silence as a WAV file of its own.
     fn sound_file(name: &str) -> PathBuf {
-        let (rate, bytes) = (8000u32, 16000u32);
-        let mut wav = b"RIFF".to_vec();
-        wav.extend((36 + bytes).to_le_bytes());
-        wav.extend(b"WAVEfmt ");
-        wav.extend(16u32.to_le_bytes());
-        wav.extend([1u16, 1].map(u16::to_le_bytes).concat());
-        wav.extend([rate, rate * 2].map(u32::to_le_bytes).concat());
-        wav.extend([2u16, 16].map(u16::to_le_bytes).concat());
-        wav.extend(b"data");
-        wav.extend(bytes.to_le_bytes());
-        wav.resize(wav.len() + bytes as usize, 0);
         let path = std::env::temp_dir().join(format!("clint-{name}-{}.wav", std::process::id()));
-        std::fs::write(&path, wav).unwrap();
+        std::fs::write(&path, crate::mcp_rules_tests::second_of_silence()).unwrap();
         path
     }
 
@@ -1209,9 +971,14 @@ mod tests {
                 .1
         };
 
-        for (moved, items) in [
-            ("a clip", vec![item(clips[2])]),
-            ("2 clips", vec![item(clips[1]), item(clips[2])]),
+        // Those moved to the start stand at the end of the film, and the other way round.
+        for (moved, items, from_start) in [
+            ("a clip", vec![item(clips[2])], vec![item(clips[0])]),
+            (
+                "2 clips",
+                vec![item(clips[1]), item(clips[2])],
+                vec![item(clips[0]), item(clips[1])],
+            ),
         ] {
             let at = |index: usize| serde_json::json!({"kind": "move_clip", "items": items, "index": index});
             let first = consent(at(0));
@@ -1225,7 +992,10 @@ mod tests {
                 let place = format!("behind the clip at {}", clock(millis(1500)));
                 assert!(between.contains(&place), "{moved}: {between}");
             }
-            let last = consent(at(9));
+            let end = 3 - items.len();
+            let last = consent(
+                serde_json::json!({"kind": "move_clip", "items": from_start, "index": end}),
+            );
             assert!(last.contains("to the end of the film"), "{moved}: {last}");
         }
     }
@@ -1244,7 +1014,7 @@ mod tests {
         assert!(consent.contains("Hello"), "{consent}");
         assert_eq!(
             consent,
-            "Change the text \"Hello\". It is to have the style \"Big\". It is to have other colours."
+            "Change the text \"Hello\" at 0:01.0. Style: Big. Text colour: #010203. Box behind the words: #040506."
         );
         editor.apply(edit).unwrap();
         let chosen = editor.layout().texts[0].text.colours;
@@ -1265,7 +1035,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            "Change the title card \"\". It is to have other colours."
+            "Change the title card \"\" at 0:01.5. Box behind the words: None."
         );
         let Edit::SetTitleCard { card, .. } = edit else {
             panic!("not a change of the card");
@@ -1290,7 +1060,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            "Change the text \"Hello\". It is to have another font."
+            "Change the text \"Hello\" at 0:01.0. Font: Handwriting."
         );
         editor.apply(edit).unwrap();
         assert_eq!(editor.layout().texts[0].text.font, TextFont::Handwriting);
@@ -1301,7 +1071,7 @@ mod tests {
         let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            "Change the text \"Hello\". It is to have another font. It is to have other colours."
+            "Change the text \"Hello\" at 0:01.0. Font: Serif. Text colour: #010203."
         );
 
         // An animation asked for along with it is named as well.
@@ -1311,7 +1081,7 @@ mod tests {
         let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            "Change the text \"Hello\". It is to have another font. It is to pop up and shrink away."
+            "Change the text \"Hello\" at 0:01.0. Font: Serif. Animation: Pop."
         );
 
         let change = request(serde_json::json!({
@@ -1320,7 +1090,7 @@ mod tests {
         let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
         assert_eq!(
             consent,
-            "Change the title card \"\". It is to have another font."
+            "Change the title card \"\" at 0:01.5. Font: Typewriter."
         );
         let Edit::SetTitleCard { card, .. } = edit else {
             panic!("not a change of the card");
@@ -1356,7 +1126,7 @@ mod tests {
             "kind": "set_text", "text": id, "text_colour": [1, 2, 3], "opacity": 0,
             "length_ms": 500,
         }));
-        for part in ["Hello", "other colours", "0 % opaque", "shown for 0.5 s"] {
+        for part in ["Hello", "Text colour", "Opacity: 0 %", "Length: 0.5 s"] {
             assert!(said.contains(part), "{part}: {said}");
         }
 
@@ -1365,20 +1135,17 @@ mod tests {
             "fade_in_ms": 500, "fade_out_ms": 1000, "scale": 2.0, "position_x": 0.1,
         }));
         for part in [
-            "to \"Bye\"",
-            "style \"Big\"",
-            "another font",
-            "fade in over 0.5 s",
-            "fade out over 1.0 s",
-            "another size",
-            "another place",
+            "Words: \"Bye\"",
+            "Style: Big",
+            "Font: Serif",
+            "Fade in: 0.5 s",
+            "Fade out: 1.0 s",
+            "Size: 200 %",
+            "Position: 10 % from the left",
         ] {
             assert!(said.contains(part), "{part}: {said}");
         }
-        assert!(!said.contains("opaque"), "{said}");
-        // Beyond what can be shown, so nothing of it changes.
-        let said = consent(serde_json::json!({"kind": "set_text", "text": id, "opacity": 300}));
-        assert!(!said.contains("opaque"), "{said}");
+        assert!(!said.contains("Opacity"), "{said}");
     }
 
     #[test]
@@ -1393,7 +1160,7 @@ mod tests {
             let said = asked(&request(json), &mut editor, Duration::ZERO)
                 .unwrap()
                 .1;
-            for part in ["style \"Box\"", "another font", "other colours"] {
+            for part in ["Style: Box", "Font: Serif", "#010203"] {
                 assert!(said.contains(part), "{part}: {said}");
             }
         }
@@ -1414,7 +1181,7 @@ mod tests {
                 panic!("not a title card: {edit:?}");
             };
             assert_eq!(card.animation, Animation::Pop);
-            assert!(said.contains("pop"), "{said}");
+            assert!(said.contains("Animation: Pop"), "{said}");
         }
     }
 
@@ -1455,11 +1222,11 @@ mod tests {
         for (json, why) in [
             (
                 serde_json::json!({"kind": "set_movement", "clip": clip, "movement": "left"}),
-                "Only a photo",
+                "changes only photos",
             ),
             (
                 serde_json::json!({"kind": "set_shown_part", "clip": clip}),
-                "title card",
+                "changes only videos and photos",
             ),
         ] {
             let said = asked(&request(json), &mut editor, Duration::ZERO).map(|(_, said)| said);
