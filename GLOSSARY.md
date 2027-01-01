@@ -72,6 +72,10 @@ _Avoid_: Effect (which changes the picture of a clip), motion
 A switch of a video or sound: it is heard about as loud as everything else that has the switch, measured over the part of the recording that is used. The volume applies on top. A very faint recording stays as it is. German: "Lautstärke angleichen".
 _Avoid_: Normalize, auto volume
 
+**Reduce noise**:
+A setting of a video or sound, off, light or strong: steady noise such as wind, hum and fans is taken out of the recording. A steady narrow tone below 400 Hz counts as hum. German: "Rauschen verringern".
+_Avoid_: Denoise, noise gate, filter
+
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
 _Avoid_: Parent clip

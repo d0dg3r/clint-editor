@@ -514,3 +514,44 @@ fn copies_keep_it() {
             .all(|c| c.levels.noise == NoiseReduction::Strong)
     );
 }
+
+#[test]
+fn the_exported_film_is_cleaned_as_the_preview_is() {
+    let dir = common::folder("noise_export");
+    let (mut editor, clip) = noisy_video(&dir, 48_000, PCM);
+    reduce(&mut editor, Item::Clip(clip), NoiseReduction::Strong);
+    let preview = whole(&editor);
+    let target = dir.join("film.mp4");
+    let never = std::sync::atomic::AtomicBool::new(false);
+    let ffmpeg = Path::new(env!("FFMPEG_DIR"))
+        .join("bin")
+        .join(format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+    editor
+        .export(&target)
+        .with_ffmpeg(ffmpeg)
+        .run(&never, |_| {})
+        .unwrap();
+    let decoded = common::tool("ffmpeg")
+        .arg("-i")
+        .arg(&target)
+        .args([
+            "-map", "0:a", "-f", "f32le", "-ac", "2", "-ar", "48000", "-",
+        ])
+        .output()
+        .unwrap();
+    let exported: Vec<f32> = decoded
+        .stdout
+        .as_chunks::<{ 4 * CHANNELS }>()
+        .0
+        .iter()
+        .map(|frame| f32::from_le_bytes(frame[..4].try_into().unwrap()))
+        .collect();
+
+    let second = 3 * SECOND..4 * SECOND;
+    let (heard, heard_noise) = tone_and_rest(&preview[second.clone()], &[1000.0]);
+    let (written, written_noise) = tone_and_rest(&exported[second], &[1000.0]);
+    println!("preview {heard_noise:.1} dB of noise, export {written_noise:.1} dB");
+    assert!((heard[0] - written[0]).abs() < 0.5);
+    // The export's own coding adds a little.
+    assert!((heard_noise - written_noise).abs() < 3.0);
+}
