@@ -506,6 +506,7 @@ fn a_title_card_is_exported_as_previewed_and_is_silent() {
         .apply(Edit::InsertTitleCard {
             playhead: Duration::ZERO,
             card: TitleCard {
+                font: Default::default(),
                 text: "Grüße".into(),
                 style: TextStyle::Big,
                 background: common::BLUE,
@@ -976,6 +977,7 @@ fn chosen_colours_are_the_same_in_the_export_as_in_the_preview() {
     let mut editor = Editor::new().unwrap();
     let playhead = Duration::ZERO;
     let card = TitleCard {
+        font: Default::default(),
         text: "HHHH".into(),
         style: TextStyle::Big,
         background: [0x1f, 0x5c, 0x63],

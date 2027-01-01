@@ -5,9 +5,9 @@
 use crate::messages;
 use crate::transport::clock;
 use editor::{
-    AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor, Effect, Item,
-    Layout, Levels, OverlayId, Place, SoundId, Speed, Text, TextFont, TextId, TextStyle, TitleCard,
-    Transition, TransitionKind,
+    Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
+    Effect, Item, Layout, Levels, OverlayId, Place, ShownPart, SoundId, Speed, Text, TextFont,
+    TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -58,8 +58,14 @@ pub struct ChangeRequest {
     /// The font of a text or title card: `neutral`, `serif`, `handwriting`, `display`,
     /// `rounded` or `typewriter`. A `style` keeps the chosen font.
     pub font: Option<String>,
+    /// How a text appears and leaves: none, rise, typewriter or pop.
+    pub animation: Option<String>,
     /// Red, green, blue behind the words of a title card.
     pub background: Option<[u8; 3]>,
+    /// For `set_shown_part`: left, top, width and height of the part of the picture that
+    /// is shown, as shares from 0 to 1, before the clip is rotated. Left out, the whole
+    /// picture is shown again.
+    pub part: Option<[f32; 4]>,
     /// Red, green, blue of the words of a text or title card. A `style` in the same
     /// request gives the style's own colours first.
     pub text_colour: Option<[u8; 3]>,
@@ -155,6 +161,10 @@ pub fn edit_of(
             let mut text = Text {
                 words: request.words.clone().unwrap_or_default(),
                 style: text_style(request.style.as_deref())?,
+                animation: match request.animation.as_deref() {
+                    Some(name) => animation(name)?,
+                    None => Animation::None,
+                },
                 ..Text::default()
             };
             colour(request, &mut text.colours)?;
@@ -186,6 +196,9 @@ pub fn edit_of(
             }
             if let Some(fade) = request.fade_out_ms {
                 to.fade_out = millis(fade);
+            }
+            if let Some(name) = request.animation.as_deref() {
+                to.animation = animation(name)?;
             }
             if let Some(scale) = request.scale {
                 to.scale = scale;
@@ -338,6 +351,10 @@ pub fn edit_of(
         "rotate" => Ok(Edit::Rotate {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
         }),
+        "set_shown_part" => Ok(Edit::SetShownPart {
+            clip: clip_id(layout, need(request.clip, "clip")?)?,
+            part: request.part.map_or(ShownPart::WHOLE, ShownPart::new),
+        }),
         "set_speed" => Ok(Edit::SetSpeed {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             speed: speed(request.speed.as_deref().unwrap_or(""))?,
@@ -408,12 +425,21 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
         Edit::SetTitleCard { card, .. } => {
             t!("mcp_want_set_title_card", words = card.text.clone())
         }
-        Edit::AddText { at, text } => t!(
-            "mcp_want_add_text",
-            words = text.words.clone(),
-            time = clock(*at)
-        ),
-        Edit::SetText { to, .. } => t!("mcp_want_set_text", words = to.words.clone()),
+        Edit::AddText { at, text } => {
+            let sentence = t!(
+                "mcp_want_add_text",
+                words = text.words.clone(),
+                time = clock(*at)
+            );
+            let animated = animation_wanted(Animation::None, text.animation);
+            format!("{sentence}{animated}").into()
+        }
+        Edit::SetText { text, to } => {
+            let sentence = t!("mcp_want_set_text", words = to.words.clone());
+            let before = layout.text(*text).map(|placed| placed.text.animation);
+            let animated = animation_wanted(before.unwrap_or_default(), to.animation);
+            format!("{sentence}{animated}").into()
+        }
         Edit::MoveText { to, .. } => t!("mcp_want_move_text", time = clock(*to)),
         Edit::AddOverlay { path, at } => t!(
             "mcp_want_add_overlay",
@@ -458,6 +484,10 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
         Edit::SetAspectRatio(_) => t!("mcp_want_aspect"),
         Edit::SetBorders { .. } => t!("mcp_want_borders"),
         Edit::Rotate { .. } => t!("mcp_want_rotate"),
+        Edit::SetShownPart { part, .. } if *part == ShownPart::WHOLE => {
+            t!("mcp_want_whole_picture")
+        }
+        Edit::SetShownPart { .. } => t!("mcp_want_shown_part"),
         Edit::SetSpeed { .. } => t!("mcp_want_speed"),
         Edit::SetTransition { .. } | Edit::SetTransitionKind { .. } => t!("mcp_want_transition"),
         Edit::PinSound { pinned: true, .. } => t!("mcp_want_pin"),
@@ -504,12 +534,14 @@ fn look_consent(edit: &Edit, layout: &Layout) -> Option<String> {
                 return None;
             }
             let words = to.words.clone();
-            match (now.font != to.font, now.colours != to.colours) {
+            let sentence = match (now.font != to.font, now.colours != to.colours) {
                 (true, true) => t!("mcp_want_font_and_colour_text", words = words),
                 (true, false) => t!("mcp_want_font_text", words = words),
                 (false, true) => t!("mcp_want_colour_text", words = words),
                 (false, false) => return None,
-            }
+            };
+            let animated = animation_wanted(now.animation, to.animation);
+            format!("{sentence}{animated}").into()
         }
         Edit::SetTitleCard { clip, card } => {
             let editor::ClipKind::TitleCard(now) = &layout.clip(*clip)?.kind else {
@@ -759,6 +791,30 @@ fn text_style(name: Option<&str>) -> Result<TextStyle, String> {
     }
 }
 
+fn animation(name: &str) -> Result<Animation, String> {
+    match name {
+        "none" => Ok(Animation::None),
+        "rise" => Ok(Animation::Rise),
+        "typewriter" => Ok(Animation::Typewriter),
+        "pop" => Ok(Animation::Pop),
+        _ => Err(t!("mcp_unknown_animation").into_owned()),
+    }
+}
+
+/// What the sentence about a text adds when its animation is to change from `from`.
+fn animation_wanted(from: Animation, to: Animation) -> String {
+    if from == to {
+        return String::new();
+    }
+    let sentence = match to {
+        Animation::None => t!("mcp_want_animation_none"),
+        Animation::Rise => t!("mcp_want_animation_rise"),
+        Animation::Typewriter => t!("mcp_want_animation_typewriter"),
+        Animation::Pop => t!("mcp_want_animation_pop"),
+    };
+    format!(" {sentence}")
+}
+
 fn effect(name: &str) -> Result<Effect, String> {
     match name {
         "black_and_white" => Ok(Effect::BlackAndWhite),
@@ -847,6 +903,36 @@ mod tests {
         };
         editor.apply(edit).unwrap();
         editor
+    }
+
+    #[test]
+    fn an_animation_is_asked_for_and_said_to_the_person() {
+        let mut editor = film();
+        let id = editor.layout().texts[0].id.number();
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": id, "animation": "typewriter",
+        }));
+        let add = request(serde_json::json!({
+            "kind": "add_text", "words": "Bye", "at_ms": 0, "animation": "pop",
+        }));
+
+        let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        let (_, adding) = asked(&add, &mut editor, Duration::ZERO).unwrap();
+
+        assert!(matches!(edit, Edit::SetText { to, .. } if to.animation == Animation::Typewriter));
+        assert!(consent.ends_with("typed letter by letter."), "{consent}");
+        assert!(adding.ends_with("pop up and shrink away."), "{adding}");
+    }
+
+    #[test]
+    fn an_animation_that_is_not_offered_is_refused() {
+        let mut editor = film();
+        let id = editor.layout().texts[0].id.number();
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": id, "animation": "spin",
+        }));
+
+        assert!(asked(&change, &mut editor, Duration::ZERO).is_err());
     }
 
     #[test]
@@ -1045,6 +1131,16 @@ mod tests {
             consent,
             t!("mcp_want_font_and_colour_text", words = "Hello").into_owned()
         );
+
+        // An animation asked for along with it is named as well.
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": text, "font": "serif", "animation": "pop",
+        }));
+        let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        let font = t!("mcp_want_font_text", words = "Hello").into_owned();
+        let animated = animation_wanted(Animation::None, Animation::Pop);
+        assert!(!animated.is_empty());
+        assert_eq!(consent, format!("{font}{animated}"));
 
         let change = request(serde_json::json!({
             "kind": "set_title_card", "clip": clip, "font": "typewriter",

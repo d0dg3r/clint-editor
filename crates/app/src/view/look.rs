@@ -3,7 +3,7 @@
 
 use super::preview::render_image;
 use super::{MainView, lock};
-use editor::{Adjustments, ClipId, Edit, Effect, Look, PlacedClip, Size, Thumbnails};
+use editor::{Adjustments, ClipId, Edit, Effect, Look, PlacedClip, ShownPart, Size, Thumbnails};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
 use gpui_kit::*;
@@ -52,6 +52,7 @@ struct Subject {
     time: Duration,
     /// Quarter turns of the clip.
     rotation: u8,
+    shown: ShownPart,
     size: (u32, u32),
 }
 
@@ -147,9 +148,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> [(String, AnyElement); 2] {
-        if let Some(source) = clip.source() {
+        // Not anew for every movement of the frame.
+        if let Some(source) = clip.source().filter(|_| !self.crop.holds()) {
             let time = clip.content_at(clip.start + clip.length / 2);
-            self.make_previews(source.to_owned(), time, clip.rotation, window, cx);
+            let turned = (clip.rotation, clip.shown);
+            self.make_previews(source.to_owned(), time, turned, window, cx);
         }
         [
             (
@@ -300,7 +303,7 @@ impl MainView {
         source: PathBuf,
         // The middle of a clip tells more than its first picture, which is often black.
         time: Duration,
-        rotation: u8,
+        (rotation, shown): (u8, ShownPart),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -312,6 +315,7 @@ impl MainView {
             source,
             time,
             rotation,
+            shown,
             size: (pixels(PREVIEW_WIDTH), pixels(PREVIEW_HEIGHT)),
         };
         if self.look.subject.as_ref() == Some(&subject) {
@@ -336,7 +340,14 @@ impl MainView {
                 })
                 .collect();
             lock(&maker)
-                .pictures(&wanted.source, wanted.time, wanted.rotation, &looks, size)
+                .pictures(
+                    &wanted.source,
+                    wanted.time,
+                    wanted.rotation,
+                    wanted.shown,
+                    &looks,
+                    size,
+                )
                 .map_err(|error| editor::fault("effect preview", error))
                 .map(|pictures| pictures.into_iter().map(render_image).collect())
                 .unwrap_or_default()

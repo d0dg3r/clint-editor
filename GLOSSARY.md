@@ -40,6 +40,10 @@ _Avoid_: Scene, element
 A clip that shows only text on a background.
 _Avoid_: Title, text clip
 
+**Shown part**:
+The rectangle of a video's or photo's picture that the film shows, the whole picture unless the user chooses one with "Crop" ("Ausschnitt"). It turns with the clip.
+_Avoid_: Zoom, region, crop (for the part itself; "Crop" under empty borders is how a picture fills the film)
+
 **Transition**:
 The change from one clip to the next, during which both overlap. It shortens the film by its own duration.
 _Avoid_: Crossfade (as the general term)
@@ -55,6 +59,10 @@ _Avoid_: Caption, subtitle
 **Sound**:
 An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap. A spoken comment for the film is a sound and is pinned to its anchor clip.
 _Avoid_: Music (as the general term), soundtrack, audio clip
+
+**Animation**:
+How a text appears: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set.
+_Avoid_: Effect (which changes the picture of a clip), motion
 
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.

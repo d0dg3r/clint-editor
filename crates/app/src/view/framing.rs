@@ -59,9 +59,15 @@ impl MainView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.apply(Edit::Rotate { clip: id }, window, cx)
             }));
+        let buttons = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(rotate)
+            .children(self.crop_buttons(clip, cx));
         let mut sections = vec![Section {
             title: t!("picture").into_owned(),
-            body: div().flex().child(rotate).into_any_element(),
+            body: buttons.into_any_element(),
         }];
         let in_film = self.layout.has_borders(id);
         // The vertical export has borders of its own, and applies the same setting.

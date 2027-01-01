@@ -26,6 +26,8 @@ struct Layer {
     hdr: u32,
     // For HDR: turns the two bytes of a sample into its value in 10 bits.
     ten_bit: f32,
+    // Left, top, width and height of the part of the picture that is drawn into `rect`.
+    part: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -50,7 +52,7 @@ fn corner(@builtin(vertex_index) index: u32) -> Corner {
     let low = max(layer.rect.xy, vec2f(0.0));
     let high = min(layer.rect.xy + layer.rect.zw, vec2f(1.0));
     let p = mix(low, high, shown);
-    let centred = (p - layer.rect.xy) / layer.rect.zw - 0.5;
+    let centred = layer.part.xy + (p - layer.rect.xy) / layer.rect.zw * layer.part.zw - 0.5;
     let uv = vec2f(dot(layer.turn_u, centred), dot(layer.turn_v, centred)) + 0.5;
     return Corner(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv, shown);
 }
@@ -184,7 +186,8 @@ fn blurred(uv: vec2f, radius: f32) -> vec3f {
         // A spiral with the golden angle covers the disc evenly.
         let far = sqrt((f32(i) + 0.5) / f32(taps));
         let angle = f32(i) * 2.399963;
-        let step = vec2f(cos(angle) / layer.adjust.w, sin(angle)) * far * radius;
+        // `radius` is a share of the height of what is shown, which may be a part.
+        let step = vec2f(cos(angle) / layer.adjust.w, sin(angle)) * far * radius * layer.part.zw;
         let weight = exp(-2.0 * far * far);
         sum += source(uv + vec2f(dot(layer.turn_u, step), dot(layer.turn_v, step))) * weight;
         weights += weight;

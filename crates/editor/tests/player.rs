@@ -542,6 +542,7 @@ fn a_new_look_while_paused_is_to_be_shown_again() {
 fn a_changed_title_card_is_shown_anew() {
     let mut editor = Editor::new().unwrap();
     let card = |background| TitleCard {
+        font: Default::default(),
         text: "Title".into(),
         style: TextStyle::Plain,
         background,

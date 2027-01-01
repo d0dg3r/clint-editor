@@ -1,7 +1,7 @@
 //! The picture during a transition: the two clips are each composed as they would be on
 //! their own, on the graphics card, and then drawn into one. Texts go on top of that.
 
-use super::{Gpu, Laid, Picture, RenderError, Renderer, Size, Source};
+use super::{Gpu, Laid, Lettering, Picture, RenderError, Renderer, Size, Source};
 use crate::text::TextLayer;
 use crate::transition::TransitionKind;
 
@@ -51,7 +51,7 @@ impl Renderer {
         kind: TransitionKind,
         progress: f32,
         overlays: &[Laid<'_>],
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         size: Size,
     ) -> Result<Picture, RenderError> {
         self.render(size, |gpu, encoder, target| {

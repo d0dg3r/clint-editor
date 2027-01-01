@@ -31,6 +31,7 @@ fn chosen() -> Colours {
 
 fn card(style: TextStyle, colours: Colours) -> TitleCard {
     TitleCard {
+        font: Default::default(),
         text: "HHHH".into(),
         style,
         background: TEAL,

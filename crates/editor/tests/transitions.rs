@@ -400,6 +400,7 @@ fn overlays_and_the_words_of_title_cards_do_not_change_places_during_a_transitio
     let mut editor = Editor::new().unwrap();
     let clips = [(); 2].map(|()| {
         let card = TitleCard {
+            font: Default::default(),
             text: "MMMM".into(),
             style: TextStyle::Big,
             background: BLUE,

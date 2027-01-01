@@ -16,11 +16,14 @@ const HEIGHT: f32 = 22.;
 /// Names are drawn larger than shown, so that they stay sharp on dense screens.
 const SHARPNESS: u32 = 2;
 
+/// A name as a picture; `None` if there is nothing to set.
+type Name = Option<Arc<RenderImage>>;
+
 /// The names as pictures, made when first shown: one for each font and colour of letters.
 #[derive(Default)]
 pub struct FontControls {
     samples: RefCell<FontSamples>,
-    names: RefCell<HashMap<(TextFont, [u8; 3]), Option<Arc<RenderImage>>>>,
+    names: RefCell<HashMap<(TextFont, [u8; 3]), Name>>,
 }
 
 fn name(font: TextFont) -> String {
@@ -41,7 +44,7 @@ fn shown(pixels: DevicePixels) -> Pixels {
 }
 
 impl FontControls {
-    fn name_picture(&self, font: TextFont, colour: [u8; 3]) -> Option<Arc<RenderImage>> {
+    fn name_picture(&self, font: TextFont, colour: [u8; 3]) -> Name {
         let mut names = self.names.borrow_mut();
         let picture = names.entry((font, colour)).or_insert_with(|| {
             let height = HEIGHT as u32 * SHARPNESS;

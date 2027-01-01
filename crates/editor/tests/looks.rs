@@ -5,7 +5,7 @@ mod common;
 use common::{RED, assert_matches_reference, colour_at};
 use editor::{
     Adjustments, AspectRatio, Borders, ClipId, Edge, Edit, EditError, Editor, Effect, Item, Look,
-    Size,
+    ShownPart, Size,
 };
 use std::path::Path;
 use std::time::Duration;
@@ -347,7 +347,7 @@ fn a_thumbnail_can_show_a_look() {
     };
 
     let picture = thumbnails
-        .picture(&file, Duration::ZERO, 0, look, PREVIEW)
+        .picture(&file, Duration::ZERO, 0, ShownPart::WHOLE, look, PREVIEW)
         .unwrap();
 
     let [r, g, b] = colour_at(&picture, 320, 180);
@@ -465,7 +465,14 @@ fn a_photo_takes_effects_and_adjustments_like_a_video() {
     let looks = [Look::default(), editor.layout().clips[0].look];
     let previews = editor
         .thumbnails()
-        .pictures(&file, Duration::ZERO, 0, &looks, REFERENCE)
+        .pictures(
+            &file,
+            Duration::ZERO,
+            0,
+            ShownPart::WHOLE,
+            &looks,
+            REFERENCE,
+        )
         .unwrap();
     assert!(difference(&previews[0], &plain) < 1.0);
     assert!(difference(&previews[1], &brighter) < 1.0);

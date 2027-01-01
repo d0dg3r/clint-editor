@@ -9,7 +9,7 @@ use gpui_kit::*;
 
 /// The shorter side of the picture the preview composes, as in `transport.rs`.
 const PREVIEW: u32 = 1080;
-const GRIP: Pixels = px(14.);
+pub(super) const GRIP: Pixels = px(14.);
 
 /// What is held on the preview.
 #[derive(Clone, Copy)]
@@ -30,7 +30,7 @@ struct Held {
 }
 
 /// The drag of a text or overlay on the preview. It shows nothing at the mouse.
-struct DragOnPicture;
+pub(super) struct DragOnPicture;
 
 impl Render for DragOnPicture {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -144,19 +144,22 @@ impl MainView {
         .left_0()
         .size_full();
         let frame = self.frame(cx);
+        let crop = self.crop_frame(cx);
         area.relative()
             .child(measure)
             .child(self.places.preview())
             .children(frame)
+            .children(crop)
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<DragOnPicture>, window, cx| {
                     this.drag_on_picture(event.event.position, window, cx);
+                    this.drag_crop(event.event.position, window, cx);
                 }),
             )
     }
 
     /// Where the film's picture lies within the preview: left, top, width and height.
-    fn picture_in_preview(&self) -> Option<[Pixels; 4]> {
+    pub(super) fn picture_in_preview(&self) -> Option<[Pixels; 4]> {
         let size = self.handles.preview?.size;
         let film = self.film_size();
         let shape = film.width as f32 / film.height as f32;
@@ -297,7 +300,7 @@ impl MainView {
     /// more. `false` if dragging has changed nothing.
     pub(super) fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         // A step of a slider or of typing is not the mouse's.
-        let held = self.handles.held.is_some() || self.strip.holds_in_lane();
+        let held = self.handles.held.is_some() || self.crop.holds() || self.strip.holds_in_lane();
         if !(self.strip.drags_edge() || self.adjusting && held) {
             return false;
         }
@@ -305,6 +308,7 @@ impl MainView {
             return false;
         };
         self.handles.held = None;
+        self.crop.release();
         self.strip.let_go();
         self.adjusting = false;
         lock(&editor).cancel_step();
@@ -318,7 +322,7 @@ impl MainView {
 
     /// The mouse was released: what was dragged on the preview or in a lane is one step.
     pub(super) fn release_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let on_picture = self.handles.held.take().is_some();
+        let on_picture = self.handles.held.take().is_some() | self.crop.release();
         let snapped = self.strip.end_snapping();
         let text = self.strip.release_text();
         let overlay = self.strip.release_overlay();
