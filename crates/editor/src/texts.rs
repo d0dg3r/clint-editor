@@ -268,6 +268,17 @@ pub(crate) fn faded(
     part(time - shown.start, fade_in).min(part(shown.end - time, fade_out))
 }
 
+/// A text from speech as it is kept. Its fades are those of the look it shares with the
+/// others, also where it is too short for them: they are cut where it is placed.
+fn of_speech(text: Text) -> Text {
+    let (fade_in, fade_out) = (microsecond(text.fade_in), microsecond(text.fade_out));
+    Text {
+        fade_in,
+        fade_out,
+        ..text.within()
+    }
+}
+
 /// The texts in the order they were added, which is from back to front.
 pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
     let mut placed: Vec<PlacedText> = texts
@@ -324,7 +335,7 @@ impl Project {
         self.texts.push(StoredText {
             id,
             anchor,
-            text: text.within(),
+            text: of_speech(text),
             from_sound: Some(sound),
             from_clip: None,
             speech: true,
@@ -339,7 +350,7 @@ impl Project {
         self.texts.push(StoredText {
             id,
             anchor: Anchor::in_content(clip, said),
-            text: text.within(),
+            text: of_speech(text),
             from_sound: None,
             from_clip: Some(clip),
             speech: true,
@@ -381,23 +392,24 @@ impl Project {
 
     /// `None` if there is no such text.
     pub(crate) fn set_text(&mut self, id: TextId, to: Text) -> Option<()> {
-        // What is shown of words that are cut into is shorter than what is kept. Handed
-        // back unchanged, that must not make them shorter for good.
+        // What is shown of a text can be less than what is kept: words that are cut into
+        // are shorter, and a short text cuts its fades. Handed back unchanged, that must
+        // not change what is kept.
         let shown = self.layout().text(id).map(|placed| placed.text.clone());
         let stored = self.text_mut(id)?;
-        let mut to = to;
-        if let Some(shown) = shown
-            && to.length == shown.length
-        {
-            to.length = stored.text.length;
+        let mut new = to.clone().within();
+        if let Some(shown) = shown {
+            if to.length == shown.length {
+                new.length = stored.text.length;
+            }
             if to.fade_in == shown.fade_in {
-                to.fade_in = stored.text.fade_in;
+                new.fade_in = stored.text.fade_in;
             }
             if to.fade_out == shown.fade_out {
-                to.fade_out = stored.text.fade_out;
+                new.fade_out = stored.text.fade_out;
             }
         }
-        stored.text = to.within();
+        stored.text = new;
         Some(())
     }
 

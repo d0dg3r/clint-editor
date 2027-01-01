@@ -4,9 +4,10 @@
 //! into the film by an edit, which divides long stretches into texts of at most two lines.
 
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::speech_lines::{Word, divide, join_close};
 use crate::speech_look::SpeechLook;
 use crate::text::Typesetter;
-use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text, TextId};
+use crate::{ClipId, ClipKind, EditError, Editor, SHOWN_LENGTH, SILENT, SoundId, Text, TextId};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -21,15 +22,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
-use unicode_segmentation::UnicodeSegmentation;
 
 /// Official whisper.cpp source of the multilingual base model.
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
 const MODEL_FILE: &str = "ggml-base.bin";
 const MODEL_SHA256: &str = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe";
-
-/// A gap this long between two words starts a new text.
-const PAUSE: Duration = Duration::from_secs(1);
 
 /// How far above the lower edge the texts of a clip's speech lie, as a share of the
 /// picture's height.
@@ -86,16 +83,6 @@ pub enum SpeechProgress {
     Model,
     /// Whisper listens; the share it has done, from 0 to 1.
     Listening(f32),
-}
-
-/// One word Whisper wrote down, with its times from the start of the source.
-#[derive(Debug, Clone, PartialEq)]
-struct Word {
-    words: String,
-    from: Duration,
-    to: Duration,
-    /// Written to the word before without a space, as a part of a word that was cut.
-    glued: bool,
 }
 
 /// What a `SpeechJob` heard, for `Edit::WriteSpeech`.
@@ -222,29 +209,45 @@ impl Editor {
     }
 
     /// Writes what was heard as texts, into the film as it is now: what has been trimmed
-    /// away meanwhile gets none. They replace the texts written from this speech before.
-    /// They take the project's look for speech, and in each part of it what all the texts
-    /// they replace agree on instead.
+    /// away meanwhile gets none, and a clip that has been split gets them on every part.
+    /// They replace the texts written from this speech before. They take the project's look
+    /// for speech, and in each part of it what all the texts they replace agree on instead.
     pub(crate) fn write_speech(&mut self, heard: &Heard) -> Result<(), EditError> {
-        let same_project = heard.project == self.project_number;
-        let (_, content) = (self.used_part(heard.of))
-            .filter(|(source, _)| same_project && *source == heard.source)
-            .ok_or(EditError::Gone)?;
-        let used = |word: &&Word| content.contains(&((word.from + word.to) / 2));
+        if heard.project != self.project_number {
+            return Err(EditError::Gone);
+        }
+        // What is there of it now, each with the part of the source it uses.
+        let there: Vec<(SpeechSource, Range<Duration>)> = match heard.of {
+            SpeechSource::Comment(_) => vec![heard.of],
+            SpeechSource::Clip(id) => (self.parts_of(id).into_iter())
+                .map(SpeechSource::Clip)
+                .collect(),
+        }
+        .into_iter()
+        .filter_map(|of| {
+            let (source, content) = self.used_part(of)?;
+            (source == heard.source).then_some((of, content))
+        })
+        .collect();
+        let used =
+            |content: &Range<Duration>, word: &Word| content.contains(&((word.from + word.to) / 2));
         // Trimmed away as a whole meanwhile: the texts there are stay.
-        if !heard.stretches.is_empty() && !heard.stretches.iter().flatten().any(|w| used(&w)) {
+        let any_used = (heard.stretches.iter().flatten())
+            .any(|word| there.iter().any(|(_, content)| used(content, word)));
+        if there.is_empty() || (!heard.stretches.is_empty() && !any_used) {
             return Err(EditError::Gone);
         }
         let layout = self.layout();
-        let old = layout.texts.iter().filter(|text| match heard.of {
-            SpeechSource::Comment(id) => text.from_sound == Some(id),
-            SpeechSource::Clip(id) => text.from_clip == Some(id),
+        // Only those that are shown are replaced; words that are trimmed away stay.
+        let replaced = layout.texts.iter().filter(|text| {
+            there.iter().any(|(of, _)| match *of {
+                SpeechSource::Comment(id) => text.from_sound == Some(id),
+                SpeechSource::Clip(id) => text.from_clip == Some(id),
+            })
         });
         let film = layout.aspect_ratio.size(1080);
         let mut typesetter = Typesetter::new();
-        // Only those that are shown are replaced; words that are trimmed away stay.
-        let replaced: HashSet<TextId> = old.clone().map(|placed| placed.id).collect();
-        let old: Vec<SpeechLook> = old
+        let old: Vec<SpeechLook> = (replaced.clone())
             .map(|placed| {
                 // The fades as they were set, not as a short text cuts them.
                 let stored = self.project.text(placed.id).unwrap_or(&placed.text);
@@ -252,20 +255,17 @@ impl Editor {
             })
             .collect();
         let look = self.project.speech_look.kept(&old);
+        let replaced: HashSet<TextId> = replaced.map(|placed| placed.id).collect();
 
-        // The clip the texts lie on, and for a comment where its sound starts.
-        let (clip, start) = match heard.of {
+        // Where a comment's words go: the clip its texts lie on, and where it starts.
+        let comment = match heard.of {
             SpeechSource::Comment(id) => {
                 let clip = self.clip_of_comment(id);
-                let start = layout.sound(id).map(|sound| sound.start);
-                (clip, start)
+                clip.zip(layout.sound(id).map(|sound| (id, sound.start)))
             }
-            SpeechSource::Clip(id) => (Some(id), None),
+            SpeechSource::Clip(_) => None,
         };
         self.project.delete_texts(&replaced);
-        let Some(placed) = clip.and_then(|id| layout.clip(id)) else {
-            return Ok(());
-        };
 
         let text_of = |words: String, length: Duration| {
             let mut text = Text {
@@ -276,27 +276,45 @@ impl Editor {
             look.set(&mut text);
             text
         };
-        for stretch in &heard.stretches {
-            let said: Vec<Word> = stretch.iter().filter(used).cloned().collect();
-            let pieces = divide(said, |words| {
+        for (of, content) in there {
+            let clip = match of {
+                SpeechSource::Comment(_) => comment.map(|(clip, _)| clip),
+                SpeechSource::Clip(id) => Some(id),
+            };
+            let Some(placed) = clip.and_then(|id| layout.clip(id)) else {
+                continue;
+            };
+            let mut fits = |words: &str| {
                 let text = text_of(words.to_owned(), Duration::ZERO);
                 typesetter.lines(&text.setting(), film) <= 2
-            });
+            };
+            let pieces: Vec<_> = (heard.stretches.iter())
+                .flat_map(|stretch| {
+                    let said = stretch.iter().filter(|word| used(&content, word));
+                    divide(said.cloned().collect(), &mut fits)
+                })
+                .collect();
+            let shortest = *SHOWN_LENGTH.start();
+            let shortest = match of {
+                SpeechSource::Comment(_) => shortest,
+                SpeechSource::Clip(_) => placed.content_length(shortest),
+            };
+            let pieces = join_close(pieces, shortest, &mut fits);
             for (words, said) in pieces {
                 let from = said.start.clamp(content.start, content.end);
                 let length = said.end.min(content.end).saturating_sub(from);
-                match (heard.of, start) {
-                    (SpeechSource::Comment(sound), Some(start)) => {
+                match (of, comment) {
+                    (SpeechSource::Comment(_), Some((clip, (sound, start)))) => {
                         let mut text = text_of(words, length);
                         look.place(&mut text, &mut typesetter, film, None);
                         let at = start + (from - content.start);
-                        let said = (said.start + said.end) / 2;
-                        let of = (sound, said);
-                        self.project.add_speech_of_comment(placed.id, at, text, of);
+                        let of = (sound, (said.start + said.end) / 2);
+                        self.project.add_speech_of_comment(clip, at, text, of);
                     }
                     (SpeechSource::Clip(id), _) => {
                         let mut text = text_of(words, placed.film_length(length));
-                        look.place(&mut text, &mut typesetter, film, Some(1.0 - BELOW));
+                        let lower = Some(1.0 - BELOW);
+                        look.place(&mut text, &mut typesetter, film, lower);
                         self.project.add_speech_of_clip(id, from, text);
                     }
                     (SpeechSource::Comment(_), None) => {}
@@ -304,6 +322,19 @@ impl Editor {
             }
         }
         Ok(())
+    }
+
+    /// The clip and every part that has been cut off it since this app opened the project,
+    /// as far as they are still there.
+    fn parts_of(&self, clip: ClipId) -> Vec<ClipId> {
+        let mut parts = vec![clip];
+        // In the order of the splits, so that parts of parts are found.
+        for &(first, second) in &self.splits {
+            if parts.contains(&first) {
+                parts.push(second);
+            }
+        }
+        parts
     }
 
     fn clip_of_comment(&self, sound: SoundId) -> Option<ClipId> {
@@ -321,75 +352,6 @@ impl Editor {
             })
             .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
     }
-}
-
-/// The words of a stretch as the pieces that are each one text: `fits` says whether a piece
-/// takes at most two lines. A pause starts a new one, and where a stretch needs several
-/// they are about equally long.
-fn divide(words: Vec<Word>, mut fits: impl FnMut(&str) -> bool) -> Vec<(String, Range<Duration>)> {
-    let mut units = Vec::new();
-    for word in words {
-        if fits(&word.words) {
-            units.push(word);
-        } else {
-            units.extend(letters(&word));
-        }
-    }
-    let mut pieces = Vec::new();
-    for run in units.chunk_by(|before, after| after.from.saturating_sub(before.to) < PAUSE) {
-        let total: usize = run.iter().map(|word| word.words.chars().count() + 1).sum();
-        let mut packed = pack(run, usize::MAX, &mut fits);
-        if packed.len() > 1 {
-            let count = packed.len();
-            let mut limit = total.div_ceil(count);
-            loop {
-                packed = pack(run, limit, &mut fits);
-                if packed.len() <= count {
-                    break;
-                }
-                limit += 1;
-            }
-        }
-        pieces.extend(packed);
-    }
-    pieces
-}
-
-/// Takes words into each piece while it fits and stays within `limit` characters.
-fn pack(
-    words: &[Word],
-    limit: usize,
-    fits: &mut impl FnMut(&str) -> bool,
-) -> Vec<(String, Range<Duration>)> {
-    let mut pieces: Vec<(String, Range<Duration>)> = Vec::new();
-    for word in words {
-        if let Some((text, said)) = pieces.last_mut() {
-            let space = if word.glued { "" } else { " " };
-            let longer = format!("{text}{space}{}", word.words);
-            if longer.chars().count() <= limit && fits(&longer) {
-                *text = longer;
-                said.end = said.end.max(word.to);
-                continue;
-            }
-        }
-        pieces.push((word.words.clone(), word.from..word.to));
-    }
-    pieces
-}
-
-/// A word too long for one text, as its letters, each with its share of the word's time.
-/// So are the sentences of languages that write no spaces.
-fn letters(word: &Word) -> Vec<Word> {
-    let letters: Vec<&str> = word.words.graphemes(true).collect();
-    let share = word.to.saturating_sub(word.from) / letters.len().max(1) as u32;
-    (letters.iter().zip(0..))
-        .map(|(letter, index)| Word {
-            words: (*letter).to_owned(),
-            from: word.from + share * index,
-            to: word.from + share * (index + 1),
-            glued: index > 0 || word.glued,
-        })
-        .collect()
 }
 
 /// What Whisper writes for a noise or for music, not for something said: "[BLANK_AUDIO]",
@@ -734,7 +696,10 @@ fn percent_of(line: &str) -> Option<u32> {
 }
 
 fn download(url: &str, target: &Path, cancel: &AtomicBool) -> Result<(), RecognitionError> {
-    let temporary = target.with_extension("part");
+    // A name of its own: another download of the model may be under way.
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let temporary = target.with_extension(format!("{}-{number}.part", std::process::id()));
     let child = command(curl())
         .args(["--fail", "--location", "--retry", "3", "--output"])
         .arg(&temporary)

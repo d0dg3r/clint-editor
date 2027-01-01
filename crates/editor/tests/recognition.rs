@@ -195,6 +195,35 @@ fn a_failed_model_check_leaves_the_sound_and_adds_no_texts() {
 }
 
 #[test]
+fn a_download_does_not_write_where_another_one_does() {
+    let dir = common::folder("recognition_two_downloads");
+    let data = dir.join("data");
+    let mut editor = started(&data);
+    editor
+        .apply(Edit::InsertTitleCard {
+            playhead: ms(0),
+            card: editor::TitleCard::default(),
+        })
+        .unwrap();
+    editor.use_whisper(stand_in("whisper-stretches.sh"));
+    let served = dir.join("served.bin");
+    std::fs::write(&served, b"not the model").unwrap();
+    editor.use_whisper_model_url(format!("file://{}", served.display()));
+    // What another download under way would be in the way of.
+    let folder = data.join("whisper");
+    std::fs::create_dir_all(folder.join("ggml-base.part")).unwrap();
+    let file = tone(dir.join("spoken.wav"), 2);
+
+    recorded(&mut editor, &file, 0);
+
+    // The file came through, and is only found to be the wrong one.
+    assert_eq!(
+        editor.recognition_problem(),
+        Some(RecognitionError::ModelCheck)
+    );
+}
+
+#[test]
 fn with_the_model_present_recognition_needs_no_network() {
     let dir = common::folder("recognition_offline");
     let (mut editor, _, _) = two_cards();

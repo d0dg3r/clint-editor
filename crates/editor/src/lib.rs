@@ -32,6 +32,7 @@ mod saver;
 mod shown_part;
 mod snap;
 mod sounds;
+mod speech_lines;
 mod speech_look;
 mod speed;
 mod text;
@@ -380,6 +381,9 @@ pub struct Editor {
     copied: Option<Project>,
     /// The `project_number` it was taken from.
     copied_from: u64,
+    /// The clips cut in two since the project was opened, as first and second part:
+    /// words that were listened to before a split belong to both.
+    splits: Vec<(ClipId, ClipId)>,
     history: History,
     /// Where the project is saved, if anywhere.
     file: Option<PathBuf>,
@@ -447,6 +451,7 @@ impl Editor {
             project: Project::default(),
             copied: None,
             copied_from: 0,
+            splits: Vec::new(),
             history: History::default(),
             file: None,
             data_folder: None,
@@ -804,7 +809,9 @@ impl Editor {
                 Ok(None)
             }
             Edit::Split { at } => {
+                let first = self.project.layout().clip_at(at).map(|clip| clip.id);
                 let id = self.project.split_at(at).ok_or(EditError::NoRoomToSplit)?;
+                self.splits.extend(first.map(|first| (first, id)));
                 Ok(Some(Item::Clip(id)))
             }
             Edit::Duplicate { clips } => {

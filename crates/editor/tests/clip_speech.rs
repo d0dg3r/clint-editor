@@ -1078,3 +1078,79 @@ fn a_comments_words_that_are_trimmed_off_the_recording_are_not_shown() {
     trim_sound(&mut editor, Edge::End, 2000);
     assert_eq!(starts(&editor), at(&[("one", 2000), ("two", 3500)]));
 }
+
+// --- Stretches close together, splits while listening, cut fades --------------------
+
+#[test]
+fn stretches_closer_than_the_shortest_text_do_not_overlap() {
+    let dir = common::folder("clip_speech_close");
+    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("one", 1000, 1050)]),
+            segment(&[("two", 1080, 1120)]),
+            segment(&[("three", 1150, 1190)]),
+            segment(&[("four", 5000, 5400)]),
+        ]),
+    );
+
+    recognise(&mut editor, clip);
+
+    assert_eq!(words(&editor), ["one two three", "four"]);
+}
+
+#[test]
+fn a_clip_split_while_it_is_listened_to_gets_texts_on_every_piece() {
+    let dir = common::folder("clip_speech_split_meanwhile");
+    let (mut editor, clip) = five_words(&dir);
+    assert!(editor.undo(), "without texts yet");
+    let job = editor.speech_job(SpeechSource::Clip(clip)).unwrap();
+    let heard = job.run(&AtomicBool::new(false), |_| {}).unwrap();
+
+    editor.apply(Edit::Split { at: ms(6000) }).unwrap();
+    let second = editor.layout().clips[1].id;
+    editor.apply(Edit::Split { at: ms(8000) }).unwrap();
+    let third = editor.layout().clips[2].id;
+    editor.apply(Edit::WriteSpeech(Box::new(heard))).unwrap();
+
+    assert_eq!(starts(&editor), at(&ALL_FIVE));
+    let of: Vec<_> = (editor.layout().texts.iter())
+        .map(|text| (text.clip, text.from_clip.unwrap()))
+        .collect();
+    let on = |clip| (clip, clip);
+    assert_eq!(of, [on(clip), on(clip), on(clip), on(second), on(third)]);
+}
+
+#[test]
+fn a_fade_a_short_text_cuts_is_still_the_same_as_the_others() {
+    let dir = common::folder("clip_speech_cut_fade");
+    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(&dir, serde_json::json!([segment(&[("long", 1000, 3000)])]));
+    recognise(&mut editor, clip);
+    let placed = editor.layout().texts[0].clone();
+    let to = Text {
+        fade_in: ms(600),
+        ..placed.text
+    };
+    editor
+        .apply(Edit::SetText {
+            text: placed.id,
+            to,
+        })
+        .unwrap();
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("long", 1000, 3000)]),
+            segment(&[("short", 5000, 5300)]),
+        ]),
+    );
+
+    recognise(&mut editor, clip);
+    recognise(&mut editor, clip);
+
+    assert_eq!(editor.layout().texts[0].text.fade_in, ms(600));
+}

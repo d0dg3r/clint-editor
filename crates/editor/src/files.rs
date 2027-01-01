@@ -372,6 +372,7 @@ impl Editor {
         self.find_sources();
         // Drops the decoders of the project that is left.
         self.project_number += 1;
+        self.splits.clear();
         self.pictures.set_film(self.film());
         self.saver.set_failed(false);
     }
