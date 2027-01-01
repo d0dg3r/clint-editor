@@ -445,6 +445,8 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "from_sound": text.from_sound.map(|sound| sound.number()),
                 "from_clip": text.from_clip.map(|clip| clip.number()),
                 "from_speech": text.from_speech,
+                // It moves and is deleted with the comment `from_sound`, not with `clip`.
+                "with_comment": text.with_comment,
                 // Null where the style places it.
                 "position_x": text.text.position.map(|[x, _]| x),
                 "position_y": text.text.position.map(|[_, y]| y),

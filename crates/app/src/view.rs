@@ -940,12 +940,18 @@ impl MainView {
         // With what goes along with its clip, and each thing once.
         let mut all: HashSet<Item> = items.iter().copied().collect();
         for item in &items {
-            if let Item::Clip(id) = item {
-                all.extend(self.layout.anchored_to(*id));
+            match *item {
+                Item::Clip(id) => all.extend(self.layout.anchored_to(id)),
+                Item::Sound(id) => all.extend(self.layout.texts_of_comment(id)),
+                _ => {}
             }
         }
         let attached = all.len() - items.len();
         let said = match self.selection.single() {
+            // A comment takes its texts along.
+            Some(Item::Sound(_)) if attached > 0 => {
+                Some(t!("deleted_with_texts", count = attached))
+            }
             Some(_) => match attached {
                 0 => None,
                 1 => Some(t!("deleted_with_one")),

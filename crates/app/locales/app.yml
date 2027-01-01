@@ -385,6 +385,9 @@ deleted_with_one:
 deleted_with_many:
   en: "Clip and %{count} attached items deleted."
   de: "Clip und %{count} angeheftete Elemente gelöscht."
+deleted_with_texts:
+  en: "Comment deleted with its texts: %{count}."
+  de: "Kommentar samt Texten gelöscht: %{count}."
 deleted_several:
   en: "%{count} items deleted."
   de: "%{count} Elemente gelöscht."
@@ -832,6 +835,9 @@ mcp_want_speech_look:
 mcp_speech_look_for:
   en: "Other recognised texts: %{count}."
   de: "Andere erkannte Texte: %{count}."
+mcp_texts_too:
+  en: "Texts deleted with it: %{count}"
+  de: "Texte, die mitgelöscht werden: %{count}"
 mcp_replaced:
   en: "Texts from this clip that are replaced: %{count}."
   de: "Ersetzte Texte aus diesem Clip: %{count}."

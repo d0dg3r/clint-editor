@@ -1072,8 +1072,11 @@ fn a_comments_words_on_trimmed_pictures_are_not_shown() {
     let dir = common::folder("clip_speech_comment_clip_trimmed");
     let (mut editor, clip, _) = comment_of_two_words(&dir, 2000);
 
+    // The comment's point is cut away, so it moves to the clip's new start, and its words
+    // are heard from there (ADR 0006).
     trim(&mut editor, clip, 3000, 10_000);
-    assert_eq!(starts(&editor), at(&[("two", 500)]));
+    assert_eq!(starts(&editor), at(&[("one", 0), ("two", 1500)]));
+    // Behind the end of the film nothing is heard.
     trim(&mut editor, clip, 0, 3000);
     assert_eq!(starts(&editor), at(&[("one", 2000)]));
     trim(&mut editor, clip, 0, 10_000);

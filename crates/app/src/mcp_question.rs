@@ -134,7 +134,18 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
         ),
         Edit::Delete(items) => match items[..] {
             [item, ..] if named_once(items) == 1 => {
-                t!("mcp_want_delete", what = item_at(before, item))
+                let sentence = t!("mcp_want_delete", what = item_at(before, item));
+                let texts = match item {
+                    Item::Sound(id) => before.texts_of_comment(id).len(),
+                    _ => 0,
+                };
+                match texts {
+                    0 => sentence,
+                    count => with(
+                        sentence,
+                        vec![t!("mcp_texts_too", count = count).into_owned()],
+                    ),
+                }
             }
             _ => t!("mcp_want_delete_several", count = named_once(items)),
         },

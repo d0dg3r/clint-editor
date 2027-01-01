@@ -333,7 +333,7 @@ mod comments {
     /// The comment was let go of and stays the only one, so its new texts must not take the
     /// place of the copied ones.
     #[test]
-    fn texts_copied_without_their_comment_belong_to_none() {
+    fn a_clip_copied_without_its_comment_gets_none_of_its_texts() {
         let dir = common::folder("duplicate_comment_unpinned");
         let (mut editor, first, original) = commented(&dir);
         editor
@@ -348,7 +348,8 @@ mod comments {
         let layout = editor.layout();
         assert_eq!(layout.sounds.len(), 1);
         let copies = layout.texts.iter().filter(|text| text.clip == copy);
-        let from: Vec<_> = copies.map(|text| text.from_sound).collect();
-        assert_eq!(from, [None, None]);
+        // They hang on the comment, which was not copied, and not on the clip.
+        assert_eq!(copies.count(), 0);
+        assert_eq!(layout.texts.len(), 2);
     }
 }

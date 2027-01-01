@@ -13,6 +13,7 @@ use crate::speed::Speed;
 use crate::text::{self, Colours, Setting, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
+use crate::whisper::SpeechSource;
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -507,9 +508,21 @@ impl Layout {
         (!clips.is_empty() && items.iter().all(carried)).then_some(clips)
     }
 
+    /// The texts that hang on a comment, and are deleted with it.
+    pub fn texts_of_comment(&self, sound: SoundId) -> Vec<Item> {
+        let texts =
+            (self.texts.iter()).filter(|text| text.with_comment && text.from_sound == Some(sound));
+        texts.map(|text| Item::Text(text.id)).collect()
+    }
+
     /// What belongs to a clip, and is deleted with it.
     pub fn anchored_to(&self, clip: ClipId) -> Vec<Item> {
-        let texts = self.texts.iter().filter(|text| text.clip == clip);
+        let texts = self.texts.iter().filter(|text| {
+            // A comment's words go where the comment goes, also while they are seen over
+            // another clip.
+            let pin = text.from_sound.and_then(|sound| self.sound(sound)?.clip);
+            text.clip == clip && (!text.with_comment || pin == Some(clip))
+        });
         let overlays = self.overlays.iter().filter(|overlay| overlay.clip == clip);
         let pinned = self.sounds.iter().filter(|sound| sound.clip == Some(clip));
         texts
@@ -669,7 +682,7 @@ impl Project {
             .sounds
             .iter_mut()
             .filter_map(|sound| sound.pin.as_mut());
-        let texts = self.texts.iter_mut().map(|text| &mut text.anchor);
+        let texts = self.texts.iter_mut().filter_map(StoredText::anchor_mut);
         texts
             .chain(self.overlays.iter_mut().map(|overlay| &mut overlay.anchor))
             .chain(pins)
@@ -687,15 +700,22 @@ impl Project {
             self.copy_texts(clip, copy, copies, &sounds);
             self.copy_overlays(clip, copy);
         }
+        self.copy_comment_texts(&sounds);
     }
 
     /// Removes everything that belongs to a clip.
     fn delete_anchored(&mut self, clip: ClipId) {
-        self.texts.retain(|text| text.anchor.clip() != clip);
+        self.texts
+            .retain(|text| text.anchor().is_none_or(|anchor| anchor.clip() != clip));
         self.overlays
             .retain(|overlay| overlay.anchor.clip() != clip);
-        self.sounds
-            .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
+        let pinned: Vec<SoundId> = (self.sounds.iter())
+            .filter(|sound| sound.pin.is_some_and(|pin| pin.clip() == clip))
+            .map(Sound::id)
+            .collect();
+        for sound in pinned {
+            self.delete_sound(sound);
+        }
     }
 
     /// Switches "even out loudness" for every video; only videos bring sound along.
@@ -851,6 +871,8 @@ impl Project {
             [Item::Sound(id)] => {
                 let sound = self.sounds.iter().find(|sound| sound.id() == id)?;
                 copied.sounds.push(sound.clone());
+                let texts = self.texts.iter().filter(|text| text.comment() == Some(id));
+                copied.texts.extend(texts.cloned());
             }
             _ => {
                 let clip = |item: &Item| match *item {
@@ -876,12 +898,18 @@ impl Project {
         let clips = self.main_track.iter().filter(|clip| ids.contains(&clip.id));
         copied.main_track.extend(clips.cloned());
         let goes = |anchor: Anchor| ids.contains(&anchor.clip());
-        let texts = self.texts.iter().filter(|text| goes(text.anchor));
-        copied.texts.extend(texts.cloned());
         let overlays = self.overlays.iter().filter(|o| goes(o.anchor));
         copied.overlays.extend(overlays.cloned());
         let sounds = self.sounds.iter().filter(|s| s.pin.is_some_and(goes));
         copied.sounds.extend(sounds.cloned());
+        let comments: Vec<SoundId> = copied.sounds.iter().map(Sound::id).collect();
+        let texts = self.texts.iter().filter(|text| match text.anchor() {
+            Some(anchor) => goes(anchor),
+            None => text
+                .comment()
+                .is_some_and(|sound| comments.contains(&sound)),
+        });
+        copied.texts.extend(texts.cloned());
         self.note_comments(&mut copied);
         Some(copied)
     }
@@ -933,13 +961,18 @@ impl Project {
                     .find(|(original, _)| *original == anchor.clip());
                 copy.map_or(anchor, |&(_, copy)| anchor.in_copy(copy))
             };
-            self.add_copies(copied, in_copy, &copies, at, at_home);
+            self.add_copies(copied, in_copy, &copies, None, at, at_home);
             return Ok(Item::Clip(copies[0].1));
         }
         // What is not a clip is alone, and gets an anchor of its own if it had one.
         let layout = self.layout();
         let pinned = copied.sounds.iter().any(|sound| sound.pin.is_some());
-        let anchor = if !copied.texts.is_empty() || !copied.overlays.is_empty() {
+        // A comment's texts come along with it and need no anchor.
+        let texts = copied.texts.iter().any(|text| {
+            let comment = text.comment();
+            comment.is_none_or(|of| !copied.sounds.iter().any(|sound| sound.id() == of))
+        });
+        let anchor = if texts || !copied.overlays.is_empty() {
             Some(Anchor::seen_at(&layout, at).ok_or(EditError::NoClip)?)
         } else if pinned {
             // As when pinning: past the end there is no clip it could start over.
@@ -950,7 +983,8 @@ impl Project {
         } else {
             None
         };
-        let added = self.add_copies(copied, |old| anchor.unwrap_or(old), &[], at, at_home);
+        let anchored = |old| anchor.unwrap_or(old);
+        let added = self.add_copies(copied, anchored, &[], anchor, at, at_home);
         added.ok_or(EditError::Gone)
     }
 
@@ -963,6 +997,7 @@ impl Project {
         copied: &Project,
         anchored: impl Fn(Anchor) -> Anchor,
         clips: &[(ClipId, ClipId)],
+        alone: Option<Anchor>,
         at: Duration,
         at_home: bool,
     ) -> Option<Item> {
@@ -984,9 +1019,18 @@ impl Project {
             let id = TextId(self.new_number());
             // Words taken from a sound that came along belong to its copy.
             let of = text.source_among(&sounds, clips);
-            let copy = text.renamed(id, anchored(text.anchor), of);
+            let anchor = match text.anchor() {
+                Some(old) => Some(anchored(old)),
+                // On the copy of its comment; a text copied by itself gets an anchor.
+                None if matches!(of, Some(SpeechSource::Comment(_))) => None,
+                None => alone,
+            };
+            let copy = text.renamed(id, anchor, of);
+            // What was added is the comment, not the words that came with it.
+            if copy.comment().is_none() {
+                added = Some(Item::Text(id));
+            }
             self.texts.push(copy);
-            added = Some(Item::Text(id));
         }
         for overlay in &copied.overlays {
             let id = OverlayId(self.new_number());

@@ -38,17 +38,6 @@ impl Anchor {
         Anchor::at(layout, time.min(last_picture(layout.length)))
     }
 
-    /// Anchors what belongs to `clip` at a film time. Past that clip's pictures the point
-    /// is its last moment, so the item stays on the same clip.
-    pub(crate) fn on_clip(layout: &Layout, clip: ClipId, time: Duration) -> Option<Anchor> {
-        let clip = layout.clip(clip)?;
-        let time = time.clamp(clip.start, clip.last_moment());
-        Some(Anchor {
-            clip: clip.id,
-            point: microsecond(clip.content_at(time)),
-        })
-    }
-
     /// Anchors to a point of a clip's content.
     pub(crate) fn in_content(clip: ClipId, point: Duration) -> Anchor {
         Anchor {

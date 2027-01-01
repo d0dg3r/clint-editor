@@ -250,7 +250,7 @@ mod comments {
         assert_eq!(editor.recognition_problem(), None);
     }
 
-    /// Two cards, a comment on the first and one of its two texts moved to the second.
+    /// Two cards, a comment on the first and one of its two texts moved over the second.
     fn commented(dir: &Path) -> (Editor, [ClipId; 2]) {
         let mut editor = started(&dir.join("data"));
         let clips = [0, 3000].map(|at| {
@@ -274,11 +274,12 @@ mod comments {
         recognise(&mut editor, sound);
         let text = editor.layout().texts[1].id;
         editor.apply(Edit::MoveText { text, to: ms(4000) }).unwrap();
-        assert_eq!(words(&editor.layout()), [["Hello"], ["there"]]);
+        // Both stay with the comment.
+        assert_eq!(words(&editor.layout()), [vec!["Hello", "there"], vec![]]);
         (editor, clips)
     }
 
-    /// Recognising a copied comment replaces its own text on the other copied clip.
+    /// Recognising a copied comment replaces its own texts.
     fn the_copy_is_linked(editor: &mut Editor) {
         let layout = editor.layout();
         let sounds: Vec<SoundId> = layout.sounds.iter().map(|sound| sound.id).collect();
@@ -290,7 +291,7 @@ mod comments {
     }
 
     #[test]
-    fn duplicated_comments_keep_their_texts_on_other_duplicated_clips() {
+    fn duplicated_comments_keep_their_texts_over_other_duplicated_clips() {
         let dir = common::folder("duplicate_several_comment");
         let (mut editor, clips) = commented(&dir);
 
@@ -300,7 +301,7 @@ mod comments {
     }
 
     #[test]
-    fn pasted_comments_keep_their_texts_on_other_pasted_clips() {
+    fn pasted_comments_keep_their_texts_over_other_pasted_clips() {
         let dir = common::folder("paste_several_comment");
         let (mut editor, clips) = commented(&dir);
         assert!(editor.copy(&clips.map(Item::Clip)));

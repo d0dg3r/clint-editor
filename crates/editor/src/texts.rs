@@ -3,9 +3,11 @@
 
 use crate::anchor::{Anchor, Split, lanes, with_copies};
 use crate::animation::{Animated, Animation};
+use crate::film::last_picture;
 use crate::project::{
-    ClipId, Layout, PlacedClip, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
+    ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
+use crate::sounds::PlacedSound;
 use crate::speed::Speed;
 use crate::text::{Colours, Setting, TextFont, TextStyle, characters};
 use crate::whisper::SpeechSource;
@@ -100,11 +102,27 @@ impl Text {
     }
 }
 
+/// What a text hangs on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum Held {
+    /// A point in a clip's content (ADR 0001).
+    Clip(Anchor),
+    /// The recording of the comment its words were taken from, `from_sound` (ADR 0006).
+    Comment {
+        /// Where its words begin, from the start of the recording.
+        comment_at_us: u64,
+        /// How far in film time it was put from there.
+        #[serde(default, skip_serializing_if = "crate::project::is_default")]
+        moved_us: i64,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct StoredText {
     id: TextId,
     #[serde(flatten)]
-    pub(crate) anchor: Anchor,
+    held: Held,
     #[serde(flatten)]
     pub(crate) text: Text,
     /// The comment sound these words were taken from, if any.
@@ -127,6 +145,29 @@ impl StoredText {
         self.id
     }
 
+    /// `None` for a text that hangs on its comment.
+    pub(crate) fn anchor(&self) -> Option<Anchor> {
+        match self.held {
+            Held::Clip(anchor) => Some(anchor),
+            Held::Comment { .. } => None,
+        }
+    }
+
+    pub(crate) fn anchor_mut(&mut self) -> Option<&mut Anchor> {
+        match &mut self.held {
+            Held::Clip(anchor) => Some(anchor),
+            Held::Comment { .. } => None,
+        }
+    }
+
+    /// The comment it hangs on, and is moved, copied and deleted with.
+    pub(crate) fn comment(&self) -> Option<SoundId> {
+        match self.held {
+            Held::Clip(_) => None,
+            Held::Comment { .. } => self.from_sound,
+        }
+    }
+
     /// What a copy of these words is taken from, among `sounds` and `clips`, originals
     /// with their copies. `None` if that was not copied, so that recognising it again
     /// leaves them alone.
@@ -143,21 +184,28 @@ impl StoredText {
         sound.or_else(|| copy(self.from_clip, clips).map(SpeechSource::Clip))
     }
 
+    /// For the words of a comment: where the middle of them lies in its recording.
+    pub(crate) fn said(&self) -> Option<Duration> {
+        self.said_us.map(Duration::from_micros)
+    }
+
     /// Whether the words were taken from speech. Older files say that by `from_sound` only.
     pub(crate) fn is_speech(&self) -> bool {
         self.speech || self.from_sound.is_some() || self.from_clip.is_some()
     }
 
-    /// A copy under another name, belonging to `anchor`.
+    /// A copy under another name, which hangs on `anchor`. Without one it hangs where this
+    /// does: a text on a comment then needs the copy of that as `of`.
     pub(crate) fn renamed(
         &self,
         id: TextId,
-        anchor: Anchor,
+        anchor: Option<Anchor>,
         of: Option<SpeechSource>,
     ) -> StoredText {
+        let held = anchor.map_or(self.held, Held::Clip);
         StoredText {
             id,
-            anchor,
+            held,
             text: self.text.clone(),
             from_sound: match of {
                 Some(SpeechSource::Comment(sound)) => Some(sound),
@@ -172,44 +220,81 @@ impl StoredText {
         }
     }
 
-    /// What is seen of it: where it starts in film time, and as what. `None` without its
-    /// clip, and for words from speech that are trimmed away: they come back when the
-    /// clip or the recording is trimmed out again. A typed text is always there (ADR 0001).
-    fn shown<'a>(&self, layout: &'a Layout) -> Option<(&'a PlacedClip, Duration, Text)> {
-        let (clip, start) = self.anchor.place(layout)?;
+    /// What is seen of it: the clip it goes with, where it starts in film time, and as
+    /// what. `None` without what it hangs on, and for words from speech that are trimmed
+    /// away: they come back when the clip or the recording is trimmed out again. A typed
+    /// text is always there (ADR 0001).
+    fn shown(&self, layout: &Layout) -> Option<(ClipId, Duration, Text)> {
         let mut text = self.text.clone().within();
-        if !self.is_speech() {
-            return Some((clip, start, text));
-        }
-        let point = self.anchor.point();
-        if point >= clip.content.end {
-            return None;
-        }
-        // What of it was said before the part that is used is cut off; where that is
-        // most of it, nothing is left to read.
-        let cut = clip.film_length(clip.content.start.saturating_sub(point));
-        if !cut.is_zero() && cut >= text.length / 2 {
-            return None;
-        }
-        text.length -= cut;
-        text.fade_in = text.fade_in.min(text.length);
-        text.fade_out = text.fade_out.min(text.length);
         let recording = self.from_sound.and_then(|sound| layout.sound(sound));
         if let (Some(recording), Some(said)) = (recording, self.said_us)
             && !recording.content.contains(&Duration::from_micros(said))
         {
             return None;
         }
-        Some((clip, start, text))
+        match self.held {
+            Held::Clip(anchor) => {
+                let (clip, start) = anchor.place(layout)?;
+                if !self.is_speech() {
+                    return Some((clip.id, start, text));
+                }
+                if anchor.point() >= clip.content.end {
+                    return None;
+                }
+                let cut = clip.film_length(clip.content.start.saturating_sub(anchor.point()));
+                cut_off(&mut text, cut)?;
+                Some((clip.id, start, text))
+            }
+            Held::Comment {
+                comment_at_us,
+                moved_us,
+            } => {
+                let recording = recording?;
+                let at = Duration::from_micros(comment_at_us);
+                cut_off(&mut text, recording.content.start.saturating_sub(at))?;
+                let heard = heard_at(recording, at);
+                let moved = Duration::from_micros(moved_us.unsigned_abs());
+                let start = if moved_us < 0 {
+                    heard.saturating_sub(moved)
+                } else {
+                    heard + moved
+                };
+                // Past the end of the film the words are not heard.
+                let shown = layout.clip_at(start)?.id;
+                Some((recording.clip.unwrap_or(shown), start, text))
+            }
+        }
     }
+}
+
+/// When the point `at` of a recording is heard; for what is trimmed away before it, when
+/// the recording starts.
+fn heard_at(recording: &PlacedSound, at: Duration) -> Duration {
+    recording.start + at.saturating_sub(recording.content.start)
+}
+
+/// Cuts off what of a text from speech was said before the part that is used. `None` where
+/// that is most of it, and nothing is left to read.
+fn cut_off(text: &mut Text, cut: Duration) -> Option<()> {
+    if !cut.is_zero() && cut >= text.length / 2 {
+        return None;
+    }
+    text.length = text.length.saturating_sub(cut);
+    text.fade_in = text.fade_in.min(text.length);
+    text.fade_out = text.fade_out.min(text.length);
+    Some(())
 }
 
 /// A text where it lies in the film.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlacedText {
     pub id: TextId,
-    /// The anchor clip.
+    /// The anchor clip. For a text that hangs on its comment, the clip that comment is
+    /// pinned to, and without a pin the one shown when the text appears.
     pub clip: ClipId,
+    /// It hangs on the comment `from_sound` rather than on a clip, and is moved, copied
+    /// and deleted with that.
+    pub with_comment: bool,
     /// Where it starts in film time. What lies past the film's end is not shown.
     pub start: Duration,
     /// The lane it is shown in, counted from zero. Texts that overlap have different ones.
@@ -293,7 +378,8 @@ pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
             let (clip, start, text) = stored.shown(layout)?;
             Some(PlacedText {
                 id: stored.id,
-                clip: clip.id,
+                clip,
+                with_comment: stored.comment().is_some(),
                 start,
                 lane: 0,
                 text,
@@ -317,7 +403,7 @@ impl Project {
         let id = TextId(self.new_number());
         self.texts.push(StoredText {
             id,
-            anchor,
+            held: Held::Clip(anchor),
             text: text.within(),
             from_sound: None,
             from_clip: None,
@@ -327,27 +413,27 @@ impl Project {
         Some(id)
     }
 
-    /// A text of a comment's speech that stays on `clip`, starting at film time `at` as far
-    /// as that clip shows it. `said` is where its words are in the recording.
+    /// A text of a comment's speech, which hangs on it. Its words begin at `from` and have
+    /// their middle at `said`, both times of the recording.
     pub(crate) fn add_speech_of_comment(
         &mut self,
-        clip: ClipId,
-        at: Duration,
+        sound: SoundId,
+        (from, said): (Duration, Duration),
         text: Text,
-        (sound, said): (SoundId, Duration),
-    ) -> Option<TextId> {
-        let anchor = Anchor::on_clip(&self.layout(), clip, at)?;
+    ) {
         let id = TextId(self.new_number());
         self.texts.push(StoredText {
             id,
-            anchor,
+            held: Held::Comment {
+                comment_at_us: microsecond(from).as_micros() as u64,
+                moved_us: 0,
+            },
             text: of_speech(text),
             from_sound: Some(sound),
             from_clip: None,
             speech: true,
             said_us: Some(said.as_micros() as u64),
         });
-        Some(id)
     }
 
     /// A text of `clip`'s own speech, starting where its content shows the point `said`.
@@ -355,7 +441,7 @@ impl Project {
         let id = TextId(self.new_number());
         self.texts.push(StoredText {
             id,
-            anchor: Anchor::in_content(clip, said),
+            held: Held::Clip(Anchor::in_content(clip, said)),
             text: of_speech(text),
             from_sound: None,
             from_clip: Some(clip),
@@ -376,13 +462,30 @@ impl Project {
     ) {
         let mut texts = std::mem::take(&mut self.texts);
         with_copies(&mut texts, |text| {
-            (text.anchor.clip() == from).then(|| {
-                let id = TextId(self.new_number());
-                let of = text.source_among(sounds, clips);
-                text.renamed(id, text.anchor.in_copy(to), of)
-            })
+            let anchor = text.anchor().filter(|anchor| anchor.clip() == from)?;
+            let id = TextId(self.new_number());
+            let of = text.source_among(sounds, clips);
+            Some(text.renamed(id, Some(anchor.in_copy(to)), of))
         });
         self.texts = texts;
+    }
+
+    /// Copies the texts that hang on a comment for its copy, each of `sounds` an original
+    /// with its copy.
+    pub(crate) fn copy_comment_texts(&mut self, sounds: &[(SoundId, SoundId)]) {
+        let mut texts = std::mem::take(&mut self.texts);
+        with_copies(&mut texts, |text| {
+            text.comment()?;
+            let of = text.source_among(sounds, &[])?;
+            let id = TextId(self.new_number());
+            Some(text.renamed(id, None, Some(of)))
+        });
+        self.texts = texts;
+    }
+
+    /// Removes the texts that hang on a comment.
+    pub(crate) fn delete_comment_texts(&mut self, sound: SoundId) {
+        self.texts.retain(|text| text.comment() != Some(sound));
     }
 
     /// A text as it is kept, whatever is seen of it.
@@ -418,11 +521,24 @@ impl Project {
         Some(())
     }
 
-    /// Lets a text start at another film time, which gives it another anchor.
-    /// `None` if there is no such text.
+    /// Lets a text start at another film time: one on a clip gets another anchor, one on a
+    /// comment keeps that distance from its words. `None` if there is no such text.
     pub(crate) fn move_text(&mut self, id: TextId, to: Duration) -> Option<()> {
-        let anchor = Anchor::seen_at(&self.layout(), to)?;
-        self.text_mut(id)?.anchor = anchor;
+        let layout = self.layout();
+        let stored = self.text_mut(id)?;
+        match stored.held {
+            Held::Clip(_) => stored.held = Held::Clip(Anchor::seen_at(&layout, to)?),
+            Held::Comment { comment_at_us, .. } => {
+                let recording = layout.sound(stored.from_sound?)?;
+                let heard = heard_at(recording, Duration::from_micros(comment_at_us));
+                let to = to.min(last_picture(layout.length));
+                let moved = to.abs_diff(heard).as_micros() as i64;
+                stored.held = Held::Comment {
+                    comment_at_us,
+                    moved_us: if to < heard { -moved } else { moved },
+                };
+            }
+        }
         Some(())
     }
 
@@ -446,10 +562,14 @@ impl Project {
     /// are trimmed away behind the part that is used are said in the second part too.
     pub(crate) fn split_speech(&mut self, split: &Split) {
         for text in &mut self.texts {
-            if text.is_speech() && text.anchor.point() >= split.content.end {
-                text.anchor.hand_to_second(split);
+            let speech = text.is_speech();
+            let Some(anchor) = text.anchor_mut() else {
+                continue;
+            };
+            if speech && anchor.point() >= split.content.end {
+                anchor.hand_to_second(split);
             }
-            if text.from_clip == Some(split.first) && text.anchor.clip() == split.second {
+            if anchor.clip() == split.second && text.from_clip == Some(split.first) {
                 text.from_clip = Some(split.second);
             }
         }
@@ -459,7 +579,8 @@ impl Project {
     /// speed.
     pub(crate) fn stretch_speech(&mut self, clip: ClipId, old: Speed, new: Speed) {
         for stored in &mut self.texts {
-            if stored.from_clip == Some(clip) && stored.anchor.clip() == clip {
+            let on_it = stored.anchor().is_some_and(|anchor| anchor.clip() == clip);
+            if stored.from_clip == Some(clip) && on_it {
                 let said = old.content_length(stored.text.length);
                 stored.text.length = microsecond(new.film_length(said));
             }

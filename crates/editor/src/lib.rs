@@ -879,8 +879,13 @@ impl Editor {
     }
 
     fn delete(&mut self, mut items: Vec<Item>) -> Result<(), EditError> {
-        // What goes with a clip has to go before it, or it would be gone already.
-        items.sort_by_key(|item| matches!(item, Item::Clip(_)));
+        // What goes with a sound or a clip has to go before it, or it would be gone
+        // already.
+        items.sort_by_key(|item| match item {
+            Item::Clip(_) => 2,
+            Item::Sound(_) => 1,
+            _ => 0,
+        });
         let mut seen = HashSet::new();
         items.retain(|item| seen.insert(*item));
         let before = self.project.clone();

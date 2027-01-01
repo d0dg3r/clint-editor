@@ -11,10 +11,10 @@ use crate::speech_look::SpeechLook;
 use crate::speech_times;
 use crate::speech_times::{FINE, Said};
 use crate::text::Typesetter;
+use crate::texts::StoredText;
 use crate::{ClipId, ClipKind, EditError, Editor, SHOWN_LENGTH, SILENT, SoundId, Text, TextId};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -258,34 +258,30 @@ impl Editor {
             return Err(EditError::Gone);
         }
         let layout = self.layout();
-        // Only those that are shown are replaced; words that are trimmed away stay.
-        let replaced = layout.texts.iter().filter(|text| {
-            there.iter().any(|(of, _)| match *of {
-                SpeechSource::Comment(id) => text.from_sound == Some(id),
-                SpeechSource::Clip(id) => text.from_clip == Some(id),
+        // Those that are shown are replaced; of a comment also those that are said in
+        // what is used of it and not seen, which would be there twice otherwise.
+        let replaced: Vec<TextId> = (self.project.texts.iter())
+            .filter(|stored| {
+                let shown = || layout.text(stored.id()).is_some();
+                there.iter().any(|(of, content)| match *of {
+                    SpeechSource::Comment(id) => {
+                        let said = || stored.said().is_some_and(|said| content.contains(&said));
+                        stored.from_sound == Some(id) && (shown() || said())
+                    }
+                    SpeechSource::Clip(id) => stored.from_clip == Some(id) && shown(),
+                })
             })
-        });
+            .map(StoredText::id)
+            .collect();
         let film = layout.aspect_ratio.size(1080);
         let mut typesetter = Typesetter::new();
-        let old: Vec<SpeechLook> = (replaced.clone())
-            .map(|placed| {
-                // The fades as they were set, not as a short text cuts them.
-                let stored = self.project.text(placed.id).unwrap_or(&placed.text);
-                SpeechLook::of(stored, &mut typesetter, film)
-            })
+        let old: Vec<SpeechLook> = (replaced.iter())
+            // The fades as they were set, not as a short text cuts them.
+            .filter_map(|&id| self.project.text(id))
+            .map(|stored| SpeechLook::of(stored, &mut typesetter, film))
             .collect();
         let look = self.project.speech_look.kept(&old);
-        let replaced: HashSet<TextId> = replaced.map(|placed| placed.id).collect();
-
-        // Where a comment's words go: the clip its texts lie on, and where it starts.
-        let comment = match heard.of {
-            SpeechSource::Comment(id) => {
-                let clip = self.clip_of_comment(id);
-                clip.zip(layout.sound(id).map(|sound| (id, sound.start)))
-            }
-            SpeechSource::Clip(_) => None,
-        };
-        self.project.delete_texts(&replaced);
+        self.project.delete_texts(&replaced.into_iter().collect());
 
         let text_of = |words: String, length: Duration| {
             let mut text = Text {
@@ -297,12 +293,10 @@ impl Editor {
             text
         };
         for (of, content) in there {
-            let clip = match of {
-                SpeechSource::Comment(_) => comment.map(|(clip, _)| clip),
-                SpeechSource::Clip(id) => Some(id),
-            };
-            let Some(placed) = clip.and_then(|id| layout.clip(id)) else {
-                continue;
+            // The clip whose speech it is. A comment's words hang on the comment.
+            let placed = match of {
+                SpeechSource::Comment(_) => None,
+                SpeechSource::Clip(id) => layout.clip(id),
             };
             let mut fits = |words: &str| {
                 let text = text_of(words.to_owned(), Duration::ZERO);
@@ -315,29 +309,25 @@ impl Editor {
                 })
                 .collect();
             let shortest = *SHOWN_LENGTH.start();
-            let shortest = match of {
-                SpeechSource::Comment(_) => shortest,
-                SpeechSource::Clip(_) => placed.content_length(shortest),
-            };
+            let shortest = placed.map_or(shortest, |clip| clip.content_length(shortest));
             let pieces = join_close(pieces, shortest, &mut fits);
             for (words, said) in pieces {
                 let from = said.start.clamp(content.start, content.end);
                 let length = said.end.min(content.end).saturating_sub(from);
-                match (of, comment) {
-                    (SpeechSource::Comment(_), Some((clip, (sound, start)))) => {
+                match (of, placed) {
+                    (SpeechSource::Comment(sound), _) => {
                         let mut text = text_of(words, length);
                         look.place(&mut text, &mut typesetter, film, None);
-                        let at = start + (from - content.start);
-                        let of = (sound, (said.start + said.end) / 2);
-                        self.project.add_speech_of_comment(clip, at, text, of);
+                        let of = (from, (said.start + said.end) / 2);
+                        self.project.add_speech_of_comment(sound, of, text);
                     }
-                    (SpeechSource::Clip(id), _) => {
-                        let mut text = text_of(words, placed.film_length(length));
+                    (SpeechSource::Clip(id), Some(clip)) => {
+                        let mut text = text_of(words, clip.film_length(length));
                         let lower = Some(1.0 - BELOW);
                         look.place(&mut text, &mut typesetter, film, lower);
                         self.project.add_speech_of_clip(id, from, text);
                     }
-                    (SpeechSource::Comment(_), None) => {}
+                    (SpeechSource::Clip(_), None) => {}
                 }
             }
         }
@@ -355,22 +345,6 @@ impl Editor {
             }
         }
         parts
-    }
-
-    fn clip_of_comment(&self, sound: SoundId) -> Option<ClipId> {
-        let layout = self.layout();
-        let placed = layout.sound(sound)?;
-        // Unpinning keeps the texts (ADR 0006); recognition again still writes onto their clip.
-        placed
-            .clip
-            .or_else(|| {
-                layout
-                    .texts
-                    .iter()
-                    .find(|text| text.from_sound == Some(sound))
-                    .map(|text| text.clip)
-            })
-            .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
     }
 }
 

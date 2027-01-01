@@ -383,6 +383,7 @@ impl Project {
     pub(crate) fn delete_sound(&mut self, id: SoundId) -> Option<()> {
         let index = self.sounds.iter().position(|sound| sound.id == id)?;
         self.sounds.remove(index);
+        self.delete_comment_texts(id);
         Some(())
     }
 
