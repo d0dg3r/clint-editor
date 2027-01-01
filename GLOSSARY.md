@@ -40,6 +40,10 @@ _Avoid_: Scene, element
 A clip that shows only text on a background.
 _Avoid_: Title, text clip
 
+**Shown part**:
+The rectangle of a video's or photo's picture that the film shows, the whole picture unless the user chooses one with "Crop" ("Ausschnitt"). It turns with the clip.
+_Avoid_: Zoom, region, crop (for the part itself; "Crop" under empty borders is how a picture fills the film)
+
 **Transition**:
 The change from one clip to the next, during which both overlap. It shortens the film by its own duration.
 _Avoid_: Crossfade (as the general term)

@@ -5,8 +5,8 @@ mod common;
 
 use common::{assert_matches_reference, colour_at, ms};
 use editor::{
-    Animation, AspectRatio, Edit, Editor, FrameRate, Item, Picture, Preset, Size, Text, TextId,
-    TextStyle, TitleCard,
+    Animation, AspectRatio, Background, Colours, Edit, Editor, FrameRate, Item, Picture, Preset,
+    Size, Text, TextId, TextStyle, TitleCard,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -218,9 +218,21 @@ fn an_animation_goes_with_the_fades() {
 #[test]
 fn every_style_is_typed_in_its_place_and_takes_every_animation() {
     let words = "Summer by\nthe sea";
-    for style in TextStyle::ALL {
+    let chosen = Colours {
+        text: Some([250, 220, 0]),
+        background: Some(Background::Colour([120, 0, 120])),
+    };
+    let without = Colours {
+        background: Some(Background::Without),
+        ..Colours::default()
+    };
+    let looks = TextStyle::ALL
+        .into_iter()
+        .flat_map(|style| [Colours::default(), chosen, without].map(|colours| (style, colours)));
+    for (style, colours) in looks {
         let styled = |animation| Text {
             style,
+            colours,
             ..text(words, animation)
         };
         let (mut plain, _) = film(styled(Animation::None));
@@ -235,7 +247,7 @@ fn every_style_is_typed_in_its_place_and_takes_every_animation() {
             .zip(settled.bgra.chunks(4))
             .filter(|((half, empty), settled)| half != empty && half != settled)
             .count();
-        assert_eq!(odd, 0, "{style:?}");
+        assert_eq!(odd, 0, "{style:?} {colours:?}");
         assert!(half.bgra != empty.bgra && half.bgra != settled.bgra);
         assert!(at(&mut typed, 2000, PREVIEW).bgra == settled.bgra);
         for animation in [Animation::Rise, Animation::Pop] {

@@ -318,6 +318,7 @@ fn texts_and_their_anchors_survive_saving() {
         fade_in: ms(300),
         fade_out: ms(400),
         animation: editor::Animation::Rise,
+        colours: Default::default(),
     };
     let edit = Edit::AddText {
         at: ms(4000),

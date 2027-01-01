@@ -6,7 +6,7 @@ use crate::media::decoder::{Decoding, Devices};
 use crate::media::video::Video;
 use crate::render::{ClipPicture, Renderer, Source};
 use crate::text::Setting;
-use crate::{Borders, Film, Picture, PictureError, Size, TitleCard};
+use crate::{Borders, Film, Picture, PictureError, ShownPart, Size, TitleCard};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,6 +35,7 @@ impl Thumbnails {
             style: card.style,
             position: None,
             scale: 1.0,
+            colours: card.colours,
         };
         let words = self.renderer.text(&setting, size);
         let picture = ClipPicture {
@@ -47,17 +48,18 @@ impl Thumbnails {
             .map_err(PictureError::Render)
     }
 
-    /// The picture at a time from the start of the source, turned by so many quarters
-    /// clockwise, fitted into `size` with black beside it and looking like `look`.
+    /// The part `shown` of the picture at a time from the start of the source, turned by so
+    /// many quarters clockwise, fitted into `size` with black beside it and looking like `look`.
     pub fn picture(
         &mut self,
         source: &Path,
         time: Duration,
         rotation: u8,
+        shown: ShownPart,
         look: Look,
         size: Size,
     ) -> Result<Picture, PictureError> {
-        let mut pictures = self.pictures(source, time, rotation, &[look], size)?;
+        let mut pictures = self.pictures(source, time, rotation, shown, &[look], size)?;
         Ok(pictures.pop().expect("one for each look"))
     }
 
@@ -67,6 +69,7 @@ impl Thumbnails {
         source: &Path,
         time: Duration,
         rotation: u8,
+        shown: ShownPart,
         looks: &[Look],
         size: Size,
     ) -> Result<Vec<Picture>, PictureError> {
@@ -101,6 +104,7 @@ impl Thumbnails {
                 let source = Source {
                     frame: &frame,
                     orientation,
+                    part: shown.turned(rotation),
                     borders: Borders::Black,
                     look,
                     number,

@@ -37,6 +37,38 @@ impl TextStyle {
     ];
 }
 
+/// Colours chosen instead of the style's, each red, green, blue. A text or title card
+/// without them looks as its style does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colours {
+    /// Of the words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<[u8; 3]>,
+    /// Of the box behind the words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
+}
+
+/// What was chosen to lie behind the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Background {
+    /// Nothing: the words cast a shadow.
+    Without,
+    /// An opaque box of this colour.
+    Colour([u8; 3]),
+}
+
+impl TextStyle {
+    /// The colour of the words and of the box behind them, if the style has one. The box
+    /// of `Box` also lets the picture through.
+    pub fn own_colours(self) -> ([u8; 3], Option<[u8; 3]>) {
+        let look = look(self);
+        (look.colour, look.box_behind.map(|[r, g, b, _]| [r, g, b]))
+    }
+}
+
 /// What is to be drawn.
 pub(crate) struct Setting<'a> {
     pub words: &'a str,
@@ -45,6 +77,7 @@ pub(crate) struct Setting<'a> {
     pub position: Option<[f32; 2]>,
     /// The size as a multiple of the style's.
     pub scale: f32,
+    pub colours: Colours,
 }
 
 struct Arranged {
@@ -117,6 +150,26 @@ struct Look {
     place: Place,
 }
 
+/// The box around words that are given one although their style has none. em
+const PADDING: [f32; 2] = [0.6, 0.3];
+
+impl Look {
+    fn coloured(mut self, colours: Colours) -> Look {
+        self.colour = colours.text.unwrap_or(self.colour);
+        match colours.background {
+            Some(Background::Without) => self.box_behind = None,
+            Some(Background::Colour([r, g, b])) => {
+                self.box_behind = Some([r, g, b, 255]);
+                if self.padding == [0.0, 0.0] {
+                    self.padding = PADDING;
+                }
+            }
+            None => {}
+        }
+        self
+    }
+}
+
 enum Place {
     /// In the middle of the picture, lines centred.
     Middle,
@@ -150,7 +203,7 @@ fn look(style: TextStyle) -> Look {
             size: 0.06,
             width: 0.8,
             box_behind: Some([0, 0, 0, 170]),
-            padding: [0.6, 0.3],
+            padding: PADDING,
             ..middle
         },
         TextStyle::LowerThird => Look {
@@ -158,7 +211,7 @@ fn look(style: TextStyle) -> Look {
             width: 0.7,
             colour: [0x18, 0x22, 0x26],
             box_behind: Some([255, 255, 255, 255]),
-            padding: [0.6, 0.3],
+            padding: PADDING,
             place: Place::LowerLeft {
                 left: 0.06,
                 below: 0.08,
@@ -202,7 +255,7 @@ impl Typesetter {
             return None;
         }
         let words = plain(setting.words);
-        let look = look(setting.style);
+        let look = look(setting.style).coloured(setting.colours);
         let (film_width, film_height) = (film.width as f32, film.height as f32);
         let mut font_size = look.size * setting.scale * film_width.min(film_height);
         let (buffer, block, padding) = loop {

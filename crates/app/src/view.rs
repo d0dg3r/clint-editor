@@ -4,7 +4,9 @@
 
 mod about;
 mod close;
+mod colours;
 mod crash;
+mod crop;
 mod edit_menu;
 mod framing;
 mod handles;
@@ -108,9 +110,11 @@ pub struct MainView {
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
+    colours: colours::ColourControls,
     texts: text::TextControls,
     overlays: overlay::OverlayControls,
     handles: handles::Handles,
+    crop: crop::Crop,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
     transition_slider: transition::TransitionSlider,
@@ -293,9 +297,11 @@ impl MainView {
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
+            colours: colours::ColourControls::new(window, cx),
             texts: text::TextControls::new(window, cx),
             overlays: overlay::OverlayControls::new(window, cx),
             handles: handles::Handles::default(),
+            crop: crop::Crop::default(),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
             transition_slider: transition::TransitionSlider::new(window, cx),
@@ -611,12 +617,13 @@ impl MainView {
                 missing: editor.missing(),
                 can_bring_back: editor.can_bring_back(),
             };
-            (project, editor.film())
+            (project, self.crop.preview(editor.film()))
         };
         self.show_project(project, window);
         // Whatever changed, undo would now take back something else.
         self.deleted = None;
-        self.strip.hold_thumbnails(self.look.dragging);
+        self.strip
+            .hold_thumbnails(self.look.dragging || self.crop.holds());
         self.watch_saving(cx);
         self.leave_gone_items();
         // A drag of clips ends with them.
@@ -712,7 +719,7 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.recording_holds() {
             return;
         }
@@ -721,6 +728,8 @@ impl MainView {
             self.message = None;
         }
         self.deleted = None;
+        // The film is played, not the picture a part is chosen from.
+        self.end_cropping(window, cx);
         if let Some(transport) = &mut self.transport
             && transport.dragging.is_none()
         {
@@ -1736,6 +1745,7 @@ impl Render for MainView {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.sync_crop(window, cx);
         self.sync_title_card(window, cx);
         self.sync_text(window, cx);
         self.sync_overlay(window, cx);
@@ -1791,8 +1801,17 @@ impl Render for MainView {
                     cx.notify();
                     return;
                 }
+                // Colours tried with the sliders are given up, what stays selected.
+                if this.cancel_colours(window, cx) {
+                    return;
+                }
                 // What is dragged otherwise goes back to where it was.
                 if this.cancel_drag(window, cx) {
+                    return;
+                }
+                // First out of choosing a part, the clip stays selected.
+                if this.cropping().is_some() {
+                    this.end_cropping(window, cx);
                     return;
                 }
                 // Escape also lets go of what the mouse holds.
@@ -1810,7 +1829,7 @@ impl Render for MainView {
                 }
             }))
             .on_modifiers_changed(cx.listener(|this, _, window, cx| this.snap_again(window, cx)))
-            .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
+            .on_action(cx.listener(|this, _: &TogglePlay, window, cx| this.toggle_play(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_to_fit(cx)))

@@ -6,7 +6,7 @@ use crate::animation::{Animation, Motion};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
-use crate::text::{Setting, TextStyle, characters};
+use crate::text::{Colours, Setting, TextStyle, characters};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
@@ -24,6 +24,7 @@ pub struct Text {
     /// May have several lines.
     pub words: String,
     pub style: TextStyle,
+    pub colours: Colours,
     /// Where the middle of the text lies, as fractions of the picture's width and height.
     /// `None` for the place the style gives it.
     pub position: Option<[f32; 2]>,
@@ -48,6 +49,7 @@ impl Default for Text {
         Text {
             words: String::new(),
             style: TextStyle::default(),
+            colours: Colours::default(),
             position: None,
             scale: 1.0,
             length: LENGTH,
@@ -66,7 +68,14 @@ impl Text {
             style: self.style,
             position: self.position,
             scale: self.scale,
+            colours: self.colours,
         }
+    }
+
+    /// Starts anew from a style: with its colours.
+    pub fn restyle(&mut self, style: TextStyle) {
+        self.style = style;
+        self.colours = Colours::default();
     }
 
     /// The nearest to it that can be shown.

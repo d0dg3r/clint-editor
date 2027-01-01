@@ -12,8 +12,8 @@ use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
 use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source};
-use crate::text::{Setting, TextLayer, TextStyle};
-use crate::{Levels, PictureError, SoundMix};
+use crate::text::{Colours, Setting, TextLayer, TextStyle};
+use crate::{Levels, PictureError, ShownPart, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -31,6 +31,8 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 struct Shot {
     /// The source's picture, for a video or photo.
     frame: Option<(Frame, Orientation)>,
+    /// The part of the turned picture that is shown, see `Source::part`.
+    part: [f32; 4],
     borders: Borders,
     look: Look,
     /// The picture of the source, which picks its grain and scratches.
@@ -49,6 +51,7 @@ impl Shot {
             source: self.frame.as_ref().map(|(frame, orientation)| Source {
                 frame,
                 orientation: *orientation,
+                part: self.part,
                 borders: self.borders,
                 look: self.look,
                 number: self.number,
@@ -150,6 +153,27 @@ impl Film {
         self.project_number == other.project_number
     }
 
+    /// This film for choosing the part of a clip that is shown: the clip's whole picture,
+    /// turned and looking as in the film, with black beside it and nothing over it. Its
+    /// times are those of the film.
+    pub fn choosing_part(&self, clip: ClipId) -> Film {
+        let mut layout = (*self.layout).clone();
+        layout.clips.retain(|placed| placed.id == clip);
+        for clip in &mut layout.clips {
+            clip.shown = ShownPart::WHOLE;
+            clip.borders = Borders::Black;
+            clip.transition = None;
+            // No other clip takes over in the last moment.
+            clip.length += SLACK;
+        }
+        layout.texts.clear();
+        layout.overlays.clear();
+        Film {
+            layout: Arc::new(layout),
+            ..self.clone()
+        }
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -207,6 +231,12 @@ impl Film {
     }
 }
 
+/// The shorter side of a clip's shown part, as a share of the picture's.
+fn shown_share(clip: &PlacedClip) -> f32 {
+    let [_, _, width, height] = clip.shown.fractions();
+    width.min(height)
+}
+
 /// The film time of the last picture of a film of this length, as the preview shows it.
 /// The export shows that moment too, at either rate.
 pub(crate) fn last_picture(length: Duration) -> Duration {
@@ -249,6 +279,7 @@ struct Drawn {
     style: TextStyle,
     position: Option<[f32; 2]>,
     scale: f32,
+    colours: Colours,
     size: Size,
     layer: Option<TextLayer>,
 }
@@ -259,6 +290,7 @@ impl Drawn {
             && self.style == setting.style
             && self.position == setting.position
             && self.scale == setting.scale
+            && self.colours == setting.colours
             && self.size == size
     }
 
@@ -268,6 +300,7 @@ impl Drawn {
             style: setting.style,
             position: setting.position,
             scale: setting.scale,
+            colours: setting.colours,
             size,
             layer: renderer.text(setting, size),
         }
@@ -315,9 +348,7 @@ impl Pictures {
     }
 
     fn fit_videos(&mut self) {
-        let largest = self
-            .preview
-            .then_some(self.size.width.max(self.size.height));
+        let largest = self.largest(1.0);
         for (_, video) in self.videos.values_mut() {
             video.show_within(largest);
         }
@@ -326,10 +357,15 @@ impl Pictures {
         }
     }
 
+    /// The longest side the preview copies of a source, of whose shorter side only this
+    /// share is shown: what is seen keeps as many pixels. `None` for export.
+    fn largest(&self, share: f32) -> Option<u32> {
+        let longer = self.size.width.max(self.size.height) as f32;
+        self.preview.then(|| (longer / share).ceil() as u32)
+    }
+
     fn fit(&self, video: &mut Video) {
-        if self.preview {
-            video.show_within(Some(self.size.width.max(self.size.height)));
-        }
+        video.show_within(self.largest(1.0));
     }
 
     /// Picture number `frame` of the preview. Black where there is no clip.
@@ -361,7 +397,7 @@ impl Pictures {
             && !self.videos.contains_key(&clip.id)
             && let Some(mut video) = self.open_ahead(source)
         {
-            self.fit(&mut video);
+            video.show_within(self.largest(shown_share(&clip)));
             // Reading the first picture now also warms up the decoder.
             video.frame_at(clip.content.start);
             self.videos.insert(clip.id, (source.to_owned(), video));
@@ -457,6 +493,7 @@ impl Pictures {
             style: card.style,
             position: None,
             scale: 1.0,
+            colours: card.colours,
         };
         let size = self.size;
         if !self
@@ -607,11 +644,12 @@ impl Pictures {
                     });
                 }
                 if !self.videos.contains_key(&clip.id) {
-                    let mut video = self.open(source)?;
-                    self.fit(&mut video);
+                    let video = self.open(source)?;
                     self.videos.insert(clip.id, (source.clone(), video));
                 }
+                let largest = self.largest(shown_share(clip));
                 let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                video.show_within(largest);
                 let point = clip.content_at(time);
                 let frame = if key_frame {
                     // A key picture from before the clip's content would show what is
@@ -636,6 +674,7 @@ impl Pictures {
                 Ok(Shot {
                     hardware_decoder,
                     frame: Some((frame, orientation)),
+                    part: clip.shown.turned(clip.rotation),
                     borders: clip.borders,
                     look: clip.look,
                     // Grain belongs to the content, so that trimming leaves it as it was.

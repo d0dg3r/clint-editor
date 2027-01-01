@@ -473,6 +473,7 @@ fn a_title_card_selects_no_ratio_and_has_neither_borders_nor_rotation() {
             text: "Summer".into(),
             style: TextStyle::Plain,
             background: BLUE,
+            colours: Default::default(),
         },
     };
     let Ok(Some(Item::Clip(card))) = editor.apply(edit) else {

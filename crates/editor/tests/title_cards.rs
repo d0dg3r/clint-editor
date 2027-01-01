@@ -19,6 +19,7 @@ fn card(text: &str, style: TextStyle) -> TitleCard {
         text: text.into(),
         style,
         background: TEAL,
+        colours: Default::default(),
     }
 }
 
@@ -102,6 +103,7 @@ fn text_style_and_background_can_be_changed_and_undone() {
         text: "After".into(),
         style: TextStyle::Big,
         background: [0x8a, 0x3b, 0x2e],
+        colours: Default::default(),
     };
 
     editor

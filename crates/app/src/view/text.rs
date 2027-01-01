@@ -3,6 +3,7 @@
 
 use super::MainView;
 use super::chooser;
+use super::colours::Part;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
@@ -267,7 +268,7 @@ impl MainView {
                 .label(super::title_card::style_name(style))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.end_adjusting(window, cx);
-                    this.change_text(window, cx, |text| text.style = style);
+                    this.change_text(window, cx, |text| text.restyle(style));
                     this.end_adjusting(window, cx);
                 }))
         });
@@ -297,6 +298,14 @@ impl MainView {
             Section {
                 title: t!("animation").into_owned(),
                 body: animations.into_any_element(),
+            },
+            Section {
+                title: t!("text_colour").into_owned(),
+                body: self.colour_choice(Part::Words, cx),
+            },
+            Section {
+                title: t!("background").into_owned(),
+                body: self.colour_choice(Part::Behind, cx),
             },
         ];
         for (setting, slider) in Setting::ALL.into_iter().zip(&self.texts.sliders) {

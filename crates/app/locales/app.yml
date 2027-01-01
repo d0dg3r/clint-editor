@@ -418,6 +418,18 @@ rotate:
 rotate_hint:
   en: Turn a quarter clockwise
   de: Eine Vierteldrehung im Uhrzeigersinn
+crop:
+  en: Crop
+  de: Ausschnitt
+crop_hint:
+  en: Choose the part of the picture that is shown
+  de: Den Teil des Bildes wählen, der gezeigt wird
+crop_done:
+  en: Done
+  de: Fertig
+whole_picture:
+  en: Whole picture
+  de: Ganzes Bild
 empty_borders:
   en: Empty borders
   de: Leere Ränder
@@ -634,6 +646,12 @@ mcp_want_title_card:
 mcp_want_set_title_card:
   en: "Change a title card to \"%{words}\"."
   de: "Eine Titelkarte in «%{words}» ändern."
+mcp_want_colour_title_card:
+  en: "Give the title card \"%{words}\" other colours."
+  de: "Der Titelkarte «%{words}» andere Farben geben."
+mcp_want_colour_text:
+  en: "Give the text \"%{words}\" other colours."
+  de: "Dem Text «%{words}» andere Farben geben."
 mcp_want_add_text:
   en: "Add the text \"%{words}\" at %{time}."
   de: "Den Text «%{words}» bei %{time} hinzufügen."
@@ -742,6 +760,12 @@ mcp_want_aspect:
 mcp_want_borders:
   en: Change the borders of a clip.
   de: Die Ränder eines Clips ändern.
+mcp_want_shown_part:
+  en: Show only a part of the picture of a clip.
+  de: Von einem Clip nur einen Ausschnitt des Bildes zeigen.
+mcp_want_whole_picture:
+  en: Show the whole picture of a clip again.
+  de: Von einem Clip wieder das ganze Bild zeigen.
 mcp_want_rotate:
   en: Turn a clip.
   de: Einen Clip drehen.
@@ -785,8 +809,8 @@ mcp_tool_read_project:
   en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
   de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `add_text` and `set_text` take `animation` (none, rise, typewriter or pop).
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `add_text` und `set_text` nehmen `animation` (none, rise, typewriter oder pop).
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text` and `set_text` take `animation` (none, rise, typewriter or pop).
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text` und `set_text` nehmen `animation` (none, rise, typewriter oder pop).
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
@@ -811,6 +835,9 @@ mcp_cannot_name_user:
 mcp_change_missing:
   en: "Missing %{name}."
   de: "%{name} fehlt."
+mcp_unknown_background:
+  en: A text background is a colour or `none`.
+  de: Ein Texthintergrund ist eine Farbe oder `none`.
 mcp_unknown_style:
   en: That text style is not offered.
   de: Dieser Textstil wird nicht angeboten.
@@ -916,6 +943,36 @@ play_keys:
 pause_keys:
   en: Pause (Space)
   de: Pause (Leertaste)
+text_colour:
+  en: Text colour
+  de: Textfarbe
+text_background:
+  en: Text background
+  de: Texthintergrund
+other_colour:
+  en: Other colour
+  de: Andere Farbe
+hue:
+  en: Hue
+  de: Farbton
+colour_none:
+  en: None
+  de: Keine
+colour_white:
+  en: White
+  de: Weiß
+colour_sun:
+  en: Yellow
+  de: Gelb
+colour_coral:
+  en: Red
+  de: Rot
+colour_sky:
+  en: Light blue
+  de: Hellblau
+colour_lime:
+  en: Light green
+  de: Hellgrün
 colour_teal:
   en: Teal
   de: Petrol
