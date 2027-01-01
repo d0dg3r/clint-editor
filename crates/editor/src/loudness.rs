@@ -682,14 +682,14 @@ impl Pass {
 }
 
 /// What of a sound lies in the band of speech.
-struct SpeechBand {
+pub(crate) struct SpeechBand {
     /// Twice, so that loud rumble just below the band stays out.
     above: [Pass; 2],
     below: Pass,
 }
 
 impl SpeechBand {
-    fn new() -> SpeechBand {
+    pub(crate) fn new() -> SpeechBand {
         SpeechBand {
             above: [(); 2].map(|()| Pass::new(SPEECH_BAND.0, true)),
             below: Pass::new(SPEECH_BAND.1, false),
@@ -697,7 +697,7 @@ impl SpeechBand {
     }
 
     /// The mean power of the next stretch of samples within the band.
-    fn power(&mut self, samples: &[f32]) -> f32 {
+    pub(crate) fn power(&mut self, samples: &[f32]) -> f32 {
         let mut sum = 0.0;
         for (index, &sample) in samples.iter().enumerate() {
             let channel = index % CHANNELS;

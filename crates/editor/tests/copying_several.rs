@@ -233,7 +233,9 @@ mod comments {
 
     /// A tone of `seconds`.
     fn tone(path: PathBuf, seconds: u32) -> PathBuf {
-        let source = format!("sine=frequency=500:duration={seconds}");
+        // A tone that comes and goes like syllables, which stands out as speech does.
+        let source =
+            format!("aevalsrc='0.5*sin(2*PI*500*t)*(0.55+0.45*sin(2*PI*4*t))':s=48000:d={seconds}");
         let status = common::tool("ffmpeg")
             .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_s16le", "-y"])
             .arg(&path)

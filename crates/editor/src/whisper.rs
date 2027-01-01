@@ -3,6 +3,7 @@
 //! listens without the editor, so that the window stays usable; what it `Heard` is written
 //! into the film by an edit, which divides long stretches into texts of at most two lines.
 
+use crate::loudness::{STEP, SpeechBand};
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::speech_lines::{Word, divide, join_close};
 use crate::speech_look::SpeechLook;
@@ -31,6 +32,13 @@ const MODEL_SHA256: &str = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df40
 /// How far above the lower edge the texts of a clip's speech lie, as a share of the
 /// picture's height.
 const BELOW: f32 = 0.06;
+
+/// A stretch that is not this much louder than the quiet parts of the clip, in the band
+/// of speech and in dB, is steady noise, on which Whisper invents sentences.
+const STANDS_OUT: f32 = 4.0;
+/// What is looked at around a stretch as well, in tenths of a second: a short one may
+/// fall between two syllables.
+const AROUND: usize = 2;
 
 /// How often a running program is looked at.
 const LOOK: Duration = Duration::from_millis(20);
@@ -436,14 +444,15 @@ impl SpeechJob {
             SpeechSource::Comment(_) => Ok(heard(Vec::new())),
             SpeechSource::Clip(_) => Err(RecognitionError::NoSpeech),
         };
-        if !self.write_recording(&recording.0, cancel)? {
+        let Some(powers) = self.write_recording(&recording.0, cancel)? else {
             return nothing;
-        }
+        };
         let program = self.whisper_program()?;
         let model = self.whisper_model_file(cancel, &mut progress)?;
         let segments = run_whisper(&program, &model, &recording.0, cancel, &mut progress)?;
         let stretches: Vec<Vec<Word>> = segments
             .iter()
+            .filter(|segment| stands_out(&powers, segment.offsets))
             .map(|segment| {
                 let mut words = words_of(segment);
                 for word in &mut words {
@@ -461,13 +470,18 @@ impl SpeechJob {
     }
 
     /// Writes the used part of the source's own sound, neither louder nor stretched, as a
-    /// WAV file. `false` if there is nothing to hear in it.
-    fn write_recording(&self, to: &Path, cancel: &AtomicBool) -> Result<bool, RecognitionError> {
+    /// WAV file. The power in the band of speech of each tenth of a second of it, `None`
+    /// if there is nothing to hear in it.
+    fn write_recording(
+        &self,
+        to: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<Option<Vec<f32>>, RecognitionError> {
         if !self.source.is_file() {
             return Err(RecognitionError::Failed);
         }
         let Some(mut audio) = Audio::open(&self.source) else {
-            return Ok(false);
+            return Ok(None);
         };
         let sample = |time: Duration| (time.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as i64;
         let (mut at, end) = (sample(self.content.start), sample(self.content.end));
@@ -476,6 +490,7 @@ impl SpeechJob {
         let mut file = io::BufWriter::new(File::create(to).map_err(failed)?);
         file.write_all(&wav_header(bytes)).map_err(failed)?;
         let mut heard = false;
+        let (mut band, mut powers) = (SpeechBand::new(), Vec::new());
         while at < end {
             if cancel.load(Ordering::Relaxed) {
                 return Err(RecognitionError::Cancelled);
@@ -483,6 +498,8 @@ impl SpeechJob {
             let count = (end - at).min(i64::from(SAMPLE_RATE)) as usize;
             let mut samples = vec![0.0_f32; count * CHANNELS];
             audio.add(at, &mut samples);
+            // Read a second at a time, so the tenths fall on the same places.
+            powers.extend((samples.chunks(STEP * CHANNELS)).map(|tenth| band.power(tenth)));
             let mono: Vec<u8> = samples
                 .as_chunks::<CHANNELS>()
                 .0
@@ -500,7 +517,7 @@ impl SpeechJob {
             return Err(RecognitionError::Failed);
         }
         file.flush().map_err(failed)?;
-        Ok(heard)
+        Ok(heard.then_some(powers))
     }
 
     fn whisper_program(&self) -> Result<PathBuf, RecognitionError> {
@@ -552,6 +569,23 @@ impl SpeechJob {
             Err(RecognitionError::ModelCheck)
         }
     }
+}
+
+/// Whether something in the stretch at `offsets` is louder than the quiet tenth of the
+/// recording. `powers` are those of its tenths.
+fn stands_out(powers: &[f32], offsets: WhisperOffsets) -> bool {
+    let share = |tenths: &[f32], share: usize| {
+        let mut sorted = tenths.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        let at = sorted.len().saturating_sub(1) * share / 100;
+        sorted.get(at).copied().unwrap_or(0.0)
+    };
+    let end = (offsets.to.div_ceil(100) as usize + AROUND).min(powers.len());
+    let from = ((offsets.from / 100) as usize)
+        .saturating_sub(AROUND)
+        .min(end);
+    let loud = share(&powers[from..end], 90);
+    loud > 0.0 && 10.0 * (loud / share(powers, 10)).log10() >= STANDS_OUT
 }
 
 /// A file in the temporary folder, removed when it is done with.

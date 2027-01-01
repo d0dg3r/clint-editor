@@ -19,6 +19,9 @@ fn stand_in(name: &str) -> PathBuf {
         .join(name)
 }
 
+/// A tone that comes and goes like syllables, which stands out as speech does.
+const SYLLABLES: &str = "0.5*sin(2*PI*500*t)*(0.55+0.45*sin(2*PI*4*t))";
+
 /// A video of `seconds` with this sound, given as an FFmpeg source.
 fn video_with(path: PathBuf, seconds: u32, sound: &str) -> PathBuf {
     let silent = path.with_extension("silent.mp4");
@@ -45,12 +48,18 @@ fn video_with(path: PathBuf, seconds: u32, sound: &str) -> PathBuf {
     path
 }
 
+/// A video with sound that stands out all through.
+fn syllables(path: PathBuf, seconds: u32) -> PathBuf {
+    let sound = format!("aevalsrc='{SYLLABLES}':d={seconds}:s=48000");
+    video_with(path, seconds, &sound)
+}
+
 /// Silent for the first three seconds, a tone afterwards: six seconds.
 fn late_tone(dir: &Path) -> PathBuf {
     video_with(
         dir.join("late.mp4"),
         6,
-        "aevalsrc='if(gte(t,3),0.5*sin(2*PI*500*t),0)':d=6:s=48000",
+        &format!("aevalsrc='if(gte(t,3),{SYLLABLES},0)':d=6:s=48000"),
     )
 }
 
@@ -96,6 +105,14 @@ fn only_the_used_part_is_heard_and_the_texts_belong_to_the_clip() {
     let dir = common::folder("clip_speech_part");
     let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
     trim(&mut editor, clip, 2000, 5000);
+    // Said where the tone is: from 3 s of the source, 1 s into the part.
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("Hello", 1000, 1800)]),
+            segment(&[("there", 1800, 3000)]),
+        ]),
+    );
 
     recognise(&mut editor, clip);
 
@@ -110,9 +127,9 @@ fn only_the_used_part_is_heard_and_the_texts_belong_to_the_clip() {
     assert!(loud(&samples[52_000..]), "the tone follows");
     let layout = editor.layout();
     assert_eq!(words(&editor), ["Hello", "there"]);
-    assert_eq!(layout.texts[0].start, ms(0));
+    assert_eq!(layout.texts[0].start, ms(1000));
     assert_eq!(layout.texts[0].text.length, ms(800));
-    assert_eq!(layout.texts[1].start, ms(800));
+    assert_eq!(layout.texts[1].start, ms(1800));
     assert_eq!(layout.texts[1].text.length, ms(1200));
     for text in &layout.texts {
         assert_eq!(text.clip, clip);
@@ -129,7 +146,7 @@ fn the_texts_fit_the_speech_at_any_speed() {
         (Speed::Half, [0, 1600, 2400]),
     ] {
         let dir = common::folder(&format!("clip_speech_speed_{speed:?}"));
-        let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+        let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
         editor.apply(Edit::SetSpeed { clip, speed }).unwrap();
 
         recognise(&mut editor, clip);
@@ -148,7 +165,7 @@ fn the_texts_fit_the_speech_at_any_speed() {
 #[test]
 fn a_change_of_speed_takes_the_texts_along() {
     let dir = common::folder("clip_speech_speed_after");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     editor
         .apply(Edit::AddText {
@@ -234,7 +251,7 @@ fn a_long_stretch_becomes_texts_of_at_most_two_lines_also_in_a_vertical_film() {
     let mut counts = Vec::new();
     for ratio in [AspectRatio::Wide, AspectRatio::Tall] {
         let dir = common::folder(&format!("clip_speech_long_{ratio:?}"));
-        let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+        let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
         editor.apply(Edit::SetAspectRatio(ratio)).unwrap();
         says(&dir, serde_json::json!([long_segment()]));
 
@@ -270,7 +287,7 @@ fn a_long_stretch_becomes_texts_of_at_most_two_lines_also_in_a_vertical_film() {
 #[test]
 fn a_pause_starts_a_new_text_and_punctuation_does_not_stretch_one() {
     let dir = common::folder("clip_speech_pause");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     let mut first = segment(&[("Hello", 100, 500), ("again", 2600, 3000)]);
     // The comma is timed at the end of the pause behind the word.
     first["text"] = " Hello, again".into();
@@ -292,7 +309,7 @@ fn a_pause_starts_a_new_text_and_punctuation_does_not_stretch_one() {
 #[test]
 fn the_texts_sit_at_the_lower_edge() {
     let dir = common::folder("clip_speech_lower");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     says(&dir, serde_json::json!([long_segment()]));
 
     recognise(&mut editor, clip);
@@ -355,7 +372,7 @@ fn a_clip_without_speech_gets_no_texts_and_says_so() {
 #[test]
 fn a_failure_leaves_the_film_as_it_was() {
     let dir = common::folder("clip_speech_failed");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let before = editor.layout();
 
@@ -374,7 +391,7 @@ fn a_failure_leaves_the_film_as_it_was() {
 #[test]
 fn recognising_again_replaces_them_keeps_the_shared_look_and_is_one_step() {
     let dir = common::folder("clip_speech_again");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let colours = Colours {
         text: Some([250, 220, 0]),
@@ -432,7 +449,7 @@ fn recognising_again_replaces_them_keeps_the_shared_look_and_is_one_step() {
 #[test]
 fn split_duplicate_and_paste_keep_track_of_whose_speech_it_is() {
     let dir = common::folder("clip_speech_copies");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     says(
         &dir,
         serde_json::json!([
@@ -500,7 +517,7 @@ fn split_duplicate_and_paste_keep_track_of_whose_speech_it_is() {
 #[test]
 fn saving_and_opening_keeps_whose_speech_the_texts_are() {
     let dir = common::folder("clip_speech_saved");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let text = editor.layout().texts[0].id;
     let items = vec![Item::Text(text)];
@@ -548,7 +565,7 @@ fn a_project_from_before_says_which_texts_are_speech() {
 #[test]
 fn a_job_listens_apart_from_the_editor_and_writes_into_the_film_as_it_is_then() {
     let dir = common::folder("clip_speech_job");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     says(
         &dir,
         serde_json::json!([
@@ -589,7 +606,7 @@ fn a_job_listens_apart_from_the_editor_and_writes_into_the_film_as_it_is_then() 
 #[test]
 fn a_job_tells_how_far_it_is_and_can_be_cancelled() {
     let dir = common::folder("clip_speech_cancel");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     editor.use_whisper(stand_in("whisper-slow.sh"));
     let job = editor.speech_job(SpeechSource::Clip(clip)).unwrap();
     let cancel = AtomicBool::new(false);
@@ -612,7 +629,9 @@ fn a_job_tells_how_far_it_is_and_can_be_cancelled() {
 fn spoken_comment(editor: &mut Editor, dir: &Path, at: u64) {
     let path = dir.join("spoken.wav");
     let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", "sine=frequency=500:duration=2", "-y"])
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("aevalsrc='{SYLLABLES}':s=48000:d=2"))
+        .arg("-y")
         .arg(&path)
         .status()
         .unwrap();
@@ -696,7 +715,7 @@ fn assert_edges(editor: &Editor, texts: &[&Text], expected: [f32; 2]) {
 #[test]
 fn all_texts_from_speech_take_the_look_in_one_step() {
     let dir = common::folder("clip_speech_look_all");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     spoken_comment(&mut editor, &dir, 3000);
     typed(&mut editor, 5000);
@@ -727,7 +746,7 @@ fn all_texts_from_speech_take_the_look_in_one_step() {
 #[test]
 fn only_a_text_from_speech_lends_its_look() {
     let dir = common::folder("clip_speech_look_typed");
-    let (mut editor, _) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, _) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     typed(&mut editor, 1000);
     let text = editor.layout().texts[0].id;
     let before = editor.layout();
@@ -745,7 +764,7 @@ fn only_a_text_from_speech_lends_its_look() {
 fn texts_of_one_and_two_lines_share_their_lower_edge() {
     for ratio in [AspectRatio::Wide, AspectRatio::Tall] {
         let dir = common::folder(&format!("clip_speech_look_edge_{ratio:?}"));
-        let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+        let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
         let mut segments = vec![segment(&[("Yes", 0, 300)])];
         segments.push(long_segment());
         says(&dir, serde_json::json!(segments));
@@ -781,7 +800,7 @@ fn texts_of_one_and_two_lines_share_their_lower_edge() {
 #[test]
 fn texts_recognised_later_take_the_look() {
     let dir = common::folder("clip_speech_look_later");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let chosen = restyled(&mut editor, 0);
     let edge = lower_edge(&editor, &chosen);
@@ -805,7 +824,7 @@ fn texts_recognised_later_take_the_look() {
 #[test]
 fn recognising_again_keeps_what_the_old_texts_agree_on_over_the_look() {
     let dir = common::folder("clip_speech_look_agreed");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let chosen = restyled(&mut editor, 0);
     use_for_speech(&mut editor, 0);
@@ -842,7 +861,7 @@ fn recognising_again_keeps_what_the_old_texts_agree_on_over_the_look() {
 #[test]
 fn a_long_fade_fits_a_short_text() {
     let dir = common::folder("clip_speech_look_fade");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     says(
         &dir,
         serde_json::json!([
@@ -873,7 +892,7 @@ fn a_long_fade_fits_a_short_text() {
 #[test]
 fn the_look_for_speech_is_saved_with_its_project_and_stays_with_it() {
     let dir = common::folder("clip_speech_look_saved");
-    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    let (mut editor, clip) = with_clip(&dir, syllables(dir.join("late.mp4"), 6));
     recognise(&mut editor, clip);
     let plain = dir.join("plain.clint");
     editor.save_as(&plain).unwrap();
@@ -917,7 +936,7 @@ fn the_look_for_speech_is_saved_with_its_project_and_stays_with_it() {
 
 /// A clip of ten seconds with a word every two seconds from 0.5 s on, recognised.
 fn five_words(dir: &Path) -> (Editor, ClipId) {
-    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let path = syllables(dir.join("ten.mp4"), 10);
     let (mut editor, clip) = with_clip(dir, path);
     says(
         dir,
@@ -1037,7 +1056,7 @@ fn recognising_a_trimmed_clip_again_leaves_the_words_outside_it() {
 
 /// Two words of a comment of two seconds, from `at` in a clip of ten.
 fn comment_of_two_words(dir: &Path, at: u64) -> (Editor, ClipId, editor::SoundId) {
-    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let path = syllables(dir.join("ten.mp4"), 10);
     let (mut editor, clip) = with_clip(dir, path);
     says(
         dir,
@@ -1084,7 +1103,7 @@ fn a_comments_words_that_are_trimmed_off_the_recording_are_not_shown() {
 #[test]
 fn stretches_closer_than_the_shortest_text_do_not_overlap() {
     let dir = common::folder("clip_speech_close");
-    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let path = syllables(dir.join("ten.mp4"), 10);
     let (mut editor, clip) = with_clip(&dir, path);
     says(
         &dir,
@@ -1126,7 +1145,7 @@ fn a_clip_split_while_it_is_listened_to_gets_texts_on_every_piece() {
 #[test]
 fn a_fade_a_short_text_cuts_is_still_the_same_as_the_others() {
     let dir = common::folder("clip_speech_cut_fade");
-    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let path = syllables(dir.join("ten.mp4"), 10);
     let (mut editor, clip) = with_clip(&dir, path);
     says(&dir, serde_json::json!([segment(&[("long", 1000, 3000)])]));
     recognise(&mut editor, clip);
@@ -1153,4 +1172,48 @@ fn a_fade_a_short_text_cuts_is_still_the_same_as_the_others() {
     recognise(&mut editor, clip);
 
     assert_eq!(editor.layout().texts[0].text.fade_in, ms(600));
+}
+
+/// Whisper writes sentences on steady noise, such as this one on a recording of it.
+#[test]
+fn a_stretch_that_does_not_stand_out_of_the_noise_gets_no_text() {
+    let dir = common::folder("clip_speech_noise");
+    let path = video_with(
+        dir.join("noise.mp4"),
+        6,
+        "anoisesrc=color=pink:amplitude=0.1:duration=6:sample_rate=48000",
+    );
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(&dir, serde_json::json!([segment(&[("invented", 0, 4000)])]));
+
+    recognise(&mut editor, clip);
+
+    assert!(editor.layout().texts.is_empty());
+    assert_eq!(
+        editor.recognition_problem(),
+        Some(RecognitionError::NoSpeech)
+    );
+}
+
+#[test]
+fn a_stretch_over_noise_goes_while_what_is_said_stays() {
+    let dir = common::folder("clip_speech_noise_and_words");
+    let path = video_with(
+        dir.join("both.mp4"),
+        10,
+        "aevalsrc='0.02*(2*random(0)-1)+0.3*sin(2*PI*700*t)*(0.55+0.45*sin(2*PI*4*t))\
+         *between(t,6,8)':d=10:s=48000",
+    );
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("invented", 500, 3500)]),
+            segment(&[("said", 6200, 7800)]),
+        ]),
+    );
+
+    recognise(&mut editor, clip);
+
+    assert_eq!(words(&editor), ["said"]);
 }
