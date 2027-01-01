@@ -405,6 +405,8 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             }
             // What `set_levels` changes, in the words it takes; only videos bring sound.
             if matches!(clip.kind, ClipKind::Video { .. }) {
+                listed["volume"] = json!(clip.levels.volume);
+                list_fades(&mut listed, clip.levels.fade_in, clip.levels.fade_out);
                 listed["even_loudness"] = json!(clip.levels.even);
                 listed["noise"] = json!(clip.levels.noise);
             }
@@ -427,7 +429,9 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "start_ms": millis(sound.start),
                 "length_ms": millis(sound.length),
                 "noise": sound.levels.noise,
+                "volume": sound.levels.volume,
             });
+            list_fades(&mut listed, sound.levels.fade_in, sound.levels.fade_out);
             // A comment is speech itself and has no such switch.
             if !sound.comment {
                 listed["quieter_during_speech"] = json!(sound.levels.quieter_during_speech);
@@ -457,13 +461,19 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             listed
         }).collect::<Vec<_>>(),
         "overlays": layout.overlays.iter().map(|overlay| {
-            json!({
+            let mut listed = json!({
                 "id": overlay.id.number(),
                 "clip": overlay.clip.number(),
                 "source": path_text(&overlay.source),
                 "start_ms": millis(overlay.start),
                 "length_ms": millis(overlay.settings.length),
-            })
+            });
+            // What `set_overlay` changes; only a video is heard.
+            if !overlay.photo {
+                listed["volume"] = json!(overlay.settings.volume);
+            }
+            list_fades(&mut listed, overlay.settings.fade_in, overlay.settings.fade_out);
+            listed
         }).collect::<Vec<_>>(),
         // Each goes by the number of the clip it is behind.
         "transitions": layout.clips.iter().zip(layout.clips.iter().skip(1)).filter_map(|(clip, next)| {
@@ -476,6 +486,11 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             }))
         }).collect::<Vec<_>>(),
     })
+}
+
+fn list_fades(listed: &mut serde_json::Value, fade_in: Duration, fade_out: Duration) {
+    listed["fade_in_ms"] = json!(millis(fade_in));
+    listed["fade_out_ms"] = json!(millis(fade_out));
 }
 
 /// A shown part as the numbers an agent gives for it. The editor keeps four decimals.
@@ -1383,6 +1398,68 @@ mod tests {
         assert_eq!(text["opacity"], 60);
         assert_eq!(text["fade_in_ms"], 100);
         assert_eq!(text["fade_out_ms"], 200);
+    }
+
+    #[test]
+    fn volume_and_fades_are_listed_as_they_are_set() {
+        let mut editor = Editor::new().unwrap();
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let video = here.join("../editor/tests/media/hevc.mp4");
+        let picture = here.join("../editor/tests/reference").join(REFERENCE);
+        let sound = std::env::temp_dir().join(format!("clint-listed-{}.wav", std::process::id()));
+        std::fs::write(&sound, crate::mcp_rules_tests::second_of_silence()).unwrap();
+        let at = Duration::ZERO;
+        editor.apply(Edit::AddMedia(video.clone())).unwrap();
+        for path in [video, picture] {
+            editor.apply(Edit::AddOverlay { path, at }).unwrap();
+        }
+        let path = sound.clone();
+        editor.apply(Edit::AddSound { path, at }).unwrap();
+        let read = |editor: &Editor| snapshot(&editor.layout(), Duration::ZERO);
+        let levels = |listed: &serde_json::Value| {
+            json!([
+                listed["volume"],
+                listed["fade_in_ms"],
+                listed["fade_out_ms"]
+            ])
+        };
+
+        let listed = read(&editor);
+        assert_eq!(levels(&listed["clips"][0]), json!([100, 0, 0]));
+        assert_eq!(levels(&listed["sounds"][0]), json!([100, 0, 0]));
+        assert_eq!(levels(&listed["overlays"][0]), json!([100, 0, 0]));
+        // A photo is silent, and fades only as a picture.
+        assert_eq!(levels(&listed["overlays"][1]), json!([null, 0, 0]));
+
+        let layout = editor.layout();
+        let (clip, music) = (layout.clips[0].id, layout.sounds[0].id);
+        let overlay = layout.overlays[0].id.number();
+        // Fades of a clip or sound are only set in the window.
+        let faded = editor::Levels {
+            fade_in: Duration::from_millis(200),
+            fade_out: Duration::from_millis(300),
+            ..Default::default()
+        };
+        for item in [Item::Clip(clip), Item::Sound(music)] {
+            let levels = faded;
+            editor.apply(Edit::SetLevels { item, levels }).unwrap();
+        }
+        for change in [
+            json!({"kind": "set_levels", "item": "clip", "id": clip.number(), "volume": 40}),
+            // Muted.
+            json!({"kind": "set_levels", "item": "sound", "id": music.number(), "volume": 0}),
+            json!({"kind": "set_overlay", "overlay": overlay, "volume": 60,
+                "fade_in_ms": 100, "fade_out_ms": 150}),
+        ] {
+            let ask = waiting(&mut editor, change);
+            accept(&mut editor, &ask);
+        }
+
+        let listed = read(&editor);
+        std::fs::remove_file(sound).unwrap();
+        assert_eq!(levels(&listed["clips"][0]), json!([40, 200, 300]));
+        assert_eq!(levels(&listed["sounds"][0]), json!([0, 200, 300]));
+        assert_eq!(levels(&listed["overlays"][0]), json!([60, 100, 150]));
     }
 
     #[test]
