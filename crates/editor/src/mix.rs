@@ -59,8 +59,16 @@ struct Voice<'a> {
 }
 
 impl Voice<'_> {
-    /// How loud it is at a film sample between `from` and `to`.
+    /// How loud it is at a film sample between `from` and `to`, quieter during speech
+    /// aside, which comes last, in `add_up`.
     fn gain(&self, sample: u64) -> f32 {
+        // In this order: the evened loudness, then the person's volume and fades.
+        self.even * self.set_gain(sample)
+    }
+
+    /// What the person's volume and fades and the transitions make of it. Speech is judged
+    /// by this alone: evening would make speech of faint noise.
+    fn set_gain(&self, sample: u64) -> f32 {
         let ramp = |done: u64, length: u64| {
             if done < length {
                 done as f32 / length as f32
@@ -68,10 +76,7 @@ impl Voice<'_> {
                 1.0
             }
         };
-        // In this order: the evened loudness, then the person's volume and fades; quieter
-        // during speech comes last, in `add_up`.
-        self.even
-            * (self.levels.volume as f32 / 100.0)
+        (self.levels.volume as f32 / 100.0)
             * ramp(sample - self.from, sample_of(self.levels.fade_in))
             * ramp(self.to - sample, sample_of(self.levels.fade_out))
             * ramp(sample - self.from, self.blend_in)
@@ -81,7 +86,7 @@ impl Voice<'_> {
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
-    let even = |item| film.gains.get(&item).copied().unwrap_or(1.0);
+    let even = |item| film.gains.get(&item).map_or(1.0, |gain| gain.factor);
     // How long a clip blends with the one behind it, in samples.
     let blend = |index: usize| {
         let clips = &film.layout.clips;
@@ -180,8 +185,8 @@ pub(crate) fn talkers(film: &Film) -> HashSet<(&Path, NoiseReduction)> {
         .collect()
 }
 
-/// Where the quieter sounds of `film` give way: where a speaker is loud enough as the
-/// film has it, tenth by tenth of its file. A file that is still being measured is not
+/// Where the quieter sounds of `film` give way: where a speaker is loud enough with its
+/// volume and fades, tenth by tenth of its file. A file that is still being measured is not
 /// taken for speech meanwhile.
 pub(crate) fn lowering(film: &Film) -> Lowering {
     let least = 10f64.powf(SPEECH_FROM / 10.0);
@@ -205,7 +210,7 @@ pub(crate) fn lowering(film: &Film) -> Lowering {
         for tenth in first..end {
             let (from, to) = (heard(tenth * step), heard((tenth + 1) * step));
             let power = profile.speech(tenth as usize);
-            let gain = f64::from(voice.gain(from + (to - from) / 2));
+            let gain = f64::from(voice.set_gain(from + (to - from) / 2));
             if from < to && f64::from(power) * gain * gain >= least {
                 loud.push(from..to);
             }

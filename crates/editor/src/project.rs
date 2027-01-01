@@ -94,6 +94,10 @@ struct Clip {
     animation_beyond_us: [u64; 2],
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    /// The stretch of the source over which an evened clip is measured, where that is not
+    /// the part it uses: the halves of a split clip keep the one they had together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Trim>,
     #[serde(default)]
     look: Look,
     /// `Speed::Normal` for a photo or title card, which have none.
@@ -105,22 +109,33 @@ struct Clip {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-struct Trim {
+pub(crate) struct Trim {
     #[serde(rename = "from_us", with = "microseconds")]
     from: Duration,
     #[serde(rename = "to_us", with = "microseconds")]
     to: Duration,
 }
 
+impl Trim {
+    pub(crate) fn of(part: &Range<Duration>) -> Trim {
+        Trim {
+            from: part.start,
+            to: part.end,
+        }
+    }
+
+    /// Whatever the file says, the part lies within a source of this length.
+    pub(crate) fn within(self, length: Duration) -> Range<Duration> {
+        let from = self.from.min(length);
+        from..self.to.min(length).max(from)
+    }
+}
+
 impl Clip {
     fn content(&self) -> Range<Duration> {
         match self.trim {
             None => Duration::ZERO..self.length,
-            // Whatever the file says, the part lies within the source.
-            Some(Trim { from, to }) => {
-                let from = from.min(self.length);
-                from..to.min(self.length).max(from)
-            }
+            Some(trim) => trim.within(self.length),
         }
     }
 
@@ -329,6 +344,7 @@ pub struct PlacedClip {
     pub length: Duration,
     /// How loud its sound is.
     pub levels: Levels,
+    pub(crate) measured: Option<Range<Duration>>,
     /// The part of the source that is shown, as points in the clip's content: times from the
     /// start of the source. Trimming changes this.
     pub content: Range<Duration>,
@@ -415,6 +431,13 @@ impl PlacedClip {
     /// How long it takes to show a length of content.
     pub fn film_length(&self, content: Duration) -> Duration {
         self.speed.film_length(content)
+    }
+
+    /// The stretch of the source over which its loudness is evened.
+    pub(crate) fn measured_over(&self) -> Range<Duration> {
+        self.measured
+            .clone()
+            .unwrap_or_else(|| self.content.clone())
     }
 
     /// The film time just after the clip, where the next one starts.
@@ -565,6 +588,7 @@ impl Project {
             movement_stretch: Stretch::default(),
             animation_beyond_us: [0; 2],
             levels: Levels::default(),
+            measured: None,
             look: Look::default(),
             speed: Speed::default(),
             transition: None,
@@ -679,13 +703,21 @@ impl Project {
         for clip in &mut self.main_track {
             if matches!(clip.kind, ClipKind::Video { .. }) {
                 clip.levels.even = on;
+                // Each piece is measured by itself again.
+                clip.measured = None;
             }
         }
     }
 
-    pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
+    pub(crate) fn set_clip_levels(&mut self, id: ClipId, levels: Levels) -> Option<()> {
         let index = self.index_of(id)?;
-        Some(&mut self.main_track[index].levels)
+        let clip = &mut self.main_track[index];
+        // Switched off or on, it is measured over what it uses.
+        if levels.even != clip.levels.even {
+            clip.measured = None;
+        }
+        clip.levels = levels;
+        Some(())
     }
 
     /// Moves one end of the part that is shown to the point `to` of the content, as far as
@@ -706,6 +738,7 @@ impl Project {
         // The finest the project file holds.
         let to = microsecond(to);
         let mut content = clip.content();
+        let used = content.clone();
         match edge {
             Edge::Start => {
                 let latest = content.end.saturating_sub(shortest).max(content.start);
@@ -715,6 +748,10 @@ impl Project {
                 let earliest = (content.start + shortest).min(content.end);
                 content.end = to.max(earliest).min(clip.length);
             }
+        }
+        // A trimmed piece is measured over what it uses now.
+        if content != used {
+            clip.measured = None;
         }
         clip.show(content);
         Some(())
@@ -758,6 +795,12 @@ impl Project {
         } else {
             first.show(shown.content.start..point);
             second.show(point..shown.content.end);
+        }
+        // Both are measured over what they were measured over together, so that the split
+        // changes no sample, and cutting out a moment leaves no step.
+        if first.levels.even {
+            let together = first.measured.unwrap_or(Trim::of(&shown.content));
+            (first.measured, second.measured) = (Some(together), Some(together));
         }
         first.transition = None;
         // Both are as loud as before; the fades stay at the outer ends.
@@ -1212,6 +1255,7 @@ impl Project {
                 movement_stretch: clip.movement_stretch,
                 animation_beyond_us: clip.animation_beyond_us,
                 levels: clip.levels.within(length),
+                measured: clip.measured.map(|over| over.within(clip.length)),
                 look: clip.look,
                 speed: clip.speed,
                 transition,

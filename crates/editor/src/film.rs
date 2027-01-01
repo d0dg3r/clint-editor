@@ -147,6 +147,7 @@ impl Film {
                 .map(|clip| {
                     let silent = PlacedClip {
                         levels: Levels::default(),
+                        measured: None,
                         ..clip.clone()
                     };
                     (

@@ -4,7 +4,7 @@
 use crate::EditError;
 use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
-    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, microsecond, microsecond_from,
+    ClipId, Edge, Item, Layout, Project, SHORTEST, SoundId, Trim, microsecond, microsecond_from,
     microseconds,
 };
 use serde::{Deserialize, Serialize};
@@ -107,6 +107,10 @@ pub(crate) struct Sound {
     to: Duration,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
+    /// The stretch of the source over which an evened sound is measured, where that is not
+    /// the part that is heard. As for a clip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    measured: Option<Trim>,
     /// A pinned sound starts where this point of its anchor clip is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pin: Option<Anchor>,
@@ -153,6 +157,7 @@ pub struct PlacedSound {
     /// The length of the whole source.
     pub source_length: Duration,
     pub levels: Levels,
+    pub(crate) measured: Option<Range<Duration>>,
     /// The lane it is shown in, counted from zero. Sounds that overlap have different ones.
     pub lane: usize,
     /// A spoken comment, whose words can be written as texts again.
@@ -160,6 +165,13 @@ pub struct PlacedSound {
 }
 
 impl PlacedSound {
+    /// The stretch of the source over which its loudness is evened.
+    pub(crate) fn measured_over(&self) -> Range<Duration> {
+        self.measured
+            .clone()
+            .unwrap_or_else(|| self.content.clone())
+    }
+
     pub fn end(&self) -> Duration {
         self.start + self.length
     }
@@ -183,6 +195,7 @@ pub(crate) fn place(sounds: &[Sound], layout: &Layout) -> Vec<PlacedSound> {
                 content,
                 source_length: sound.source_length,
                 levels: sound.levels.within(length),
+                measured: sound.measured.map(|over| over.within(sound.source_length)),
                 lane: 0,
                 comment: sound.comment,
             }
@@ -207,6 +220,7 @@ impl Project {
             from: Duration::ZERO,
             to: length,
             levels: Levels::default(),
+            measured: None,
             pin: None,
             comment: false,
         });
@@ -302,6 +316,7 @@ impl Project {
             Edge::End => microsecond(to),
         };
         let content = sound.content();
+        let used = content.clone();
         match edge {
             Edge::Start => {
                 let mut latest = content.end.saturating_sub(SHORTEST).max(content.start);
@@ -331,6 +346,10 @@ impl Project {
                 sound.to = to.max(earliest).min(sound.source_length);
             }
         }
+        // A trimmed piece is measured over what it uses now.
+        if sound.content() != used {
+            sound.measured = None;
+        }
         Some(())
     }
 
@@ -345,13 +364,16 @@ impl Project {
                     quieter_during_speech: false,
                     ..levels
                 };
-                *self.clip_levels_mut(id)? = levels.within(length);
+                self.set_clip_levels(id, levels.within(length))?;
             }
             Item::Sound(id) => {
                 // A comment is speech itself.
                 let comment = self.is_comment(id);
                 let sound = self.sound_mut(id)?;
                 let content = sound.content();
+                if levels.even != sound.levels.even {
+                    sound.measured = None;
+                }
                 sound.levels = levels.within(content.end - content.start);
                 sound.levels.quieter_during_speech &= !comment;
             }

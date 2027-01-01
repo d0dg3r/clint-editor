@@ -4,7 +4,9 @@
 mod common;
 
 use common::{ms, started};
-use editor::{CHANNELS, Edge, Edit, Editor, Item, Levels, SoundId, Speed};
+use editor::{
+    CHANNELS, Edge, Edit, Editor, ExportError, Item, Levels, NoiseReduction, SoundId, Speed,
+};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -324,8 +326,9 @@ fn a_changed_source_is_measured_again() {
 #[test]
 fn an_export_waits_for_the_measurement() {
     let dir = common::folder("loudness_export");
-    // A tone, which the encoder of the film does not make quieter.
-    let quiet = video_file(&dir.join("quiet.mov"), 20, "0.03*sin(2*PI*1000*t)");
+    // A tone that comes and goes, which the encoder of the film does not make quieter.
+    let tone = "0.04*sin(2*PI*1000*t)*(0.55+0.45*sin(2*PI*4*t))";
+    let quiet = video_file(&dir.join("quiet.mov"), 20, tone);
     let mut editor = Editor::new().unwrap();
     editor.apply(Edit::AddMedia(quiet)).unwrap();
     even_all(&mut editor);
@@ -416,4 +419,233 @@ fn a_project_from_before_opens_with_everything_as_recorded() {
 
     assert!(!editor.layout().clips[0].levels.even);
     assert!(heard(&editor) == recorded);
+}
+
+/// The part of the mix between two times, in seconds.
+fn part(samples: &[f32], from: usize, to: usize) -> &[f32] {
+    &samples[from * SECOND * CHANNELS..to * SECOND * CHANNELS]
+}
+
+#[test]
+fn steady_noise_is_not_raised() {
+    let dir = common::folder("loudness_steady");
+    // About -40 LUFS, well above what counts as silence.
+    let video = video_file(&dir.join("noise.mov"), 10, "0.017*(2*random(0)-1)");
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    let before = heard(&editor);
+
+    even_all(&mut editor);
+
+    let after = measured(&heard(&editor), 0, 10).0;
+    let was = measured(&before, 0, 10).0;
+    assert!((after - was).abs() < 0.1, "{was} then {after}");
+}
+
+/// A recording of twelve seconds that is loud for six and quiet for six, split there and
+/// evened: both halves have the measure of the whole.
+fn two_halves(dir: &Path) -> Editor {
+    let expression = format!("if(lt(t,6),{},{})", speech(0.5), speech(0.05));
+    let video = video_file(&dir.join("both.mov"), 12, &expression);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    even_all(&mut editor);
+    editor.apply(Edit::Split { at: secs(6) }).unwrap();
+    editor
+}
+
+#[test]
+fn nothing_done_to_one_piece_changes_how_loud_another_is() {
+    let dir = common::folder("loudness_apart");
+    let mut editor = two_halves(&dir);
+    let before = heard(&editor);
+    let clip = editor.layout().clips[1].id;
+
+    let (edge, to) = (Edge::End, secs(9));
+    editor.apply(Edit::Trim { clip, edge, to }).unwrap();
+
+    let after = heard(&editor);
+    assert!(part(&after, 0, 6) == part(&before, 0, 6), "trimming");
+    // The trimmed one is evened by what it uses now.
+    let trimmed = measured(&after, 6, 9).0;
+    assert!((trimmed + 18.0).abs() < 1.0, "{trimmed}");
+
+    editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
+    assert!(heard(&editor) == part(&before, 0, 6), "deleting");
+}
+
+#[test]
+fn switching_it_again_measures_each_piece_by_itself() {
+    let dir = common::folder("loudness_again");
+    for one in [true, false] {
+        let mut editor = two_halves(&dir);
+        let quiet = editor.layout().clips[1].clone();
+        if one {
+            let item = Item::Clip(quiet.id);
+            for even in [false, true] {
+                let levels = Levels {
+                    even,
+                    ..quiet.levels
+                };
+                editor.apply(Edit::SetLevels { item, levels }).unwrap();
+            }
+        } else {
+            even_all(&mut editor);
+        }
+
+        let quiet = measured(&heard(&editor), 6, 12).0;
+        assert!((quiet + 18.0).abs() < 1.0, "{quiet}");
+    }
+}
+
+#[test]
+fn copies_and_a_saved_project_keep_what_a_piece_is_measured_over() {
+    let dir = common::folder("loudness_kept_over");
+    let data = dir.join("data");
+    let expression = format!("if(lt(t,6),{},{})", speech(0.5), speech(0.05));
+    let video = video_file(&dir.join("both.mov"), 12, &expression);
+    let mut editor = started(&data);
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    even_all(&mut editor);
+    editor.apply(Edit::Split { at: secs(6) }).unwrap();
+    let before = heard(&editor);
+    let clip = editor.layout().clips[1].id;
+
+    editor.apply(Edit::Duplicate { clips: vec![clip] }).unwrap();
+    editor.copy(&[Item::Clip(clip)]);
+    editor.apply(Edit::Paste { at: secs(13) }).unwrap();
+
+    let after = heard(&editor);
+    for from in [6, 12, 18] {
+        assert!(
+            part(&after, from + 1, from + 5) == part(&before, 7, 11),
+            "{from}"
+        );
+    }
+    editor.finish_saving().unwrap();
+    drop(editor);
+    assert!(heard(&started(&data)) == after);
+}
+
+#[test]
+fn a_noisy_recording_with_reduced_noise_reaches_the_loudness() {
+    let dir = common::folder("loudness_noisy");
+    let expression = format!(
+        "0.15*sin(2*PI*700*t)*gt(sin(2*PI*0.7*t),0)*(0.55+0.45*sin(2*PI*4*t))+{}",
+        "0.1*(2*random(0)-1)"
+    );
+    let video = video_file(&dir.join("noisy.mov"), 10, &expression);
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    let clip = editor.layout().clips[0].clone();
+    let levels = Levels {
+        even: true,
+        noise: NoiseReduction::Strong,
+        ..clip.levels
+    };
+    let item = Item::Clip(clip.id);
+
+    editor.apply(Edit::SetLevels { item, levels }).unwrap();
+
+    let loudness = measured(&heard(&editor), 0, 10).0;
+    assert!((loudness + 18.0).abs() < 1.0, "{loudness}");
+}
+
+#[test]
+fn a_clip_held_back_by_a_loud_moment_says_so() {
+    let dir = common::folder("loudness_held");
+    let clicks = format!("{}+0.7*between(t,5,5.002)", speech(0.03));
+    let clicked = video_file(&dir.join("click.mov"), 10, &clicks);
+    let plain = video_file(&dir.join("plain.mov"), 10, &speech(0.04));
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(clicked)).unwrap();
+    editor.apply(Edit::AddMedia(plain)).unwrap();
+    even_all(&mut editor);
+    heard(&editor);
+
+    let held: Vec<bool> = (editor.layout().clips.iter())
+        .map(|clip| {
+            let item = Item::Clip(clip.id);
+            editor.loudness().held_back(&editor.layout(), item)
+        })
+        .collect();
+
+    assert_eq!(held, [true, false]);
+}
+
+#[test]
+fn a_short_recording_does_not_wait_for_a_long_one() {
+    let dir = common::folder("loudness_turns");
+    let long = dir.join("long.flac");
+    let status = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"])
+        .args(["-t", "3600", "-y"])
+        .arg(&long)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let short = sound_file(&dir.join("short.wav"), 4, &speech(0.04));
+    let mut editor = Editor::new().unwrap();
+    editor
+        .apply(Edit::AddMedia(video_file(&dir.join("v.mov"), 5, "0")))
+        .unwrap();
+    let first = added_sound(&mut editor, long.clone(), Duration::ZERO);
+    even_sound(&mut editor, first);
+    editor.film();
+    let second = added_sound(&mut editor, short.clone(), Duration::ZERO);
+    even_sound(&mut editor, second);
+    editor.film();
+
+    let measuring = editor.loudness();
+    let mut seen = 0;
+    while measuring.is_measuring(&short) {
+        seen = measuring.wait_for_more(seen);
+    }
+
+    assert!(measuring.is_measuring(&long));
+}
+
+#[test]
+fn damaged_measurements_are_made_anew() {
+    let dir = common::folder("loudness_damaged");
+    let data = dir.join("data");
+    let video = video_file(&dir.join("quiet.mov"), 5, &speech(0.04));
+    let mut editor = started(&data);
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    even_all(&mut editor);
+    let before = heard(&editor);
+    editor.finish_saving().unwrap();
+    drop(editor);
+    let kept = std::fs::read_dir(data.join("loudness")).unwrap();
+    let kept: Vec<PathBuf> = kept.map(|entry| entry.unwrap().path()).collect();
+    let [file] = &kept[..] else {
+        panic!("{kept:?}");
+    };
+    let whole = std::fs::read(file).unwrap();
+
+    for damaged in [
+        Vec::new(),
+        vec![0; whole.len()],
+        whole[..whole.len() - 16].to_vec(),
+    ] {
+        std::fs::write(file, damaged).unwrap();
+        assert!(heard(&started(&data)) == before);
+    }
+}
+
+#[test]
+fn an_export_that_cannot_measure_says_so() {
+    let dir = common::folder("loudness_unmeasurable");
+    let video = video_file(&dir.join("video.mov"), 5, &speech(0.4));
+    let sound = sound_file(&dir.join("sound.wav"), 5, &speech(0.04));
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(video)).unwrap();
+    let id = added_sound(&mut editor, sound.clone(), Duration::ZERO);
+    even_sound(&mut editor, id);
+    std::fs::write(&sound, b"no sound any more").unwrap();
+
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let result = editor.export(dir.join("film.mp4")).run(&cancel, |_| {});
+
+    assert_eq!(result, Err(ExportError::Loudness { path: sound }));
 }

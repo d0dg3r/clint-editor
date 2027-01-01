@@ -1,11 +1,13 @@
 //! How loud files are over time: to bring clips and sounds to the same loudness, as ITU-R
 //! BS.1770 and EBU R 128 measure it, and to tell where something loud enough for speech is.
 //!
-//! A source is measured once, whole, as the loudness of overlapping blocks of 400 ms and the
-//! true peak of each tenth of a second, and the power of each tenth in the band of speech. That is made on a thread of its own and kept in the
-//! data folder. The gain of a clip or sound follows from the blocks of the part it uses, so
-//! trimming needs no new measurement, and it is a number of the [`crate::Film`] like any
-//! other. The loudness of each block is measured by FFmpeg's `ebur128` filter (LGPL, part of
+//! A source is measured once, whole and with the noise reduced as it is then heard: the
+//! loudness of overlapping blocks of 400 ms, and for each tenth of a second its true peak
+//! and its power, in all and in the band of speech. That is made on a thread of its own,
+//! the shortest file first, and kept in the data folder. The gain of a clip or sound follows
+//! from the blocks of the stretch of the source it is measured over, its used part unless it
+//! was split off a longer one, so trimming needs no new measurement, and it is a number of
+//! the [`crate::Film`] like any other. The loudness of each block is measured by FFmpeg's `ebur128` filter (LGPL, part of
 //! the pinned libavfilter); the two gates of the standard are applied here, because they
 //! have to pick the blocks of the used part.
 
@@ -16,9 +18,10 @@ use crate::project::{ClipKind, Item, Layout};
 use crate::sounds::NoiseReduction;
 use ffmpeg_sys_next as ff;
 use sha2::{Digest as _, Sha256};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, c_int};
 use std::ops::Range;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,9 +36,14 @@ const FLOOR: f64 = -50.0;
 const MOST: f64 = 20.0;
 /// Making something louder never takes its true peak over this, in dBFS.
 const PEAK: f64 = -1.0;
-/// Pieces of one source that lie no further apart than this in it are measured as one, so
-/// that cutting a moment out of a recording does not make the rest louder on one side.
-const TOGETHER: Duration = Duration::from_secs(5);
+/// A stretch whose louder tenths stand less than this over its quieter ones, in dB, is
+/// steady sound, such as noise: speech and music come and go by more.
+const STEADY: f32 = 6.0;
+/// The mean square below which a tenth is digital silence.
+const SILENT_TENTH: f32 = 1e-9;
+/// A recording that a loud moment keeps more than this below the target, in dB, is said to
+/// be held back.
+const HELD_BACK: f64 = 2.0;
 
 /// Samples of one tenth of a second, the step from one block to the next.
 pub(crate) const STEP: usize = SAMPLE_RATE as usize / 10;
@@ -46,7 +54,13 @@ const OVERSAMPLE: usize = 4;
 /// The longest source measured: a day. A damaged file may say any length.
 const LONGEST: usize = 24 * 3600 * 10;
 /// Raised when what is measured or kept changes.
-const KEPT_AS: u8 = 2;
+const KEPT_AS: u8 = 3;
+/// What a file with a measurement begins with; the number of tenths follows.
+const MAGIC: &[u8; 8] = b"CLNTLOUD";
+/// Values kept of each tenth.
+const VALUES: usize = 4;
+/// Tenths measured before it is looked again whether a shorter file is waiting.
+const TURN: usize = 50;
 /// The band in which speech is looked for, in hertz: below it are wind, hum and rumble.
 const SPEECH_BAND: (f64, f64) = (200.0, 4000.0);
 
@@ -57,9 +71,24 @@ pub(crate) struct Profile {
     blocks: Vec<f32>,
     /// The true peak within this tenth.
     peaks: Vec<f32>,
+    /// The mean power within this tenth, in all.
+    power: Vec<f32>,
     /// The mean power within this tenth, in `SPEECH_BAND`.
     speech: Vec<f32>,
 }
+
+/// What a clip or sound is evened by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Gain {
+    pub(crate) factor: f32,
+    /// A loud moment keeps it clearly below the others.
+    pub(crate) held_back: bool,
+}
+
+const AS_RECORDED: Gain = Gain {
+    factor: 1.0,
+    held_back: false,
+};
 
 impl Profile {
     /// The power in the band of speech in this tenth, none past the end of the sound.
@@ -67,43 +96,63 @@ impl Profile {
         self.speech.get(tenth).copied().unwrap_or(0.0)
     }
 
-    /// The gain for the parts `runs` of the source, as a factor.
-    fn gain(&self, runs: &[Range<Duration>]) -> f32 {
+    /// The gain for the stretch of the source from `run.start` to `run.end`.
+    fn gain(&self, run: &Range<Duration>) -> Gain {
         let tenth = |time: Duration| time.as_micros() as usize / 100_000;
         let count = self.blocks.len();
-        let mut energies = Vec::new();
-        let mut peak = 0.0f32;
-        for run in runs {
-            let first = (run.start.as_micros() as usize).div_ceil(100_000);
-            let end = tenth(run.end);
-            // The block that ends with tenth `k` begins with tenth `k - 3`.
-            let mut inside = (first + BLOCK - 1)..end.min(count);
-            // Too short for a block of its own: the ones it shares in.
-            if inside.is_empty() {
-                inside = tenth(run.start).max(BLOCK - 1)..(end + BLOCK).min(count);
-            }
-            energies.extend(inside.map(|k| energy(f64::from(self.blocks[k]))));
-            let heard = tenth(run.start).min(count)..(end + 1).min(count);
-            peak = self.peaks[heard].iter().fold(peak, |a, &p| a.max(p));
+        let first = (run.start.as_micros() as usize).div_ceil(100_000);
+        let end = tenth(run.end);
+        // The block that ends with tenth `k` begins with tenth `k - 3`.
+        let mut inside = (first + BLOCK - 1)..end.min(count);
+        // Too short for a block of its own: the ones it shares in.
+        if inside.is_empty() {
+            inside = tenth(run.start).max(BLOCK - 1)..(end + BLOCK).min(count);
         }
+        let mut energies: Vec<f64> = inside.map(|k| energy(f64::from(self.blocks[k]))).collect();
+        let heard = tenth(run.start).min(count)..(end + 1).min(count);
+        let peak = (self.peaks[heard.clone()].iter()).fold(0.0f32, |a, &p| a.max(p));
         // The two gates of BS.1770: silence is left out, then what is far below the rest.
         energies.retain(|&e| e > energy(-70.0));
         let mean = |energies: &[f64]| energies.iter().sum::<f64>() / energies.len() as f64;
         if energies.is_empty() {
-            return 1.0;
+            return AS_RECORDED;
         }
         let gate = energy(loudness(mean(&energies)) - 10.0);
         energies.retain(|&e| e > gate);
         let integrated = loudness(mean(&energies));
         if integrated.is_nan() || integrated < FLOOR {
-            return 1.0;
+            return AS_RECORDED;
         }
         let mut gain = (TARGET - integrated).min(MOST);
-        if gain > 0.0 && peak > 0.0 {
-            let room = PEAK - 20.0 * f64::from(peak).log10();
-            gain = gain.min(room).max(0.0);
+        let mut held_back = false;
+        if gain > 0.0 {
+            if self.is_steady(heard) {
+                return AS_RECORDED;
+            }
+            if peak > 0.0 {
+                let room = PEAK - 20.0 * f64::from(peak).log10();
+                held_back = gain - room.max(0.0) > HELD_BACK;
+                gain = gain.min(room).max(0.0);
+            }
         }
-        10f64.powf(gain / 20.0) as f32
+        Gain {
+            factor: 10f64.powf(gain / 20.0) as f32,
+            held_back,
+        }
+    }
+
+    /// Whether nothing louder stands out of the sound of these tenths, digital silence
+    /// aside: raising it would only make noise of it.
+    fn is_steady(&self, tenths: Range<usize>) -> bool {
+        let mut powers: Vec<f32> = (self.power[tenths].iter().copied())
+            .filter(|&power| power > SILENT_TENTH)
+            .collect();
+        if powers.is_empty() {
+            return true;
+        }
+        powers.sort_by(f32::total_cmp);
+        let at = |share: usize| powers[(powers.len() - 1) * share / 100];
+        10.0 * (at(95) / at(20)).log10() < STEADY
     }
 }
 
@@ -145,8 +194,11 @@ pub(crate) type Take = (PathBuf, NoiseReduction);
 #[derive(Default)]
 struct State {
     files: HashMap<Take, (Stamp, Measurement)>,
-    queue: VecDeque<Take>,
+    /// What was asked for and the worker has not taken on yet.
+    queue: Vec<Take>,
     working: bool,
+    /// How many measurements have been made or given up.
+    finished: u64,
     /// Where measurements are kept from one run of the app to the next.
     folder: Option<PathBuf>,
 }
@@ -161,9 +213,14 @@ impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    fn wait<'a>(&'a self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        let waited = self.measured.wait(state);
+        waited.unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
-/// The measurements of the sources, made one after the other on a thread of its own.
+/// The measurements of the sources, made on a thread of their own.
 #[derive(Default, Clone)]
 pub(crate) struct Measurements {
     shared: Arc<Shared>,
@@ -194,7 +251,7 @@ impl Measurements {
         }
         let running = (stamp, Measurement::Running);
         state.files.insert(take.clone(), running);
-        state.queue.push_back(take.clone());
+        state.queue.push(take.clone());
         if !state.working {
             let shared = Arc::clone(&self.shared);
             let worker = std::thread::Builder::new().name("loudness".into());
@@ -224,42 +281,24 @@ impl Measurements {
     /// The gain of every evened clip and sound of `layout`, as far as it is known; the
     /// others are heard as recorded meanwhile. Has what is not known measured.
     pub(crate) fn gains(&self, layout: &Layout, missing: &HashSet<PathBuf>) -> Gains {
-        let mut used: HashMap<&Path, Vec<(Item, Range<Duration>)>> = HashMap::new();
-        for (item, source, content) in evened(layout) {
-            if !missing.contains(source) {
-                used.entry(source).or_default().push((item, content));
-            }
-        }
-        let mut gains = Gains::default();
-        for (source, mut pieces) in used {
-            let Some(profile) = self.profile(source, NoiseReduction::Off) else {
-                continue;
-            };
-            pieces.sort_by_key(|(_, content)| (content.start, content.end));
-            // The stretches of the source that belong together, each the runs it is made of.
-            let mut groups: Vec<(Vec<Range<Duration>>, Vec<Item>)> = Vec::new();
-            for (item, content) in pieces {
-                if let Some((runs, items)) = groups.last_mut()
-                    && let Some(run) = runs.last_mut()
-                    && content.start <= run.end + TOGETHER
-                {
-                    // Where one goes on where the other ended, it is one run.
-                    if content.start <= run.end + Duration::from_millis(1) {
-                        run.end = run.end.max(content.end);
-                    } else {
-                        runs.push(content);
-                    }
-                    items.push(item);
-                } else {
-                    groups.push((vec![content], vec![item]));
-                }
-            }
-            for (runs, items) in groups {
-                let gain = profile.gain(&runs);
-                gains.extend(items.into_iter().map(|item| (item, gain)));
-            }
-        }
-        gains
+        evened(layout)
+            .filter(|evened| !missing.contains(evened.source))
+            .filter_map(|evened| Some((evened.item, self.gain(&evened)?)))
+            .collect()
+    }
+
+    /// Whether a loud moment keeps this clip or sound clearly below the others, as far as
+    /// it is known.
+    pub(crate) fn held_back(&self, layout: &Layout, item: Item) -> bool {
+        let found = evened(layout).find(|evened| evened.item == item);
+        found
+            .and_then(|evened| self.gain(&evened))
+            .is_some_and(|gain| gain.held_back)
+    }
+
+    fn gain(&self, evened: &Evened) -> Option<Gain> {
+        let profile = self.profile(evened.source, evened.noise)?;
+        Some(profile.gain(&evened.over))
     }
 
     /// Waits until every evened source of `layout` and every one of `others` is measured,
@@ -271,7 +310,7 @@ impl Measurements {
         cancel: &AtomicBool,
     ) -> Result<(), PathBuf> {
         let mut takes = others;
-        takes.extend(evened(layout).map(|(_, source, _)| (source, NoiseReduction::Off)));
+        takes.extend(evened(layout).map(|evened| (evened.source, evened.noise)));
         let takes: Vec<Take> = (takes.into_iter())
             .map(|(source, noise)| (source.to_owned(), noise))
             .collect();
@@ -303,20 +342,34 @@ impl Measurements {
 }
 
 /// The factor each evened clip and sound is heard with.
-pub(crate) type Gains = HashMap<Item, f32>;
+pub(crate) type Gains = HashMap<Item, Gain>;
 
-/// The clips and sounds that are to be evened, with the part of the source each uses.
-fn evened(layout: &Layout) -> impl Iterator<Item = (Item, &Path, Range<Duration>)> {
+/// A clip or sound that is to be evened.
+struct Evened<'a> {
+    item: Item,
+    source: &'a Path,
+    noise: NoiseReduction,
+    /// The stretch of the source it is measured over.
+    over: Range<Duration>,
+}
+
+/// The clips and sounds that are to be evened.
+fn evened(layout: &Layout) -> impl Iterator<Item = Evened<'_>> {
     let clips = layout.clips.iter().filter_map(|clip| match &clip.kind {
-        ClipKind::Video { source } if clip.levels.even => {
-            Some((Item::Clip(clip.id), source.as_path(), clip.content.clone()))
-        }
+        ClipKind::Video { source } if clip.levels.even => Some(Evened {
+            item: Item::Clip(clip.id),
+            source,
+            noise: clip.levels.noise,
+            over: clip.measured_over(),
+        }),
         _ => None,
     });
     let sounds = layout.sounds.iter().filter(|sound| sound.levels.even);
-    clips.chain(sounds.map(|sound| {
-        let item = Item::Sound(sound.id);
-        (item, sound.source.as_path(), sound.content.clone())
+    clips.chain(sounds.map(|sound| Evened {
+        item: Item::Sound(sound.id),
+        source: &sound.source,
+        noise: sound.levels.noise,
+        over: sound.measured_over(),
     }))
 }
 
@@ -330,8 +383,21 @@ impl Measuring {
     /// Whether the loudness of this file is still being measured. Until it is known, it is
     /// heard as it was recorded.
     pub fn is_measuring(&self, source: &Path) -> bool {
-        let measurement = self.measurements.get(source, NoiseReduction::Off);
-        matches!(measurement, Some(Measurement::Running))
+        let state = self.measurements.shared.lock();
+        (state.files.iter()).any(|((file, _), (_, measurement))| {
+            file == source && matches!(measurement, Measurement::Running)
+        })
+    }
+
+    /// How many measurements have been made or given up so far.
+    pub fn finished(&self) -> u64 {
+        self.measurements.shared.lock().finished
+    }
+
+    /// Whether a loud moment keeps an evened clip or sound of `layout` clearly below the
+    /// others, as far as that is known.
+    pub fn held_back(&self, layout: &Layout, item: Item) -> bool {
+        self.measurements.held_back(layout, item)
     }
 
     /// Whether anything is still being measured.
@@ -339,53 +405,128 @@ impl Measuring {
         self.measurements.shared.lock().working
     }
 
+    /// Waits until more than `seen` measurements have been made, or nothing is being
+    /// measured, and says how many have been.
+    pub fn wait_for_more(&self, seen: u64) -> u64 {
+        let shared = &self.measurements.shared;
+        let mut state = shared.lock();
+        while state.working && state.finished <= seen {
+            state = shared.wait(state);
+        }
+        state.finished
+    }
+
     /// Waits until nothing is being measured. `Editor::film` then knows every loudness.
     pub fn wait(&self) {
-        let mut state = self.measurements.shared.lock();
+        let shared = &self.measurements.shared;
+        let mut state = shared.lock();
         while state.working {
-            let waited = self.measurements.shared.measured.wait(state);
-            state = waited.unwrap_or_else(PoisonError::into_inner);
+            state = shared.wait(state);
+        }
+    }
+}
+
+/// A measurement under way.
+struct Job {
+    take: Take,
+    /// How long the file lasts, by which the shortest is measured first.
+    length: Duration,
+    /// Taken before reading: a file that changes meanwhile is measured again.
+    before: Option<Stamp>,
+    /// `None` until the first turn.
+    measure: Option<Measure>,
+}
+
+impl Job {
+    fn new(take: Take) -> Job {
+        let length = Audio::open(&take.0).and_then(|audio| audio.length());
+        Job {
+            length: length.unwrap_or_default(),
+            before: None,
+            measure: None,
+            take,
+        }
+    }
+
+    /// Measures a few seconds more. `None` while there is more to read; `Some(None)` if the
+    /// file cannot be measured.
+    fn turn(&mut self) -> Option<Option<Profile>> {
+        if self.measure.is_none() {
+            let (source, noise) = &self.take;
+            self.before = stamp(source);
+            match Measure::open(source, *noise) {
+                Ok(measure) => self.measure = Some(measure),
+                Err(profile) => return Some(profile),
+            }
+        }
+        let measure = self.measure.as_mut()?;
+        match measure.steps(TURN) {
+            Some(false) => None,
+            Some(true) => Some(self.measure.take().and_then(Measure::done)),
+            None => Some(None),
         }
     }
 }
 
 fn work(shared: &Shared) {
+    let mut jobs: Vec<Job> = Vec::new();
     loop {
-        let take = {
+        let asked = {
             let mut state = shared.lock();
-            let Some(take) = state.queue.pop_front() else {
+            if jobs.is_empty() && state.queue.is_empty() {
                 state.working = false;
                 shared.measured.notify_all();
                 return;
-            };
-            take
+            }
+            std::mem::take(&mut state.queue)
         };
-        let (source, noise) = &take;
-        // Taken before: a file that changes while it is read is measured again.
-        let before = stamp(source);
-        // A fault must not leave an export waiting for ever.
-        let measured = std::panic::catch_unwind(|| measure(source, *noise));
-        let profile = measured.ok().flatten();
-        let mut state = shared.lock();
-        let folder = state.folder.clone();
-        if let Some((stamp, measurement)) = state.files.get_mut(&take) {
-            // Under the stamp of what was read, so that no one waits for another one.
-            *measurement = match (profile, before) {
-                (Some(profile), Some(read)) => {
-                    *stamp = read;
-                    if let Some(folder) = folder {
-                        keep(&folder, &take, read, &profile);
-                    }
-                    Measurement::Done(Arc::new(profile))
-                }
-                _ => {
-                    log::fault_with("cannot measure the loudness", source, "unreadable");
-                    Measurement::Failed
-                }
-            };
+        for take in asked {
+            // A file that has changed is read from the start again.
+            jobs.retain(|job| job.take != take);
+            // A fault must not leave an export waiting for ever.
+            let new = std::panic::catch_unwind(|| Job::new(take.clone()));
+            jobs.push(new.unwrap_or_else(|_| Job {
+                take,
+                length: Duration::ZERO,
+                before: None,
+                measure: None,
+            }));
         }
-        shared.measured.notify_all();
+        let shortest = (0..jobs.len()).min_by_key(|&i| jobs[i].length);
+        let Some(index) = shortest else {
+            continue;
+        };
+        let job = &mut jobs[index];
+        let turn = std::panic::catch_unwind(AssertUnwindSafe(|| job.turn()));
+        let Some(profile) = turn.unwrap_or(Some(None)) else {
+            continue;
+        };
+        let job = jobs.remove(index);
+        store(shared, &job.take, job.before, profile);
     }
+}
+
+fn store(shared: &Shared, take: &Take, before: Option<Stamp>, profile: Option<Profile>) {
+    let mut state = shared.lock();
+    let folder = state.folder.clone();
+    if let Some((stamp, measurement)) = state.files.get_mut(take) {
+        // Under the stamp of what was read, so that no one waits for another one.
+        *measurement = match (profile, before) {
+            (Some(profile), Some(read)) => {
+                *stamp = read;
+                if let Some(folder) = folder {
+                    keep(&folder, take, read, &profile);
+                }
+                Measurement::Done(Arc::new(profile))
+            }
+            _ => {
+                log::fault_with("cannot measure the loudness", &take.0, "unreadable");
+                Measurement::Failed
+            }
+        };
+    }
+    state.finished += 1;
+    shared.measured.notify_all();
 }
 
 fn kept_as(folder: &Path, (source, noise): &Take, stamp: Stamp) -> PathBuf {
@@ -398,19 +539,22 @@ fn kept_as(folder: &Path, (source, noise): &Take, stamp: Stamp) -> PathBuf {
     folder.join(name)
 }
 
+/// `None` unless the file holds a whole measurement: a damaged one is made anew.
 fn kept(folder: &Path, take: &Take, stamp: Stamp) -> Option<Profile> {
     let bytes = std::fs::read(kept_as(folder, take, stamp)).ok()?;
-    let (values, rest) = bytes.as_chunks::<4>();
-    if !rest.is_empty() || values.len() % 3 != 0 {
+    let (magic, rest) = bytes.split_first_chunk::<8>()?;
+    let (count, rest) = rest.split_first_chunk::<8>()?;
+    let count = usize::try_from(u64::from_le_bytes(*count)).ok()?;
+    let (values, over) = rest.as_chunks::<4>();
+    if magic != MAGIC || !over.is_empty() || Some(values.len()) != count.checked_mul(VALUES) {
         return None;
     }
-    let mut values = values.iter().map(|b| f32::from_le_bytes(*b));
     let mut profile = Profile::default();
-    while let (Some(block), Some(peak), Some(speech)) =
-        (values.next(), values.next(), values.next())
-    {
+    for tenth in values.as_chunks::<VALUES>().0 {
+        let [block, peak, power, speech] = std::array::from_fn(|i| f32::from_le_bytes(tenth[i]));
         profile.blocks.push(block);
         profile.peaks.push(peak);
+        profile.power.push(power);
         profile.speech.push(speech);
     }
     Some(profile)
@@ -418,12 +562,19 @@ fn kept(folder: &Path, take: &Take, stamp: Stamp) -> Option<Profile> {
 
 /// Failing only means measuring again the next time.
 fn keep(folder: &Path, take: &Take, stamp: Stamp, profile: &Profile) {
-    let values = profile.blocks.iter().zip(&profile.peaks);
-    let bytes: Vec<u8> = values
-        .zip(&profile.speech)
-        .flat_map(|((block, peak), speech)| [*block, *peak, *speech])
-        .flat_map(f32::to_le_bytes)
-        .collect();
+    let count = profile.blocks.len();
+    let mut bytes = Vec::with_capacity(16 + count * VALUES * 4);
+    bytes.extend(MAGIC);
+    bytes.extend((count as u64).to_le_bytes());
+    for tenth in 0..count {
+        let values = [
+            profile.blocks[tenth],
+            profile.peaks[tenth],
+            profile.power[tenth],
+            profile.speech[tenth],
+        ];
+        bytes.extend(values.into_iter().flat_map(f32::to_le_bytes));
+    }
     let file = kept_as(folder, take, stamp);
     let next = file.with_extension("new");
     let done = std::fs::create_dir_all(folder)
@@ -434,30 +585,61 @@ fn keep(folder: &Path, take: &Take, stamp: Stamp, profile: &Profile) {
     }
 }
 
-/// Reads the whole sound of a file as the mix would hear it. A file without sound has
-/// nothing measured; `None` if it cannot be read or FFmpeg cannot measure it.
-fn measure(source: &Path, noise: NoiseReduction) -> Option<Profile> {
-    let mut profile = Profile::default();
-    let Some(audio) = Audio::open(source) else {
-        // A video without sound is nothing to fail over.
-        return crate::media::opens(source).then_some(profile);
-    };
-    let mut audio = Cleaned::new(audio);
-    audio.set_noise(noise);
-    let mut meter = Meter::new()?;
-    let mut band = SpeechBand::new();
-    let mut samples = vec![0.0; STEP * CHANNELS];
-    let mut position = 0;
-    while profile.blocks.len() < LONGEST && !audio.is_over(position) {
-        samples.fill(0.0);
-        audio.add(position, &mut samples);
-        position += STEP as i64;
-        let (block, peak) = meter.step(&samples)?;
-        profile.blocks.push(block);
-        profile.peaks.push(peak);
-        profile.speech.push(band.power(&samples));
+/// The reading of the whole sound of a file as the mix would hear it.
+struct Measure {
+    audio: Cleaned,
+    meter: Meter,
+    band: SpeechBand,
+    profile: Profile,
+    position: i64,
+}
+
+impl Measure {
+    /// The error is what there is to say of a file that is not read: nothing measured for
+    /// one without sound, `None` for one that cannot be opened or if FFmpeg cannot measure.
+    fn open(source: &Path, noise: NoiseReduction) -> Result<Measure, Option<Profile>> {
+        let Some(audio) = Audio::open(source) else {
+            // A video without sound is nothing to fail over.
+            return Err(crate::media::opens(source).then(Profile::default));
+        };
+        let mut audio = Cleaned::new(audio);
+        audio.set_noise(noise);
+        Ok(Measure {
+            audio,
+            meter: Meter::new().ok_or(None)?,
+            band: SpeechBand::new(),
+            profile: Profile::default(),
+            position: 0,
+        })
     }
-    (!audio.failed()).then_some(profile)
+
+    /// Reads up to `count` tenths. Says whether that was the end, `None` if measuring fails.
+    fn steps(&mut self, count: usize) -> Option<bool> {
+        let mut samples = vec![0.0; STEP * CHANNELS];
+        for _ in 0..count {
+            if self.profile.blocks.len() >= LONGEST || self.audio.is_over(self.position) {
+                return Some(true);
+            }
+            samples.fill(0.0);
+            self.audio.add(self.position, &mut samples);
+            self.position += STEP as i64;
+            let (block, peak, before) = self.meter.step(&samples)?;
+            if let Some(last) = self.profile.peaks.last_mut() {
+                *last = last.max(before);
+            }
+            self.profile.blocks.push(block);
+            self.profile.peaks.push(peak);
+            let squares: f32 = samples.iter().map(|s| s * s).sum();
+            self.profile.power.push(squares / samples.len() as f32);
+            self.profile.speech.push(self.band.power(&samples));
+        }
+        Some(false)
+    }
+
+    /// `None` if the file could not be read to its end.
+    fn done(self) -> Option<Profile> {
+        (!self.audio.failed()).then_some(self.profile)
+    }
 }
 
 /// A second-order Butterworth filter, which lets what is below or above a frequency
@@ -606,9 +788,12 @@ impl Meter {
     }
 
     /// Takes the next tenth of a second and says the loudness of the block that ends with
-    /// it and the true peak within it.
-    fn step(&mut self, samples: &[f32]) -> Option<(f32, f32)> {
+    /// it, the true peak within it, and what of the peak still belongs to the tenth before.
+    fn step(&mut self, samples: &[f32]) -> Option<(f32, f32, f32)> {
         unsafe {
+            // The resampler answers late: this many of its samples are of the tenth before.
+            let rate = (SAMPLE_RATE as usize * OVERSAMPLE) as i64;
+            let late = ff::swr_get_delay(self.resampler, rate).max(0) as usize;
             let space = self.oversampled.len() / CHANNELS;
             let mut out = [self.oversampled.as_mut_ptr().cast::<u8>()];
             let input = [samples.as_ptr().cast::<u8>()];
@@ -620,10 +805,10 @@ impl Meter {
                 STEP as c_int,
             );
             let made = usize::try_from(made).ok()? * CHANNELS;
-            let between = self.oversampled[..made].iter();
-            let peak = between
-                .chain(samples)
-                .fold(0.0f32, |peak, s| peak.max(s.abs()));
+            let loudest = |peak: f32, s: &f32| peak.max(s.abs());
+            let (before, between) = self.oversampled[..made].split_at(made.min(late * CHANNELS));
+            let before = before.iter().fold(0.0, loudest);
+            let peak = between.iter().chain(samples).fold(0.0, loudest);
 
             let frame = self.frame;
             (*frame).format = ff::AVSampleFormat::AV_SAMPLE_FMT_FLT as c_int;
@@ -650,7 +835,7 @@ impl Meter {
                 }
                 ff::av_frame_unref(frame);
             }
-            Some((block?, peak))
+            Some((block?, peak, before))
         }
     }
 }

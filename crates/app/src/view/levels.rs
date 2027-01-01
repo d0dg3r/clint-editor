@@ -166,9 +166,15 @@ impl MainView {
             title: t!("reduce_noise").into_owned(),
             body: div()
                 .flex()
-                .flex_wrap()
-                .gap_1()
-                .children(choices)
+                .flex_col()
+                .gap_2()
+                .child(div().flex().flex_wrap().gap_1().children(choices))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(t!("noise_hint").into_owned()),
+                )
                 .into_any_element(),
         }
     }
@@ -184,8 +190,13 @@ impl MainView {
     ) -> impl IntoElement + use<> {
         let measuring = levels.even
             && (self.measuring.as_ref()).is_some_and(|measuring| measuring.is_measuring(source));
+        let held_back = || {
+            let measuring = self.measuring.as_ref();
+            measuring.is_some_and(|measuring| measuring.held_back(&self.layout, item))
+        };
         let hint = match measuring {
             true => t!("even_measuring"),
+            false if levels.even && held_back() => t!("even_held_back"),
             false => t!("even_hint"),
         };
         let switch = Switch::new("even-loudness")
@@ -218,8 +229,7 @@ impl MainView {
         if self.layout.sound(id)?.comment {
             return None;
         }
-        let measuring = levels.quieter_during_speech
-            && (self.measuring.as_ref()).is_some_and(|measuring| measuring.is_busy());
+        let measuring = levels.quieter_during_speech && self.measuring_speakers();
         let hint = match measuring {
             true => t!("quieter_measuring"),
             false => t!("quieter_hint"),
@@ -243,6 +253,20 @@ impl MainView {
                     .child(hint.into_owned()),
             ),
         )
+    }
+
+    /// Whether a file in which someone may be heard speaking is still being measured.
+    fn measuring_speakers(&self) -> bool {
+        let Some(measuring) = &self.measuring else {
+            return false;
+        };
+        let clips = self.layout.clips.iter().filter_map(|clip| clip.source());
+        let overlays = self.layout.overlays.iter().filter(|overlay| !overlay.photo);
+        let comments = self.layout.sounds.iter().filter(|sound| sound.comment);
+        clips
+            .chain(overlays.map(|overlay| overlay.source.as_path()))
+            .chain(comments.map(|sound| sound.source.as_path()))
+            .any(|source| measuring.is_measuring(source))
     }
 
     /// The sections of the panel that set how loud the selection is.

@@ -11,6 +11,7 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::thread;
 use std::time::Duration;
@@ -54,6 +55,11 @@ pub enum ExportError {
     Picture(PictureError),
     /// The sound of the film could not be read.
     Sound(SoundError),
+    /// The loudness of this file, which evening or lowering during speech needs, cannot
+    /// be measured.
+    Loudness {
+        path: PathBuf,
+    },
     /// The program gave up, for example because the drive is full.
     Encoding {
         detail: String,
@@ -72,6 +78,9 @@ impl std::fmt::Display for ExportError {
             ExportError::CannotWrite { detail } => write!(f, "cannot write the file: {detail}"),
             ExportError::Picture(error) => error.fmt(f),
             ExportError::Sound(error) => error.fmt(f),
+            ExportError::Loudness { path } => {
+                write!(f, "cannot measure the loudness of {}", path.display())
+            }
             ExportError::Encoding { detail } => write!(f, "encoding failed: {detail}"),
             ExportError::Cancelled => write!(f, "cancelled"),
         }
@@ -93,9 +102,16 @@ pub struct ExportJob {
     codec: Codec,
     /// The pictures per second to write.
     frame_rate: FrameRate,
+    measuring: Arc<AtomicBool>,
 }
 
 impl ExportJob {
+    /// Set while the export waits for a loudness to be measured, so that the window can
+    /// say why nothing moves yet. To be taken before `run`.
+    pub fn measuring(&self) -> Arc<AtomicBool> {
+        self.measuring.clone()
+    }
+
     /// `sources` are the originals the film is made of.
     pub(crate) fn new(
         film: Film,
@@ -112,6 +128,7 @@ impl ExportJob {
             ffmpeg: None,
             preset: Preset::default(),
             codec: Codec::default(),
+            measuring: Arc::default(),
         }
     }
 
@@ -187,8 +204,10 @@ impl ExportJob {
         let work = WorkFolder::beside(&target).map_err(cannot_write)?;
         let sound = work.path.join("sound.raw");
         // Nothing is left out because it is still being measured.
+        self.measuring.store(true, Ordering::Relaxed);
         let measured = self.film.with_every_loudness(cancel);
-        let measured = measured.map_err(|path| ExportError::Sound(SoundError { path }))?;
+        self.measuring.store(false, Ordering::Relaxed);
+        let measured = measured.map_err(|path| ExportError::Loudness { path })?;
         if cancel.load(Ordering::Relaxed) {
             return Err(ExportError::Cancelled);
         }

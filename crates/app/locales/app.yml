@@ -118,12 +118,15 @@ even_hint:
 even_measuring:
   en: Measuring the loudness … Until then it sounds as recorded.
   de: Lautstärke wird gemessen … Bis dahin klingt es wie aufgenommen.
+even_held_back:
+  en: A loud moment in it keeps this quieter than the others.
+  de: Eine laute Stelle darin lässt dies leiser als das andere bleiben.
 quieter_during_speech:
   en: Quieter during speech
   de: Leiser beim Sprechen
 quieter_hint:
-  en: Lowers this while a clip, overlay or comment is heard speaking. Other loud noises count as well.
-  de: Senkt dies ab, solange ein Clip, Overlay oder Kommentar spricht. Auch andere laute Geräusche zählen.
+  en: Lowers this while a clip, an overlay or a spoken comment is heard speaking, not for other sounds. Loud noises in those count as well.
+  de: Senkt dies ab, solange ein Clip, ein Overlay oder ein gesprochener Kommentar spricht, nicht für andere Töne. Auch laute Geräusche darin zählen.
 quieter_measuring:
   en: Listening for speech … Until then it is lowered only where that is known.
   de: Sprache wird gesucht … Bis dahin wird nur abgesenkt, wo sie schon bekannt ist.
@@ -136,6 +139,9 @@ percent:
 reduce_noise:
   en: Reduce noise
   de: Rauschen verringern
+noise_hint:
+  en: For speech and scenes. Not for music, whose bass would be taken for hum.
+  de: Für Sprache und Szenen. Nicht für Musik, deren Bässe als Brummen gelten würden.
 noise_off:
   en: "Off"
   de: Aus
@@ -220,6 +226,9 @@ error_dialog:
 error_sound:
   en: "The sound of \"%{file}\" cannot be read. Check that its drive is still connected, then try again."
   de: "Der Ton von „%{file}“ kann nicht gelesen werden. Prüfe, ob das Laufwerk noch verbunden ist, und versuch es erneut."
+error_loudness:
+  en: "The loudness of \"%{file}\" cannot be measured. Check that the file is still there and plays, or switch off \"Even out loudness\" and \"Quieter during speech\" where it is used, then try again."
+  de: "Die Lautstärke von „%{file}“ kann nicht gemessen werden. Prüfe, ob die Datei noch da ist und abspielt, oder schalte „Lautstärke angleichen“ und „Leiser beim Sprechen“ dort aus, wo sie verwendet wird, und versuch es erneut."
 error_no_sound:
   en: There is no sound output. The film plays without sound.
   de: Es gibt keine Tonausgabe. Der Film läuft ohne Ton.
@@ -391,6 +400,9 @@ error_no_clip:
 export_film:
   en: Export film
   de: Film exportieren
+export_measuring:
+  en: Measuring the loudness …
+  de: Lautstärke wird gemessen …
 exporting:
   en: "Exporting \"%{file}\" …"
   de: "„%{file}“ wird exportiert …"

@@ -69,6 +69,8 @@ pub struct ExportBar {
     cancel: Arc<AtomicBool>,
     /// The finished share, as the bits of an `f32`.
     share: Arc<AtomicU32>,
+    /// Set while it waits for a loudness.
+    measuring: Arc<AtomicBool>,
     worker: Option<JoinHandle<Result<(), ExportError>>>,
 }
 
@@ -79,6 +81,7 @@ impl ExportBar {
     pub fn start(job: ExportJob, target: PathBuf, cx: &mut Context<Self>) -> Self {
         let cancel = Arc::new(AtomicBool::new(false));
         let share = Arc::new(AtomicU32::new(0));
+        let measuring = job.measuring();
         let worker = std::thread::spawn({
             let (cancel, share) = (cancel.clone(), share.clone());
             move || {
@@ -113,6 +116,7 @@ impl ExportBar {
             state: State::Running,
             cancel,
             share,
+            measuring,
             worker: Some(worker),
         }
     }
@@ -188,7 +192,11 @@ impl Render for ExportBar {
                                 .value(share * 100.0),
                         ),
                     )
-                    .child(t!("percent", number = percent).into_owned())
+                    // Nothing moves while a loudness is measured.
+                    .child(match self.measuring.load(Ordering::Relaxed) {
+                        true => t!("export_measuring").into_owned(),
+                        false => t!("percent", number = percent).into_owned(),
+                    })
                     .child(
                         Button::new("cancel-export")
                             .small()

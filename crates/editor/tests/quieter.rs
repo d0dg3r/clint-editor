@@ -500,3 +500,24 @@ fn an_export_waits_for_the_measurement_and_sounds_like_the_preview() {
     }
     assert!(db(&preview, 10.0) < db(&preview, 2.0) - 9.0);
 }
+
+#[test]
+fn faint_noise_and_speech_that_only_evening_makes_loud_do_not_lower_the_sound() {
+    // Judged as recorded, with the volume: neither is loud enough to be speech.
+    for (name, expression) in [
+        ("noise", "0.017*(2*random(0)-1)".to_owned()),
+        ("faint", speech(0.008, &[(4.0, 7.0)])),
+    ] {
+        let dir = common::folder(&format!("quieter_evened_{name}"));
+        let (mut editor, music) = film(&dir, 16, &expression);
+        let clip = editor.layout().clips[0].id;
+        set(&mut editor, Item::Clip(clip), |levels| levels.even = true);
+        quieter(&mut editor, music);
+
+        let part = part_of(&mut editor, music);
+
+        for at in [1.0, 5.0, 6.0, 12.0] {
+            assert_db(&part, at, 0.0);
+        }
+    }
+}
