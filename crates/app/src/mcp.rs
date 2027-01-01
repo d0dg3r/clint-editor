@@ -4,7 +4,7 @@
 //! person accepts it in the window.
 
 use crate::mcp_change::{self, ChangeRequest};
-use editor::{ClipKind, Edit, Editor, Layout};
+use editor::{ClipKind, Edit, Editor, Layout, ShownPart};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -336,6 +336,9 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "title": title,
                 "start_ms": millis(clip.start),
                 "length_ms": millis(clip.length),
+                // What `set_shown_part` changes; a title card has none.
+                "part": clip.source().map(|_| shares(clip.shown)),
+                "rotation_degrees": clip.source().map(|_| u32::from(clip.rotation) * 90),
             })
         }).collect::<Vec<_>>(),
         "sounds": layout.sounds.iter().map(|sound| {
@@ -377,6 +380,12 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             }))
         }).collect::<Vec<_>>(),
     })
+}
+
+/// A shown part as the numbers an agent gives for it. The editor keeps four decimals.
+fn shares(part: ShownPart) -> [f64; 4] {
+    part.fractions()
+        .map(|share| (f64::from(share) * 10_000.0).round() / 10_000.0)
 }
 
 fn millis(time: Duration) -> u64 {
@@ -750,6 +759,42 @@ mod windows_user {
 mod tests {
     use super::*;
     use editor::{Edit, Item, TitleCard, Transition, TransitionKind};
+
+    fn asked_for(editor: &mut Editor, request: serde_json::Value) -> (Edit, String) {
+        let request: ChangeRequest = serde_json::from_value(request).unwrap();
+        mcp_change::asked(&request, editor, Duration::ZERO).unwrap()
+    }
+
+    /// What can be asked for is in what is read, and is named to the person.
+    #[test]
+    fn the_shown_part_of_a_clip_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let clip = editor.layout().clips[0].id;
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["clips"][0]["part"], json!([0.0, 0.0, 1.0, 1.0]));
+
+        let (edit, consent) = asked_for(
+            &mut editor,
+            json!({"kind": "set_shown_part", "clip": clip.number(), "part": [0.1, 0.2, 0.5, 0.4]}),
+        );
+
+        // Nothing happens before the person accepts.
+        assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
+        assert_eq!(consent, t!("mcp_want_shown_part"));
+        editor.apply(edit).unwrap();
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["clips"][0]["part"], json!([0.1, 0.2, 0.5, 0.4]));
+
+        let back = json!({"kind": "set_shown_part", "clip": clip.number()});
+        let (edit, consent) = asked_for(&mut editor, back);
+        assert_eq!(consent, t!("mcp_want_whole_picture"));
+        editor.apply(edit).unwrap();
+        assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
+    }
 
     const REFERENCE: &str = "borders_black.png";
 

@@ -4,6 +4,7 @@ use crate::anchor::{Anchor, Split};
 use crate::framing::fills;
 use crate::look::Look;
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
+use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
 use crate::text::TextStyle;
@@ -73,6 +74,8 @@ struct Clip {
     /// Quarter turns clockwise, 0 to 3.
     #[serde(default, skip_serializing_if = "is_default")]
     rotation: u8,
+    #[serde(default, skip_serializing_if = "is_default")]
+    shown: ShownPart,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
     #[serde(default)]
@@ -281,6 +284,8 @@ pub struct PlacedClip {
     pub borders: Borders,
     /// Quarter turns clockwise, 0 to 3.
     pub rotation: u8,
+    /// The part of the picture that the film shows. A title card is always shown whole.
+    pub shown: ShownPart,
     pub look: Look,
     /// How fast a video plays.
     pub speed: Speed,
@@ -414,8 +419,9 @@ impl Layout {
             shape = shape.turned();
         }
         let (width, height) = ratio.parts();
+        let [_, _, part_width, part_height] = clip.shown.turned(clip.rotation);
         !fills(
-            shape.width as f32 / shape.height as f32,
+            shape.width as f32 * part_width / (shape.height as f32 * part_height),
             width as f32 / height as f32,
         )
     }
@@ -456,6 +462,7 @@ impl Project {
             shape: None,
             borders: Borders::default(),
             rotation: 0,
+            shown: ShownPart::default(),
             levels: Levels::default(),
             look: Look::default(),
             speed: Speed::default(),
@@ -996,6 +1003,15 @@ impl Project {
         Some(())
     }
 
+    /// `None` if there is no video or photo with this name: a title card is shown whole.
+    pub(crate) fn set_shown_part(&mut self, id: ClipId, part: ShownPart) -> Option<()> {
+        let index = self.index_of(id)?;
+        let clip = &mut self.main_track[index];
+        clip.kind.source()?;
+        clip.shown = part.checked();
+        Some(())
+    }
+
     /// How a clip looks, to change it. `None` if there is no such clip.
     pub(crate) fn look_mut(&mut self, id: ClipId) -> Option<&mut Look> {
         let index = self.index_of(id)?;
@@ -1049,6 +1065,7 @@ impl Project {
                 shape: clip.shape,
                 borders: clip.borders,
                 rotation: clip.rotation % 4,
+                shown: clip.shown.checked(),
                 levels: clip.levels.within(length),
                 look: clip.look,
                 speed: clip.speed,

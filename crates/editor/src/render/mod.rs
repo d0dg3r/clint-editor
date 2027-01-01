@@ -81,12 +81,17 @@ struct Layer {
     hdr: u32,
     /// For HDR: turns the two bytes of a sample into its value in 10 bits.
     ten_bit: f32,
+    /// Left, top, width and height of the part of the picture drawn into `rect`.
+    part: [f32; 4],
 }
 
 /// The picture of a clip and how it is to be drawn.
 pub(crate) struct Source<'a> {
     pub(crate) frame: &'a Frame,
     pub(crate) orientation: Orientation,
+    /// Left, top, width and height of the part that is shown, as fractions of the picture
+    /// turned by `orientation`. It is placed as a picture of its shape would be.
+    pub(crate) part: [f32; 4],
     /// What is seen where the picture does not fill the film.
     pub(crate) borders: Borders,
     /// Changes the picture and its blurred copy only, not the background or the texts.
@@ -336,6 +341,7 @@ impl Gpu {
             let Source {
                 frame,
                 orientation,
+                part,
                 borders,
                 look,
                 number,
@@ -344,12 +350,12 @@ impl Gpu {
             if !self.fits(width, height) {
                 return Err(RenderError::UnsupportedSize);
             }
-            let shape = shape(frame, orientation);
+            let shape = shape(frame, orientation) * part[2] / part[3];
             let filled = fills(shape, size.width as f32 / size.height as f32);
             let cover = filled || borders == Borders::Crop;
             let draw = |cover| {
                 let rect = place(shape, cover, size);
-                self.layer(frame, orientation, rect, look, number, size, None)
+                self.layer(frame, orientation, part, rect, look, number, size, None)
             };
             layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
@@ -393,6 +399,7 @@ impl Gpu {
                 Ok(self.layer(
                     overlay.frame,
                     overlay.orientation,
+                    WHOLE,
                     overlay.rect,
                     Look::default(),
                     0,
@@ -436,7 +443,8 @@ impl Gpu {
         }
     }
 
-    /// Uploads a frame and describes how to draw it into `rect`, fractions of the film.
+    /// Uploads a frame and describes how to draw its `part` into `rect`, fractions of the
+    /// film.
     /// `overlay` is the opacity of an overlay, which also shows through where it is
     /// transparent; the picture of a clip does not.
     #[allow(clippy::too_many_arguments)]
@@ -444,6 +452,7 @@ impl Gpu {
         &self,
         frame: &Frame,
         orientation: Orientation,
+        part: [f32; 4],
         rect: [f32; 4],
         look: Look,
         number: u64,
@@ -502,6 +511,7 @@ impl Gpu {
             alpha: (overlay.is_some() && frame.has_alpha()).into(),
             hdr,
             ten_bit: frame.ten_bit_factor(),
+            part,
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         // Not every picture has a third and fourth plane; the shader ignores those then.
@@ -713,6 +723,9 @@ fn effect_number(effect: Option<Effect>) -> u32 {
     }
 }
 
+/// All of a picture.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
 /// The width of a picture per height, as it is meant to be seen.
 fn shape(frame: &Frame, orientation: Orientation) -> f32 {
     let (width, height) = frame.size();
@@ -722,6 +735,16 @@ fn shape(frame: &Frame, orientation: Orientation) -> f32 {
     } else {
         shape
     }
+}
+
+/// Where a whole picture of this size lies in a film without blurred or cut borders.
+pub(crate) fn whole(picture: Size, film: Size) -> [f32; 4] {
+    let shape = picture.width as f32 / picture.height as f32;
+    place(
+        shape,
+        fills(shape, film.width as f32 / film.height as f32),
+        film,
+    )
 }
 
 /// Where a picture of this shape lies in the middle of the film: as large as it can be

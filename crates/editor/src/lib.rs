@@ -25,6 +25,7 @@ mod recordings;
 mod render;
 mod run;
 mod saver;
+mod shown_part;
 mod snap;
 mod sounds;
 mod speed;
@@ -60,6 +61,7 @@ pub use recent::RecentProject;
 pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
+pub use shown_part::ShownPart;
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
 pub use text::TextStyle;
@@ -192,6 +194,9 @@ pub enum Edit {
     SetBorders { clip: ClipId, borders: Borders },
     /// Turns a video or photo by a quarter clockwise.
     Rotate { clip: ClipId },
+    /// Lets a video or photo show only a part of its picture, or all of it again with
+    /// [`ShownPart::WHOLE`].
+    SetShownPart { clip: ClipId, part: ShownPart },
     /// Lets a video play slower or faster. What is trimmed stays as it is.
     SetSpeed { clip: ClipId, speed: Speed },
     /// Chooses how a clip changes into the next one, or takes that away with `None`. The
@@ -487,6 +492,25 @@ impl Editor {
         }
     }
 
+    /// Where the whole picture of a video or photo lies in the film's picture while its
+    /// shown part is chosen, see `Film::choosing_part`: left, top, width and height as
+    /// fractions. `None` for a title card and for a file that cannot be read.
+    pub fn whole_picture_area(&mut self, clip: ClipId) -> Option<[f32; 4]> {
+        let layout = self.project.layout();
+        let clip = layout.clip(clip)?;
+        let source = clip.source()?;
+        // Older projects did not note it.
+        let shape = match clip.shape {
+            Some(shape) => shape,
+            None => self.import(&source.to_owned()).ok()?.shape,
+        };
+        let shape = match clip.rotation % 2 {
+            0 => shape,
+            _ => shape.turned(),
+        };
+        Some(render::whole(shape, layout.aspect_ratio.size(1080)))
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo(&self.project)
     }
@@ -547,6 +571,12 @@ impl Editor {
             }
             Edit::Rotate { clip } => {
                 self.project.rotate(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetShownPart { clip, part } => {
+                self.project
+                    .set_shown_part(clip, part)
+                    .ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::SetSpeed { clip, speed } => {

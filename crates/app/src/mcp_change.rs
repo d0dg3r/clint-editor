@@ -6,7 +6,7 @@ use crate::messages;
 use crate::transport::clock;
 use editor::{
     AspectRatio, Borders, ClipId, Corner, Edge, Edit, Editor, Effect, Item, Layout, Levels,
-    OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition,
+    OverlayId, Place, ShownPart, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition,
     TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
@@ -56,6 +56,10 @@ pub struct ChangeRequest {
     pub transition: Option<String>,
     pub style: Option<String>,
     pub background: Option<[u8; 3]>,
+    /// For `set_shown_part`: left, top, width and height of the part of the picture that
+    /// is shown, as shares from 0 to 1, before the clip is rotated. Left out, the whole
+    /// picture is shown again.
+    pub part: Option<[f32; 4]>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub opacity: Option<u32>,
@@ -313,6 +317,10 @@ pub fn edit_of(
         "rotate" => Ok(Edit::Rotate {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
         }),
+        "set_shown_part" => Ok(Edit::SetShownPart {
+            clip: clip_id(layout, need(request.clip, "clip")?)?,
+            part: request.part.map_or(ShownPart::WHOLE, ShownPart::new),
+        }),
         "set_speed" => Ok(Edit::SetSpeed {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             speed: speed(request.speed.as_deref().unwrap_or(""))?,
@@ -433,6 +441,10 @@ fn describe(edit: &Edit, layout: &Layout) -> String {
         Edit::SetAspectRatio(_) => t!("mcp_want_aspect"),
         Edit::SetBorders { .. } => t!("mcp_want_borders"),
         Edit::Rotate { .. } => t!("mcp_want_rotate"),
+        Edit::SetShownPart { part, .. } if *part == ShownPart::WHOLE => {
+            t!("mcp_want_whole_picture")
+        }
+        Edit::SetShownPart { .. } => t!("mcp_want_shown_part"),
         Edit::SetSpeed { .. } => t!("mcp_want_speed"),
         Edit::SetTransition { .. } | Edit::SetTransitionKind { .. } => t!("mcp_want_transition"),
         Edit::PinSound { pinned: true, .. } => t!("mcp_want_pin"),

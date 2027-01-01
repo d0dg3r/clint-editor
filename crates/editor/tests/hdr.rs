@@ -4,7 +4,7 @@ mod common;
 
 use common::hdr::{Curve, FFV1_10, Light, shown, video, video_through};
 use common::{BLUE, assert_colour, colour_at, ms};
-use editor::{Decoding, Edit, Editor, Item, Look, Overlay, Picture, Place, Size};
+use editor::{Decoding, Edit, Editor, Item, Look, Overlay, Picture, Place, ShownPart, Size};
 use std::path::Path;
 use std::time::Duration;
 
@@ -239,7 +239,14 @@ fn thumbnails_and_effect_previews_show_the_same_colours() {
     let picture = Editor::new()
         .unwrap()
         .thumbnails()
-        .picture(&file, Duration::ZERO, 0, Look::default(), PREVIEW)
+        .picture(
+            &file,
+            Duration::ZERO,
+            0,
+            ShownPart::WHOLE,
+            Look::default(),
+            PREVIEW,
+        )
         .unwrap();
 
     assert_patches(&picture, 2, "thumbnail");
