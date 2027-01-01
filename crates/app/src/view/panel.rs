@@ -66,9 +66,11 @@ impl MainView {
                 )
                 .child(section.body)
         });
+        // Each selection has its own place to scroll to, so that it starts at its heading.
+        let shown = SharedString::from(format!("panel {:?}", self.selection.single()));
         Some(
             div()
-                .id("panel")
+                .id(shown)
                 .w(px(280.))
                 .flex_none()
                 .min_h_0()
