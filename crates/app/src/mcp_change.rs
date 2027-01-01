@@ -6,8 +6,8 @@ use crate::transport::clock;
 use crate::{mcp_allowed, mcp_question, messages};
 use editor::{
     Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
-    Effect, Item, Layout, Levels, Movement, Outcome, OverlayId, Place, ShownPart, SoundId, Speed,
-    Text, TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    Effect, Item, Layout, Movement, Outcome, OverlayId, Place, ShownPart, SoundId, Speed, Text,
+    TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -46,6 +46,9 @@ pub struct ChangeRequest {
     pub index: Option<usize>,
     pub pinned: Option<bool>,
     pub volume: Option<u32>,
+    /// For `set_levels` of a clip or sound and for `even_loudness`, which means every video:
+    /// bring it to the same loudness as the others, or leave it as it was recorded.
+    pub even_loudness: Option<bool>,
     pub effect: Option<String>,
     pub brightness: Option<i8>,
     pub contrast: Option<i8>,
@@ -331,14 +334,20 @@ fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Resu
                 Item::Sound(id) => layout.sound(id).map(|sound| sound.levels),
                 _ => None,
             };
-            Ok(Edit::SetLevels {
-                item,
-                levels: Levels {
-                    volume: need(request.volume, "volume")?,
-                    ..current.unwrap_or_default()
-                },
-            })
+            let mut levels = current.unwrap_or_default();
+            if let Some(even) = request.even_loudness {
+                levels.even = even;
+            }
+            levels.volume = match request.volume {
+                Some(volume) => volume,
+                None if request.even_loudness.is_some() => levels.volume,
+                None => need(None, "volume")?,
+            };
+            Ok(Edit::SetLevels { item, levels })
         }
+        "even_loudness" => Ok(Edit::EvenLoudness {
+            on: need(request.even_loudness, "even_loudness")?,
+        }),
         "set_effect" => Ok(Edit::SetEffect {
             clip: clip_id(layout, need(request.clip, "clip")?)?,
             effect: match request.effect.as_deref() {
@@ -510,7 +519,8 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "copy" => &["item", "id", "items", "at_ms"],
         "duplicate" => &["clip", "items"],
         "move_clip" => &["clip", "items", "index"],
-        "set_levels" => &["item", "id", "volume"],
+        "set_levels" => &["item", "id", "volume", "even_loudness"],
+        "even_loudness" => &["even_loudness"],
         "set_effect" => &["clip", "effect"],
         "set_adjustments" => &["clip", "brightness", "contrast", "saturation"],
         "set_length" => &["clip", "length_ms"],

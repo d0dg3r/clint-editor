@@ -227,6 +227,8 @@ impl PlacedOverlay {
             volume: self.settings.volume,
             fade_in: self.settings.fade_in,
             fade_out: self.settings.fade_out,
+            // Only clips and sounds are brought to one loudness.
+            even: false,
         })
     }
 

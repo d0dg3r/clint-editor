@@ -27,6 +27,9 @@ pub struct Levels {
     /// How long it takes to silence again, up to where it is last heard.
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
+    /// Brought to the same loudness as everything else that is, before `volume` applies.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub even: bool,
 }
 
 impl Default for Levels {
@@ -35,6 +38,7 @@ impl Default for Levels {
             volume: 100,
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
+            even: false,
         }
     }
 }
@@ -51,6 +55,7 @@ impl Levels {
             volume: self.volume.min(LOUDEST),
             fade_in: whole(self.fade_in),
             fade_out: whole(self.fade_out),
+            even: self.even,
         }
     }
 }

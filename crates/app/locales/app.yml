@@ -61,6 +61,18 @@ pin_hint:
 pin_past_end:
   en: This sound starts after the end of the film, where there is no clip.
   de: Dieser Ton beginnt nach dem Filmende, wo es keinen Clip gibt.
+even_loudness:
+  en: Even out loudness
+  de: Lautstärke angleichen
+even_all_clips:
+  en: Even out loudness of all clips
+  de: Lautstärke aller Clips angleichen
+even_hint:
+  en: Makes this about as loud as everything else that is evened. The volume still applies on top.
+  de: Macht dies etwa so laut wie alles andere Angeglichene. Die Lautstärke wirkt zusätzlich.
+even_measuring:
+  en: Measuring the loudness … Until then it sounds as recorded.
+  de: Lautstärke wird gemessen … Bis dahin klingt es wie aufgenommen.
 volume:
   en: Volume
   de: Lautstärke
@@ -868,6 +880,18 @@ mcp_size:
 mcp_place:
   en: "Position"
   de: "Position"
+mcp_on_value:
+  en: "on"
+  de: "ein"
+mcp_off_value:
+  en: "off"
+  de: "aus"
+mcp_want_even_all:
+  en: "Even out the loudness of all clips."
+  de: "Die Lautstärke aller Clips angleichen."
+mcp_want_uneven_all:
+  en: "Leave the loudness of all clips as recorded."
+  de: "Die Lautstärke aller Clips wie aufgenommen lassen."
 mcp_percent:
   en: "%{number} %"
   de: "%{number} %"
@@ -887,8 +911,8 @@ mcp_tool_read_project:
   en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
   de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes. `even_loudness` with `even_loudness` (true or false) brings all videos to the same loudness or leaves them as recorded; `set_levels` takes `even_loudness` for one clip or sound.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert. `even_loudness` mit `even_loudness` (true oder false) bringt alle Videos auf gleiche Lautstärke oder lässt sie wie aufgenommen; `set_levels` nimmt `even_loudness` für einen Clip oder Ton.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
