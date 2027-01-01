@@ -452,7 +452,11 @@ fn an_export_waits_for_the_measurement_and_sounds_like_the_preview() {
     // Without waiting.
     let target = dir.join("film.mp4");
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    editor.export(&target).run(&cancel, |_| {}).unwrap();
+    editor
+        .export(&target)
+        .with_ffmpeg(common::tool("ffmpeg").get_program())
+        .run(&cancel, |_| {})
+        .unwrap();
 
     let decoded = common::tool("ffmpeg")
         .arg("-i")

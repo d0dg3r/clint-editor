@@ -306,7 +306,11 @@ fn an_export_waits_for_the_measurement() {
     // Without waiting.
     let film = dir.join("film.mp4");
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    editor.export(&film).run(&cancel, |_| {}).unwrap();
+    editor
+        .export(&film)
+        .with_ffmpeg(common::tool("ffmpeg").get_program())
+        .run(&cancel, |_| {})
+        .unwrap();
 
     let decoded = common::tool("ffmpeg")
         .arg("-i")
@@ -615,7 +619,10 @@ fn an_export_that_cannot_measure_says_so() {
     std::fs::write(&sound, b"no sound any more").unwrap();
 
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    let result = editor.export(dir.join("film.mp4")).run(&cancel, |_| {});
+    let result = editor
+        .export(dir.join("film.mp4"))
+        .with_ffmpeg(common::tool("ffmpeg").get_program())
+        .run(&cancel, |_| {});
 
     assert_eq!(result, Err(ExportError::Loudness { path: sound }));
 }
