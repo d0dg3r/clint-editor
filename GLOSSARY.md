@@ -57,7 +57,7 @@ A video or image that lies above the main track, for example picture-in-picture 
 _Avoid_: PiP, second video track
 
 **Text**:
-Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well. One of them can lend its look to all the others from speech; the project keeps that look for those recognised later.
+Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well; those whose speech is trimmed away are not seen until it is trimmed out again. One of them can lend its look to all the others from speech; the project keeps that look for those recognised later.
 _Avoid_: Caption, subtitle
 
 **Sound**:
@@ -69,7 +69,7 @@ How a text, or the words of a title card, appear: it rises, is typed or pops up.
 _Avoid_: Effect (which changes the picture of a clip), motion
 
 **Even out loudness**:
-A switch of a video or sound: it is heard about as loud as everything else that has the switch, measured over the part of the recording that is used. The volume applies on top. A very faint recording stays as it is. German: "Lautstärke angleichen".
+A switch of a video or sound: it is heard about as loud as everything else that has the switch, measured over the part of the recording that is used; the two halves of a split stay as loud as they were together. The volume applies on top. A very faint recording and a steady sound such as noise are not made louder. German: "Lautstärke angleichen".
 _Avoid_: Normalize, auto volume
 
 **Quieter during speech**:
