@@ -68,7 +68,7 @@ pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
 pub use shown_part::ShownPart;
-pub use sounds::{LOUDEST, Levels, PlacedSound};
+pub use sounds::{LOUDEST, Levels, NoiseReduction, PlacedSound};
 pub use speed::Speed;
 pub use text::{Background, Colours, FontSample, FontSamples, TextFont, TextStyle};
 pub use texts::{PlacedText, TEXT_SCALE, Text};

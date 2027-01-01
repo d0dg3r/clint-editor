@@ -204,6 +204,10 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 };
                 changes.push(value(t!("even_loudness"), said));
             }
+            if now.noise != levels.noise {
+                let said = messages::noise_name(levels.noise);
+                changes.push(value(t!("reduce_noise"), said));
+            }
             with(change(item_at(before, *item)), changes)
         }
         Edit::EvenLoudness { on: true } => t!("mcp_want_even_all"),

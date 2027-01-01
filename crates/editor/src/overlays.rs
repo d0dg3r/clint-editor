@@ -6,7 +6,7 @@
 
 use crate::anchor::{Anchor, with_copies};
 use crate::project::{ClipId, Layout, OverlayId, Project, SHOWN_LENGTH, microsecond, microseconds};
-use crate::sounds::LOUDEST;
+use crate::sounds::{LOUDEST, NoiseReduction};
 use crate::texts::faded;
 use crate::{AspectRatio, Levels, Size};
 use serde::{Deserialize, Serialize};
@@ -227,6 +227,8 @@ impl PlacedOverlay {
             volume: self.settings.volume,
             fade_in: self.settings.fade_in,
             fade_out: self.settings.fade_out,
+            // Only clips and sounds offer it.
+            noise: NoiseReduction::Off,
             // Only clips and sounds are brought to one loudness.
             even: false,
         })

@@ -104,6 +104,7 @@ fn a_copy_has_the_settings_of_its_clip() {
         fade_in: ms(100),
         fade_out: ms(200),
         even: true,
+        ..Levels::default()
     };
     for edit in [
         Edit::Trim {

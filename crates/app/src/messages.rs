@@ -184,6 +184,14 @@ pub fn transition_name(kind: TransitionKind) -> String {
 }
 
 /// What it is called.
+pub fn noise_name(noise: editor::NoiseReduction) -> std::borrow::Cow<'static, str> {
+    match noise {
+        editor::NoiseReduction::Off => t!("noise_off"),
+        editor::NoiseReduction::Light => t!("noise_light"),
+        editor::NoiseReduction::Strong => t!("noise_strong"),
+    }
+}
+
 pub fn effect_name(effect: Option<Effect>) -> String {
     match effect {
         None => t!("effect_none"),

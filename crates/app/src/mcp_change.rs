@@ -6,8 +6,8 @@ use crate::transport::clock;
 use crate::{mcp_allowed, mcp_question, messages};
 use editor::{
     Animation, AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor,
-    Effect, Item, Layout, Movement, Outcome, OverlayId, Place, ShownPart, SoundId, Speed, Text,
-    TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
+    Effect, Item, Layout, Movement, NoiseReduction, Outcome, OverlayId, Place, ShownPart, SoundId,
+    Speed, Text, TextFont, TextId, TextStyle, TitleCard, Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -46,6 +46,9 @@ pub struct ChangeRequest {
     pub index: Option<usize>,
     pub pinned: Option<bool>,
     pub volume: Option<u32>,
+    /// For `set_levels`: how much steady noise is taken out of the recording of a clip or
+    /// sound: `off`, `light` or `strong`.
+    pub noise: Option<String>,
     /// For `set_levels` of a clip or sound and for `even_loudness`, which means every video:
     /// bring it to the same loudness as the others, or leave it as it was recorded.
     pub even_loudness: Option<bool>,
@@ -341,9 +344,14 @@ fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Resu
             if let Some(even) = request.even_loudness {
                 levels.even = even;
             }
+            if let Some(name) = request.noise.as_deref() {
+                levels.noise = noise(name)?;
+            }
+            // Left out, the volume stays if something else of the levels is asked for.
+            let other = request.even_loudness.is_some() || request.noise.is_some();
             levels.volume = match request.volume {
                 Some(volume) => volume,
-                None if request.even_loudness.is_some() => levels.volume,
+                None if other => levels.volume,
                 None => need(None, "volume")?,
             };
             Ok(Edit::SetLevels { item, levels })
@@ -523,7 +531,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "copy" => &["item", "id", "items", "at_ms"],
         "duplicate" => &["clip", "items"],
         "move_clip" => &["clip", "items", "index"],
-        "set_levels" => &["item", "id", "volume", "even_loudness"],
+        "set_levels" => &["item", "id", "volume", "even_loudness", "noise"],
         "even_loudness" => &["even_loudness"],
         "set_effect" => &["clip", "effect"],
         "set_adjustments" => &["clip", "brightness", "contrast", "saturation"],
@@ -765,6 +773,10 @@ fn named<T: DeserializeOwned>(name: &str, unknown: Cow<'_, str>) -> Result<T, St
 
 fn animation(name: &str) -> Result<Animation, String> {
     named(name, t!("mcp_unknown_animation"))
+}
+
+fn noise(name: &str) -> Result<NoiseReduction, String> {
+    named(name, t!("mcp_unknown_noise"))
 }
 
 fn effect(name: &str) -> Result<Effect, String> {
