@@ -485,14 +485,11 @@ fn undo_and_redo_restore_it_and_a_saved_project_keeps_it() {
     assert_eq!(whole(&again), light);
 
     // As version 5 wrote it: without the field.
-    let older = text
-        .replace(r#""version": 6"#, r#""version": 5"#)
-        .lines()
-        .filter(|line| !line.contains("\"noise\""))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace("},\n      }", "}\n      }");
-    let older = older.replace(",\n      }", "\n      }");
+    let mut older: serde_json::Value = serde_json::from_str(&text).unwrap();
+    older["version"] = 5.into();
+    let levels = older["sounds"][0]["levels"].as_object_mut().unwrap();
+    assert!(levels.remove("noise").is_some());
+    let older = older.to_string();
     std::fs::write(&project, older).unwrap();
     again.open(&project).unwrap();
     assert_eq!(chosen(&again), NoiseReduction::Off);

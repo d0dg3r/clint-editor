@@ -670,6 +670,15 @@ impl Project {
             .retain(|sound| sound.pin.is_none_or(|pin| pin.clip() != clip));
     }
 
+    /// Switches "even out loudness" for every video; only videos bring sound along.
+    pub(crate) fn even_loudness(&mut self, on: bool) {
+        for clip in &mut self.main_track {
+            if matches!(clip.kind, ClipKind::Video { .. }) {
+                clip.levels.even = on;
+            }
+        }
+    }
+
     pub(crate) fn clip_levels_mut(&mut self, id: ClipId) -> Option<&mut Levels> {
         let index = self.index_of(id)?;
         Some(&mut self.main_track[index].levels)

@@ -42,7 +42,15 @@ pub struct Levels {
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
     /// Taken out of the recording itself, before anything else is done to its sound.
+    #[serde(skip_serializing_if = "is_off")]
     pub noise: NoiseReduction,
+    /// Brought to the same loudness as everything else that is, before `volume` applies.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub even: bool,
+}
+
+fn is_off(noise: &NoiseReduction) -> bool {
+    *noise == NoiseReduction::Off
 }
 
 impl Default for Levels {
@@ -52,6 +60,7 @@ impl Default for Levels {
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
             noise: NoiseReduction::Off,
+            even: false,
         }
     }
 }
@@ -69,6 +78,7 @@ impl Levels {
             fade_in: whole(self.fade_in),
             fade_out: whole(self.fade_out),
             noise: self.noise,
+            even: self.even,
         }
     }
 }

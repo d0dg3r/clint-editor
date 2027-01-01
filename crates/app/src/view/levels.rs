@@ -8,8 +8,11 @@ use super::strip::seconds;
 use crate::messages::noise_name;
 use editor::{Edit, Editor, Item, LOUDEST, Levels, NoiseReduction};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use gpui_kit::component::switch::Switch;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _};
 use gpui_kit::*;
 use rust_i18n::t;
+use std::path::Path;
 use std::time::Duration;
 
 /// The longest fade the sliders offer, in seconds.
@@ -170,14 +173,47 @@ impl MainView {
         }
     }
 
-    /// The sections of the panel that set how the selection sounds.
+    /// The switch that evens the loudness of a clip or sound, with what is heard while
+    /// that is not known yet.
+    fn even_switch(
+        &self,
+        item: Item,
+        source: &Path,
+        levels: Levels,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let measuring = levels.even
+            && (self.measuring.as_ref()).is_some_and(|measuring| measuring.is_measuring(source));
+        let hint = match measuring {
+            true => t!("even_measuring"),
+            false => t!("even_hint"),
+        };
+        let switch = Switch::new("even-loudness")
+            .label(t!("even_loudness").into_owned())
+            .checked(levels.even)
+            .disabled(self.busy)
+            .on_click(cx.listener(move |this, &even, window, cx| {
+                let levels = Levels { even, ..levels };
+                this.apply(Edit::SetLevels { item, levels }, window, cx);
+            }));
+        div().flex().flex_col().gap_2().child(switch).child(
+            div()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child(hint.into_owned()),
+        )
+    }
+
+    /// The sections of the panel that set how loud the selection is.
     pub(super) fn level_sections(
         &self,
         item: Item,
+        source: &Path,
         levels: Levels,
         cx: &mut Context<Self>,
     ) -> Vec<Section> {
         let noise = self.noise_section(item, levels, cx);
+        let mut even = Some(self.even_switch(item, source, levels, cx));
         ALL.into_iter()
             .map(|level| {
                 let (title, value) = match level {
@@ -197,6 +233,11 @@ impl MainView {
                         .gap_2()
                         .child(value)
                         .child(slider)
+                        // Below the volume, which applies on top of it.
+                        .children(match level {
+                            Level::Volume => even.take(),
+                            Level::FadeIn | Level::FadeOut => None,
+                        })
                         .into_any_element(),
                 }
             })

@@ -44,6 +44,8 @@ struct Voice<'a> {
     /// The sample of the file as played at that speed that is heard at `from`.
     offset: u64,
     levels: Levels,
+    /// What brings it to the loudness of the other evened ones, before the volume.
+    even: f32,
     /// Over how many samples a clip blends with the one before and the one behind it,
     /// during the transitions.
     blend_in: u64,
@@ -60,7 +62,9 @@ impl Voice<'_> {
                 1.0
             }
         };
-        self.levels.volume as f32 / 100.0
+        // In this order: the evened loudness, then the person's volume and fades.
+        self.even
+            * (self.levels.volume as f32 / 100.0)
             * ramp(sample - self.from, sample_of(self.levels.fade_in))
             * ramp(self.to - sample, sample_of(self.levels.fade_out))
             * ramp(sample - self.from, self.blend_in)
@@ -70,6 +74,7 @@ impl Voice<'_> {
 
 fn voices(film: &Film) -> Vec<Voice<'_>> {
     let end = film.samples();
+    let even = |item| film.gains.get(&item).copied().unwrap_or(1.0);
     // How long a clip blends with the one behind it, in samples.
     let blend = |index: usize| {
         let clips = &film.layout.clips;
@@ -93,6 +98,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
                 speed: clip.speed,
                 offset: sample_of(clip.film_length(clip.content.start)),
                 levels: clip.levels,
+                even: even(Item::Clip(clip.id)),
                 blend_in: index.checked_sub(1).map_or(0, blend),
                 blend_out: blend(index),
             }),
@@ -106,6 +112,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
         speed: Speed::Normal,
         offset: sample_of(sound.content.start),
         levels: sound.levels,
+        even: even(Item::Sound(sound.id)),
         blend_in: 0,
         blend_out: 0,
     });
@@ -121,6 +128,7 @@ fn voices(film: &Film) -> Vec<Voice<'_>> {
             speed: Speed::Normal,
             offset: 0,
             levels,
+            even: 1.0,
             blend_in: 0,
             blend_out: 0,
         })

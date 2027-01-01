@@ -396,6 +396,9 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 list_look(&mut listed, card.style, card.colours, card.font);
             }
             // What `set_shown_part` changes; a title card has none.
+            if matches!(clip.kind, ClipKind::Video { .. }) {
+                listed["even_loudness"] = json!(clip.levels.even);
+            }
             if clip.source().is_some() {
                 listed["part"] = json!(shares(clip.shown));
                 listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
@@ -421,6 +424,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "id": sound.id.number(),
                 "source": path_text(&sound.source),
                 "clip": sound.clip.map(|clip| clip.number()),
+                "even_loudness": sound.levels.even,
                 "start_ms": millis(sound.start),
                 "length_ms": millis(sound.length),
                 "noise": sound.levels.noise,
@@ -1009,6 +1013,54 @@ mod tests {
 
         let levels = editor.layout().sounds[0].levels;
         assert_eq!((levels.volume, levels.fade_in.as_secs()), (40, 1));
+    }
+
+    #[test]
+    fn evening_out_loudness_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-even-{}.wav", std::process::id()));
+        std::fs::write(&file, crate::mcp_rules_tests::second_of_silence()).unwrap();
+        let added = editor.apply(Edit::AddSound {
+            path: file.clone(),
+            at: Duration::ZERO,
+        });
+        let Ok(Some(Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
+        let even = |editor: &Editor| editor.layout().sounds[0].levels.even;
+
+        let change = json!({
+            "kind": "set_levels", "item": "sound", "id": sound.number(), "even_loudness": true,
+        });
+        let ask = waiting(&mut editor, change);
+        assert!(
+            ask.consent.ends_with("Even out loudness: on."),
+            "{}",
+            ask.consent
+        );
+        assert!(!even(&editor), "changed before consent");
+        accept(&mut editor, &ask);
+        std::fs::remove_file(file).unwrap();
+
+        assert!(even(&editor));
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["sounds"][0]["even_loudness"], json!(true));
+        assert_eq!(editor.layout().sounds[0].levels.volume, 100);
+    }
+
+    #[test]
+    fn all_clips_are_evened_by_one_request() {
+        let mut editor = Editor::new().unwrap();
+        let picture = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference/borders_black.png");
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let request = json!({"kind": "even_loudness", "even_loudness": true});
+        let request = serde_json::from_value(request).unwrap();
+
+        // A photo has no sound: there is nothing to ask the person about.
+        let said = crate::mcp_change::asked(&request, &mut editor, Duration::ZERO);
+
+        assert_eq!(said.map(drop), Err(t!("mcp_change_nothing").into_owned()));
     }
 
     #[test]

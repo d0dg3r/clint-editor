@@ -229,6 +229,8 @@ impl PlacedOverlay {
             fade_out: self.settings.fade_out,
             // Only clips and sounds offer it.
             noise: NoiseReduction::Off,
+            // Only clips and sounds are brought to one loudness.
+            even: false,
         })
     }
 
