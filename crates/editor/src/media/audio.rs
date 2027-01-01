@@ -356,7 +356,14 @@ impl Audio {
                 0,
                 null_mut(),
             );
+            // A single channel is heard on both sides at its own level, as players do. The
+            // resampler takes it for a centre speaker and would turn it down by 3 dB.
+            let mono = input.nb_channels == 1;
             ff::av_channel_layout_uninit(&mut input);
+            let both_sides = [1.0_f64; CHANNELS];
+            if mono && made >= 0 && ff::swr_set_matrix(self.resampler, both_sides.as_ptr(), 1) < 0 {
+                return false;
+            }
             made >= 0 && ff::swr_init(self.resampler) >= 0
         }
     }

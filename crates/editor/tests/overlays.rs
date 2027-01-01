@@ -503,10 +503,10 @@ fn a_video_overlay_is_heard_with_its_volume_while_it_is_shown() {
 
     let [before, during, after] = loudness(&editor);
     assert_eq!((before, after), (0.0, 0.0));
-    // A tone of one channel at half of full scale, spread over two.
-    assert!((during - 0.354).abs() < 0.03, "{during}");
+    // A tone of one channel at half of full scale, heard at that on both.
+    assert!((during - 0.5).abs() < 0.03, "{during}");
 
     set(&mut editor, id, |o| o.volume = 50);
     let [_, half, _] = loudness(&editor);
-    assert!((half - 0.177).abs() < 0.02, "{half}");
+    assert!((half - 0.25).abs() < 0.02, "{half}");
 }

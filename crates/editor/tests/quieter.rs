@@ -11,9 +11,9 @@ const CHANNELS: usize = 2;
 const RATE: usize = 48_000;
 /// The window the level of the music is measured in, in seconds: 22 waves of the tone.
 const WINDOW: f64 = 0.05;
-/// The level of the tone the music is made of as it is heard: its peaks reach 0.2, and a
-/// mono file is split over both sides.
-const MUSIC: f64 = 0.2 * 0.5;
+/// The level of the tone the music is made of, as a mean over its waves: its peaks reach
+/// 0.2, and a mono file keeps its level on both sides.
+const MUSIC: f64 = 0.2 * std::f64::consts::FRAC_1_SQRT_2;
 
 fn music_file(path: &Path, seconds: u32) -> PathBuf {
     sound_file(path, seconds, "0.2*sin(2*PI*440*t)")
