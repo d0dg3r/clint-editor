@@ -6,7 +6,7 @@ use crate::look::Look;
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
-use crate::text::TextStyle;
+use crate::text::{Colours, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
@@ -158,6 +158,17 @@ pub struct TitleCard {
     /// Red, green, blue.
     #[serde(default)]
     pub background: [u8; 3],
+    /// Of the words, and of a box behind them.
+    #[serde(default)]
+    pub colours: Colours,
+}
+
+impl TitleCard {
+    /// Starts the words anew from a style: with its colours. The card keeps its own.
+    pub fn restyle(&mut self, style: TextStyle) {
+        self.style = style;
+        self.colours = Colours::default();
+    }
 }
 
 impl ClipKind {

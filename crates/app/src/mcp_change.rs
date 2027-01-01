@@ -5,9 +5,9 @@
 use crate::messages;
 use crate::transport::clock;
 use editor::{
-    AspectRatio, Borders, ClipId, Corner, Edge, Edit, Editor, Effect, Item, Layout, Levels,
-    OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard, Transition,
-    TransitionKind,
+    AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor, Effect, Item,
+    Layout, Levels, OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard,
+    Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
 use rust_i18n::t;
@@ -55,7 +55,13 @@ pub struct ChangeRequest {
     pub borders: Option<String>,
     pub transition: Option<String>,
     pub style: Option<String>,
+    /// Red, green, blue behind the words of a title card.
     pub background: Option<[u8; 3]>,
+    /// Red, green, blue of the words of a text or title card. A `style` in the same
+    /// request gives the style's own colours first.
+    pub text_colour: Option<[u8; 3]>,
+    /// The box behind those words: red, green, blue, or `none` for no box.
+    pub text_background: Option<TextBackground>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub opacity: Option<u32>,
@@ -66,6 +72,15 @@ pub struct ChangeRequest {
     pub position_x: Option<f32>,
     pub position_y: Option<f32>,
     pub corner: Option<String>,
+}
+
+/// A colour, or the word `none`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[schemars(crate = "rmcp::schemars")]
+#[serde(untagged)]
+pub enum TextBackground {
+    Colour([u8; 3]),
+    Named(String),
 }
 
 /// One thing in the film, such as `clip` 3.
@@ -120,7 +135,7 @@ pub fn edit_of(
         }),
         "insert_title_card" => Ok(Edit::InsertTitleCard {
             playhead: at(request)?,
-            card: title_card(request, TitleCard::default()),
+            card: title_card(request, TitleCard::default())?,
         }),
         "set_title_card" => {
             let clip = clip_id(layout, need(request.clip, "clip")?)?;
@@ -130,17 +145,21 @@ pub fn edit_of(
             };
             Ok(Edit::SetTitleCard {
                 clip,
-                card: title_card(request, current),
+                card: title_card(request, current)?,
             })
         }
-        "add_text" => Ok(Edit::AddText {
-            at: at(request)?,
-            text: Text {
+        "add_text" => {
+            let mut text = Text {
                 words: request.words.clone().unwrap_or_default(),
                 style: text_style(request.style.as_deref())?,
                 ..Text::default()
-            },
-        }),
+            };
+            colour(request, &mut text.colours)?;
+            Ok(Edit::AddText {
+                at: at(request)?,
+                text,
+            })
+        }
         "set_text" => {
             let id = text_id(layout, need(request.text, "text")?)?;
             let mut to = layout.text(id).ok_or_else(gone)?.text.clone();
@@ -148,8 +167,9 @@ pub fn edit_of(
                 to.words = words.clone();
             }
             if request.style.is_some() {
-                to.style = text_style(request.style.as_deref())?;
+                to.restyle(text_style(request.style.as_deref())?);
             }
+            colour(request, &mut to.colours)?;
             if let Some(length) = request.length_ms {
                 to.length = millis(length);
             }
@@ -463,7 +483,31 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: D
             .into_owned();
         }
     }
+    if let Some(sentence) = colour_consent(edit, layout) {
+        return sentence;
+    }
     describe(edit, layout)
+}
+
+/// The consent for a change that gives words other colours: it says that it does.
+fn colour_consent(edit: &Edit, layout: &Layout) -> Option<String> {
+    let sentence = match edit {
+        Edit::SetText { text, to } => {
+            let now = &layout.text(*text)?.text;
+            (now.colours != to.colours && now.words == to.words)
+                .then(|| t!("mcp_want_colour_text", words = to.words.clone()))
+        }
+        Edit::SetTitleCard { clip, card } => {
+            let editor::ClipKind::TitleCard(now) = &layout.clip(*clip)?.kind else {
+                return None;
+            };
+            let coloured = now.colours != card.colours || now.background != card.background;
+            (coloured && now.text == card.text)
+                .then(|| t!("mcp_want_colour_title_card", words = card.text.clone()))
+        }
+        _ => None,
+    };
+    sentence.map(|sentence| sentence.into_owned())
 }
 
 /// The consent for moving clips: it names where they go, `to` other clips being in front of
@@ -642,19 +686,34 @@ fn corner_of(name: &str) -> Result<Corner, String> {
     }
 }
 
-fn title_card(request: &ChangeRequest, mut card: TitleCard) -> TitleCard {
+fn title_card(request: &ChangeRequest, mut card: TitleCard) -> Result<TitleCard, String> {
     if let Some(words) = &request.words {
         card.text = words.clone();
     }
     if request.style.is_some()
         && let Ok(style) = text_style(request.style.as_deref())
     {
-        card.style = style;
+        card.restyle(style);
     }
     if let Some(background) = request.background {
         card.background = background;
     }
-    card
+    colour(request, &mut card.colours)?;
+    Ok(card)
+}
+
+/// Takes over the colours of the words that the request names.
+fn colour(request: &ChangeRequest, colours: &mut Colours) -> Result<(), String> {
+    if let Some(text) = request.text_colour {
+        colours.text = Some(text);
+    }
+    colours.background = match &request.text_background {
+        None => colours.background,
+        Some(TextBackground::Colour(colour)) => Some(Background::Colour(*colour)),
+        Some(TextBackground::Named(name)) if name == "none" => Some(Background::Without),
+        Some(TextBackground::Named(_)) => return Err(t!("mcp_unknown_background").into_owned()),
+    };
+    Ok(())
 }
 
 fn text_style(name: Option<&str>) -> Result<TextStyle, String> {
@@ -879,5 +938,53 @@ mod tests {
             let last = consent(at(9));
             assert!(last.contains("to the end of the film"), "{moved}: {last}");
         }
+    }
+
+    #[test]
+    fn colours_are_asked_for_on_a_text_and_on_a_title_card() {
+        let mut editor = film();
+        let layout = editor.layout();
+        let text = layout.texts[0].id.number();
+        let clip = layout.clips[0].id.number();
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": text, "style": "big",
+            "text_colour": [1, 2, 3], "text_background": [4, 5, 6],
+        }));
+        let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        assert!(consent.contains("Hello"), "{consent}");
+        assert_eq!(
+            consent,
+            t!("mcp_want_colour_text", words = "Hello").into_owned()
+        );
+        editor.apply(edit).unwrap();
+        let chosen = editor.layout().texts[0].text.colours;
+        assert_eq!(chosen.text, Some([1, 2, 3]));
+        assert_eq!(chosen.background, Some(Background::Colour([4, 5, 6])));
+
+        // Naming a style gives its own colours again.
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": text, "style": "big",
+        }));
+        let (edit, _) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        editor.apply(edit).unwrap();
+        assert_eq!(editor.layout().texts[0].text.colours, Default::default());
+
+        let change = request(serde_json::json!({
+            "kind": "set_title_card", "clip": clip, "text_background": "none",
+        }));
+        let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        assert_eq!(
+            consent,
+            t!("mcp_want_colour_title_card", words = "").into_owned()
+        );
+        let Edit::SetTitleCard { card, .. } = edit else {
+            panic!("not a change of the card");
+        };
+        assert_eq!(card.colours.background, Some(Background::Without));
+
+        let change = request(serde_json::json!({
+            "kind": "add_text", "at_ms": 0, "words": "x", "text_background": "pink",
+        }));
+        assert!(asked(&change, &mut editor, Duration::ZERO).is_err());
     }
 }

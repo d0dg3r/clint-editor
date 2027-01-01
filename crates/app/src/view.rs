@@ -4,6 +4,7 @@
 
 mod about;
 mod close;
+mod colours;
 mod crash;
 mod edit_menu;
 mod framing;
@@ -108,6 +109,7 @@ pub struct MainView {
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
+    colours: colours::ColourControls,
     texts: text::TextControls,
     overlays: overlay::OverlayControls,
     handles: handles::Handles,
@@ -293,6 +295,7 @@ impl MainView {
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
+            colours: colours::ColourControls::new(window, cx),
             texts: text::TextControls::new(window, cx),
             overlays: overlay::OverlayControls::new(window, cx),
             handles: handles::Handles::default(),
@@ -1790,6 +1793,10 @@ impl Render for MainView {
                     cx.stop_active_drag(window);
                     this.strip.leave_clips();
                     cx.notify();
+                    return;
+                }
+                // Colours tried with the sliders are given up, what stays selected.
+                if this.cancel_colours(window, cx) {
                     return;
                 }
                 // What is dragged otherwise goes back to where it was.

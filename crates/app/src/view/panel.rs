@@ -23,6 +23,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
+        self.sync_colours(window, cx);
         let (title, sections) = match self.selection.single() {
             Some(item) => self.panel_contents(item, window, cx)?,
             None if self.selection.is_empty() => return None,
