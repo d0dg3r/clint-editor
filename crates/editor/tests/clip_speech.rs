@@ -1198,8 +1198,10 @@ fn a_stretch_that_does_not_stand_out_of_the_noise_gets_no_text() {
     );
 }
 
+/// Where Whisper puts a sentence is no proof that it was not said: after a pause it can be
+/// seconds off, in the quiet of the recording.
 #[test]
-fn a_stretch_over_noise_goes_while_what_is_said_stays() {
+fn a_sentence_that_whisper_puts_into_the_quiet_of_a_spoken_clip_stays() {
     let dir = common::folder("clip_speech_noise_and_words");
     let path = video_with(
         dir.join("both.mp4"),
@@ -1211,14 +1213,57 @@ fn a_stretch_over_noise_goes_while_what_is_said_stays() {
     says(
         &dir,
         serde_json::json!([
-            segment(&[("invented", 500, 3500)]),
+            segment(&[("early", 500, 3500)]),
             segment(&[("said", 6200, 7800)]),
         ]),
     );
 
     recognise(&mut editor, clip);
 
+    assert_eq!(words(&editor), ["early", "said"]);
+}
+
+/// Whisper's stretches can be long and mostly quiet.
+#[test]
+fn a_short_remark_in_a_long_quiet_stretch_gets_its_text() {
+    let dir = common::folder("clip_speech_long_quiet");
+    let path = video_with(
+        dir.join("remark.mp4"),
+        20,
+        "aevalsrc='0.005*(2*random(0)-1)+0.3*sin(2*PI*700*t)*(0.55+0.45*sin(2*PI*4*t))\
+         *between(t,1,2)':d=20:s=48000",
+    );
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(&dir, serde_json::json!([segment(&[("said", 0, 20000)])]));
+
+    recognise(&mut editor, clip);
+
     assert_eq!(words(&editor), ["said"]);
+}
+
+/// Digital silence, as a muted part of a recording has it, is not the quiet that noise
+/// would stand out of.
+#[test]
+fn noise_after_digital_silence_gets_no_text() {
+    let dir = common::folder("clip_speech_silence_and_noise");
+    let path = video_with(
+        dir.join("muted.mp4"),
+        8,
+        "aevalsrc='gt(t,3)*0.1*(2*random(0)-1)':d=8:s=48000",
+    );
+    let (mut editor, clip) = with_clip(&dir, path);
+    says(
+        &dir,
+        serde_json::json!([segment(&[("invented", 3500, 7000)])]),
+    );
+
+    recognise(&mut editor, clip);
+
+    assert!(editor.layout().texts.is_empty());
+    assert_eq!(
+        editor.recognition_problem(),
+        Some(RecognitionError::NoSpeech)
+    );
 }
 
 /// A segment as the real program writes it: `offsets` are its guess, which is far off after

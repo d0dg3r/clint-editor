@@ -186,17 +186,24 @@ fn onset(sounds: &[Range<Duration>], from: Duration, at: Duration, to: Duration)
     sound.map_or(from, |s| s.start.max(from)).min(to)
 }
 
+/// The `powers` from quiet to loud, digital silence aside, as it would pass for the quiet
+/// of a recording.
+pub(crate) fn audible(powers: &[f32]) -> Vec<f32> {
+    let mut audible: Vec<f32> = (powers.iter().copied())
+        .filter(|&power| power > SILENT)
+        .collect();
+    audible.sort_by(f32::total_cmp);
+    audible
+}
+
 /// The stretches of the recording in which something is heard above its quiet parts.
 fn sounds(powers: &[f32]) -> Vec<Range<Duration>> {
     let levels: Vec<f32> = (powers.iter())
         .map(|power| 10.0 * (power + 1e-12).log10())
         .collect();
-    // Digital silence aside, as it would pass for the quiet of the recording.
-    let mut sorted: Vec<f32> = (levels.iter().zip(powers))
-        .filter(|(_, power)| **power > SILENT)
-        .map(|(level, _)| *level)
+    let sorted: Vec<f32> = (audible(powers).iter())
+        .map(|power| 10.0 * (power + 1e-12).log10())
         .collect();
-    sorted.sort_by(f32::total_cmp);
     let at = |share: usize| {
         let index = sorted.len().saturating_sub(1) * share / 100;
         sorted.get(index).copied().unwrap_or(0.0)

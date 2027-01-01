@@ -36,12 +36,10 @@ const MODEL_SHA256: &str = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df40
 /// picture's height.
 const BELOW: f32 = 0.06;
 
-/// A stretch that is not this much louder than the quiet parts of the clip, in the band
-/// of speech and in dB, is steady noise, on which Whisper invents sentences.
+/// A recording in which nothing is this much louder than its quiet parts, in the band of
+/// speech and in dB, is steady noise, on which Whisper invents sentences. Only a recording
+/// as a whole is judged: where Whisper puts a sentence can be far from where it was said.
 const STANDS_OUT: f32 = 4.0;
-/// What is looked at around a stretch as well, in tenths of a second: a short one may
-/// fall between two syllables.
-const AROUND: usize = 2;
 
 /// How often a running program is looked at.
 const LOOK: Duration = Duration::from_millis(20);
@@ -467,11 +465,10 @@ impl SpeechJob {
         let segments = run_whisper(&program, &model, &recording.0, cancel, &mut progress)?;
         let stretches = segments
             .iter()
-            .filter(|segment| stands_out(&powers.tenths, segment.offsets))
             .map(words_of)
             .filter(|words| !words.is_empty())
             .collect();
-        let mut stretches = timed(stretches, &powers.fine);
+        let mut stretches = timed(stretches, &powers);
         for word in stretches.iter_mut().flatten() {
             word.from += self.content.start;
             word.to += self.content.start;
@@ -483,12 +480,13 @@ impl SpeechJob {
     }
 
     /// Writes the used part of the source's own sound, neither louder nor stretched, as a
-    /// WAV file. Its power in the band of speech, `None` if there is nothing to hear in it.
+    /// WAV file. The power of each `FINE` stretch of it in the band of speech, `None` if
+    /// there is nothing to hear in it or nothing but steady noise.
     fn write_recording(
         &self,
         to: &Path,
         cancel: &AtomicBool,
-    ) -> Result<Option<Powers>, RecognitionError> {
+    ) -> Result<Option<Vec<f32>>, RecognitionError> {
         if !self.source.is_file() {
             return Err(RecognitionError::Failed);
         }
@@ -503,10 +501,7 @@ impl SpeechJob {
         file.write_all(&wav_header(bytes)).map_err(failed)?;
         let mut heard = false;
         let mut band = SpeechBand::new();
-        let mut powers = Powers {
-            tenths: Vec::new(),
-            fine: Vec::new(),
-        };
+        let (mut tenths, mut powers) = (Vec::new(), Vec::new());
         let fine = sample_of(FINE) as usize * CHANNELS;
         while at < end {
             if cancel.load(Ordering::Relaxed) {
@@ -520,10 +515,10 @@ impl SpeechJob {
                 let mut sum = 0.0;
                 for stretch in tenth.chunks(fine) {
                     let power = band.power(stretch);
-                    powers.fine.push(power);
+                    powers.push(power);
                     sum += power * stretch.len() as f32;
                 }
-                powers.tenths.push(sum / tenth.len() as f32);
+                tenths.push(sum / tenth.len() as f32);
             }
             let mono: Vec<u8> = samples
                 .as_chunks::<CHANNELS>()
@@ -542,7 +537,7 @@ impl SpeechJob {
             return Err(RecognitionError::Failed);
         }
         file.flush().map_err(failed)?;
-        Ok(heard.then_some(powers))
+        Ok((heard && stands_out(&tenths)).then_some(powers))
     }
 
     fn whisper_program(&self) -> Result<PathBuf, RecognitionError> {
@@ -596,29 +591,15 @@ impl SpeechJob {
     }
 }
 
-/// The power of a recording in the band of speech.
-struct Powers {
-    /// Of each tenth of a second of it.
-    tenths: Vec<f32>,
-    /// Of each `FINE` stretch of it.
-    fine: Vec<f32>,
-}
-
-/// Whether something in the stretch at `offsets` is louder than the quiet tenth of the
-/// recording. `powers` are those of its tenths.
-fn stands_out(powers: &[f32], offsets: WhisperOffsets) -> bool {
-    let share = |tenths: &[f32], share: usize| {
-        let mut sorted = tenths.to_vec();
-        sorted.sort_by(f32::total_cmp);
-        let at = sorted.len().saturating_sub(1) * share / 100;
-        sorted.get(at).copied().unwrap_or(0.0)
+/// Whether any tenth of a second of the recording is louder than its quiet tenth.
+/// `powers` are those of its tenths, in the band of speech.
+fn stands_out(powers: &[f32]) -> bool {
+    let audible = speech_times::audible(powers);
+    let Some(&loudest) = audible.last() else {
+        return false;
     };
-    let end = (offsets.to.div_ceil(100) as usize + AROUND).min(powers.len());
-    let from = ((offsets.from / 100) as usize)
-        .saturating_sub(AROUND)
-        .min(end);
-    let loud = share(&powers[from..end], 90);
-    loud > 0.0 && 10.0 * (loud / share(powers, 10)).log10() >= STANDS_OUT
+    let quiet = audible[(audible.len() - 1) / 10];
+    10.0 * (loudest / quiet).log10() >= STANDS_OUT
 }
 
 /// A file in the temporary folder, removed when it is done with.
