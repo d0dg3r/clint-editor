@@ -1693,7 +1693,8 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
         Action::AddOverlays { paths, at } => report(editor.add_overlays(&paths, at), &mut outcome),
         Action::AddSounds { paths, at } => report(editor.add_sounds(&paths, at), &mut outcome),
         Action::AddComment { path, at } => {
-            // Recording, the sound and its texts are one undo step.
+            // Recording, the sound and its texts are one undo step. So the window listens
+            // here, without the progress and the way to cancel that listening has elsewhere.
             editor.begin_step();
             let result = editor
                 .apply(Edit::AddComment {

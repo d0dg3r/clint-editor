@@ -29,12 +29,11 @@ impl MainView {
         let source = clip.source()?;
         let heard = match self.with_sound.get(source) {
             Some(&heard) => heard,
+            // A file that is gone may come back, and is not opened for every frame drawn.
+            None if !source.is_file() => false,
             None => {
                 let heard = editor::has_sound(source);
-                // A file that is gone may come back.
-                if source.is_file() {
-                    self.with_sound.insert(source.to_owned(), heard);
-                }
+                self.with_sound.insert(source.to_owned(), heard);
                 heard
             }
         };

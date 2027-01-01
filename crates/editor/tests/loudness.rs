@@ -3,6 +3,7 @@
 
 mod common;
 
+use common::sound::{added_sound, sound_file, video_file};
 use common::{ms, started};
 use editor::{
     CHANNELS, Edge, Edit, Editor, ExportError, Item, Levels, NoiseReduction, SoundId, Speed,
@@ -18,33 +19,9 @@ fn secs(seconds: u64) -> Duration {
     Duration::from_secs(seconds)
 }
 
-/// A mono file whose samples an `aevalsrc` expression gives.
-fn sound_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
-    let source = format!("aevalsrc='{expression}':s=48000:d={seconds}");
-    let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_f32le", "-y"])
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    path.to_owned()
-}
-
 /// Noise that comes and goes like syllables, `level` of full scale at its loudest.
 fn speech(level: f32) -> String {
     format!("{level}*(2*random(0)-1)*(0.55+0.45*sin(2*PI*4*t))")
-}
-
-/// A video with sound, whose samples an `aevalsrc` expression gives.
-fn video_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
-    common::sound::video_with_sound(
-        path,
-        seconds,
-        &format!("{expression}|{expression}"),
-        48_000,
-        &["-c:a", "pcm_s16le", "-f", "mov"],
-    );
-    path.to_owned()
 }
 
 /// The mix of the film, once everything is measured.
@@ -97,13 +74,6 @@ fn measured(samples: &[f32], from: usize, to: usize) -> (f64, f64) {
 
 fn even_all(editor: &mut Editor) {
     editor.apply(Edit::EvenLoudness { on: true }).unwrap();
-}
-
-fn added_sound(editor: &mut Editor, path: PathBuf, at: Duration) -> SoundId {
-    let Some(Item::Sound(id)) = editor.apply(Edit::AddSound { path, at }).unwrap() else {
-        panic!("no sound was added");
-    };
-    id
 }
 
 fn even_sound(editor: &mut Editor, sound: SoundId) {
@@ -648,4 +618,20 @@ fn an_export_that_cannot_measure_says_so() {
     let result = editor.export(dir.join("film.mp4")).run(&cancel, |_| {});
 
     assert_eq!(result, Err(ExportError::Loudness { path: sound }));
+}
+
+#[test]
+fn a_mono_recording_is_evened_as_loud_as_it_is_heard() {
+    let dir = common::folder("loudness_mono");
+    let both = sound_file(&dir.join("both.wav"), 6, &format!("{0}|{0}", speech(0.04)));
+    let one = sound_file(&dir.join("one.wav"), 6, &speech(0.04));
+    let silent = video_file(&dir.join("silent.mov"), 6, "0");
+    let heard_at = [both, one].map(|path| {
+        let mut editor = Editor::new().unwrap();
+        editor.apply(Edit::AddMedia(silent.clone())).unwrap();
+        let sound = added_sound(&mut editor, path, Duration::ZERO);
+        even_sound(&mut editor, sound);
+        measured(&heard(&editor), 1, 5).0
+    });
+    assert!((heard_at[0] - heard_at[1]).abs() < 0.5, "{heard_at:?}");
 }

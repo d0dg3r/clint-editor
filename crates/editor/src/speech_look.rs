@@ -102,29 +102,53 @@ impl SpeechLook {
                 *part = first;
             }
         }
-        keep(&mut self.style, old, |l| l.style, |a, b| a == b);
-        keep(&mut self.colours, old, |l| l.colours, |a, b| a == b);
-        keep(&mut self.font, old, |l| l.font, |a, b| a == b);
-        keep(&mut self.scale, old, |l| l.scale, |a, b| a == b);
-        keep(&mut self.opacity, old, |l| l.opacity, |a, b| a == b);
-        keep(&mut self.fade_in, old, |l| l.fade_in, |a, b| a == b);
-        keep(&mut self.fade_out, old, |l| l.fade_out, |a, b| a == b);
-        keep(&mut self.animation, old, |l| l.animation, |a, b| a == b);
-        keep(&mut self.place, old, |l| l.place, SpeechPlace::same);
+        // Every part by name, so that a new one cannot be forgotten here.
+        let SpeechLook {
+            style,
+            colours,
+            font,
+            scale,
+            place,
+            opacity,
+            fade_in,
+            fade_out,
+            animation,
+        } = &mut self;
+        keep(style, old, |l| l.style, |a, b| a == b);
+        keep(colours, old, |l| l.colours, |a, b| a == b);
+        keep(font, old, |l| l.font, |a, b| a == b);
+        keep(scale, old, |l| l.scale, |a, b| a == b);
+        keep(opacity, old, |l| l.opacity, |a, b| a == b);
+        keep(fade_in, old, |l| l.fade_in, |a, b| a == b);
+        keep(fade_out, old, |l| l.fade_out, |a, b| a == b);
+        keep(animation, old, |l| l.animation, |a, b| a == b);
+        keep(place, old, |l| l.place, SpeechPlace::same);
         self
     }
 
     /// Gives a text this look, all but the place, which follows from how large it is.
     pub(crate) fn set(&self, text: &mut Text) {
-        text.style = self.style;
-        text.colours = self.colours;
-        text.font = self.font;
-        text.scale = self.scale;
-        text.opacity = self.opacity;
+        // Every part by name, so that a new one cannot be forgotten here.
+        let SpeechLook {
+            style,
+            colours,
+            font,
+            scale,
+            place: _,
+            opacity,
+            fade_in,
+            fade_out,
+            animation,
+        } = *self;
+        text.style = style;
+        text.colours = colours;
+        text.font = font;
+        text.scale = scale;
+        text.opacity = opacity;
         // A fade longer than a text is cut to it where the text is placed.
-        text.fade_in = self.fade_in;
-        text.fade_out = self.fade_out;
-        text.animation = self.animation;
+        text.fade_in = fade_in;
+        text.fade_out = fade_out;
+        text.animation = animation;
     }
 
     /// Puts a text that has this look in its place. `lower` is the lower edge that

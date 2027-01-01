@@ -3,6 +3,7 @@
 mod common;
 
 use common::ms;
+use common::sound::{added_sound, sound_file, video_file};
 use editor::{Edit, Editor, Item, Levels, SoundId};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,18 +20,6 @@ fn music_file(path: &Path, seconds: u32) -> PathBuf {
     sound_file(path, seconds, "0.2*sin(2*PI*440*t)")
 }
 
-/// A mono file whose samples an `aevalsrc` expression gives.
-fn sound_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
-    let source = format!("aevalsrc='{expression}':s=48000:d={seconds}");
-    let status = common::tool("ffmpeg")
-        .args(["-f", "lavfi", "-i", &source, "-c:a", "pcm_f32le", "-y"])
-        .arg(path)
-        .status()
-        .unwrap();
-    assert!(status.success());
-    path.to_owned()
-}
-
 /// A tone that comes and goes like syllables, during the given seconds only.
 fn speech(level: f32, during: &[(f32, f32)]) -> String {
     let spans: Vec<String> = during
@@ -41,25 +30,6 @@ fn speech(level: f32, during: &[(f32, f32)]) -> String {
         "{level}*sin(2*PI*700*t)*(0.55+0.45*sin(2*PI*4*t))*({})",
         spans.join("+")
     )
-}
-
-/// A video with sound, whose samples an `aevalsrc` expression gives.
-fn video_file(path: &Path, seconds: u32, expression: &str) -> PathBuf {
-    common::sound::video_with_sound(
-        path,
-        seconds,
-        &format!("{expression}|{expression}"),
-        48_000,
-        &["-c:a", "pcm_s16le", "-f", "mov"],
-    );
-    path.to_owned()
-}
-
-fn added_sound(editor: &mut Editor, path: PathBuf, at: Duration) -> SoundId {
-    let Some(Item::Sound(id)) = editor.apply(Edit::AddSound { path, at }).unwrap() else {
-        panic!("no sound was added");
-    };
-    id
 }
 
 fn set(editor: &mut Editor, item: Item, change: impl FnOnce(&mut Levels)) {

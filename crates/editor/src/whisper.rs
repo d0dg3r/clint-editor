@@ -3,6 +3,7 @@
 //! listens without the editor, so that the window stays usable; what it `Heard` is written
 //! into the film by an edit, which divides long stretches into texts of at most two lines.
 
+use crate::film::sample_of;
 use crate::loudness::{STEP, SpeechBand};
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::speech_lines::{Word, divide, join_close};
@@ -483,7 +484,7 @@ impl SpeechJob {
         let Some(mut audio) = Audio::open(&self.source) else {
             return Ok(None);
         };
-        let sample = |time: Duration| (time.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as i64;
+        let sample = |time: Duration| sample_of(time) as i64;
         let (mut at, end) = (sample(self.content.start), sample(self.content.end));
         let bytes = u32::try_from((end - at).max(0) * 2).map_err(|_| RecognitionError::Failed)?;
         let failed = |_| RecognitionError::Failed;

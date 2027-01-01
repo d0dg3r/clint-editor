@@ -1,4 +1,4 @@
-//! How music gets quieter while someone speaks: from where speech is heard in the film,
+//! How a sound gets quieter while someone speaks: from where speech is heard in the film,
 //! how loud a sound that gives way is at every sample. It is worked out ahead from film
 //! time alone, not followed while playing, so that it can sink before the first word and
 //! preview, seeking and export are the same to the sample. Where speech is heard is found
@@ -14,15 +14,15 @@ const fn samples(milliseconds: u64) -> u64 {
 /// What is heard in the band of speech above this, in dBFS of its mean power, counts as
 /// speech: phone recordings of a voice lie around -30 to -15, a quiet room below -50.
 pub(crate) const SPEECH_FROM: f64 = -40.0;
-/// How far down, in dB: the usual distance for music under spoken words, clearly in the
+/// How far down, in dB: the usual distance for what lies under spoken words, clearly in the
 /// background and still there.
 const DEPTH: f32 = 12.0;
 /// Down within this, ending at the first word: quick, but not heard as a cut.
 const DOWN: u64 = samples(400);
 /// Up within this after the last word: slow enough that nobody notices it move.
 const UP: u64 = samples(1000);
-/// Shorter pauses are kept down: sentences are this close together, and the music must
-/// not rise only to sink again.
+/// Shorter pauses are kept down: sentences are this close together, and what gives way
+/// must not rise only to sink again.
 const BRIDGE: u64 = samples(2000);
 /// Gaps this short are the ones between syllables and words of one utterance.
 const JOIN: u64 = samples(300);
@@ -30,7 +30,7 @@ const JOIN: u64 = samples(300);
 const SHORTEST: u64 = samples(300);
 
 /// Where the film has speech: stretches of film samples, in order, each far enough from
-/// the next for the music to come back in between.
+/// the next for the sound to come back in between.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lowering(Vec<Range<u64>>);
 

@@ -982,7 +982,7 @@ mcp_want_even_all:
 mcp_want_uneven_all:
   en: "Leave the loudness of all clips as recorded."
   de: "Die Lautstärke aller Clips wie aufgenommen lassen."
-mcp_quieter_only_music:
+mcp_quieter_only_sounds:
   en: "Only a sound that is not a comment can be quieter during speech."
   de: "Leiser beim Sprechen kann nur ein Ton, der kein Kommentar ist."
 mcp_percent:

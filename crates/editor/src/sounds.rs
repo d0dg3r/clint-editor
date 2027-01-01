@@ -42,7 +42,7 @@ pub struct Levels {
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
     /// Taken out of the recording itself, before anything else is done to its sound.
-    #[serde(skip_serializing_if = "is_off")]
+    #[serde(skip_serializing_if = "crate::project::is_default")]
     pub noise: NoiseReduction,
     /// Brought to the same loudness as everything else that is, before `volume` applies.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -51,10 +51,6 @@ pub struct Levels {
     /// sound that is not a comment has this.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quieter_during_speech: bool,
-}
-
-fn is_off(noise: &NoiseReduction) -> bool {
-    *noise == NoiseReduction::Off
 }
 
 impl Default for Levels {
@@ -359,7 +355,7 @@ impl Project {
             Item::Clip(id) => {
                 let layout = self.layout();
                 let length = layout.clips.iter().find(|clip| clip.id == id)?.length;
-                // Only music gives way to speech.
+                // A comment does not give way to speech.
                 let levels = Levels {
                     quieter_during_speech: false,
                     ..levels

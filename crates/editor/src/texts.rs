@@ -8,6 +8,7 @@ use crate::project::{
 };
 use crate::speed::Speed;
 use crate::text::{Colours, Setting, TextFont, TextStyle, characters};
+use crate::whisper::SpeechSource;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::ops::{Range, RangeInclusive};
@@ -126,20 +127,20 @@ impl StoredText {
         self.id
     }
 
-    /// The sound a copy of these words is taken from, among `sounds`, originals with their
-    /// copies. `None` if it was not copied, so that recognising it again leaves them alone.
-    pub(crate) fn sound_among(&self, sounds: &[(SoundId, SoundId)]) -> Option<SoundId> {
-        let sound = self.from_sound?;
-        let copied = sounds.iter().find(|(original, _)| *original == sound);
-        copied.map(|(_, copy)| *copy)
-    }
-
-    /// The clip a copy of these words is taken from, among `clips`, originals with their
-    /// copies, as `sound_among` is for a comment.
-    pub(crate) fn clip_among(&self, clips: &[(ClipId, ClipId)]) -> Option<ClipId> {
-        let clip = self.from_clip?;
-        let copied = clips.iter().find(|(original, _)| *original == clip);
-        copied.map(|(_, copy)| *copy)
+    /// What a copy of these words is taken from, among `sounds` and `clips`, originals
+    /// with their copies. `None` if that was not copied, so that recognising it again
+    /// leaves them alone.
+    pub(crate) fn source_among(
+        &self,
+        sounds: &[(SoundId, SoundId)],
+        clips: &[(ClipId, ClipId)],
+    ) -> Option<SpeechSource> {
+        fn copy<T: Copy + PartialEq>(of: Option<T>, among: &[(T, T)]) -> Option<T> {
+            let copied = among.iter().find(|(original, _)| Some(*original) == of);
+            copied.map(|(_, copy)| *copy)
+        }
+        let sound = copy(self.from_sound, sounds).map(SpeechSource::Comment);
+        sound.or_else(|| copy(self.from_clip, clips).map(SpeechSource::Clip))
     }
 
     /// Whether the words were taken from speech. Older files say that by `from_sound` only.
@@ -152,15 +153,20 @@ impl StoredText {
         &self,
         id: TextId,
         anchor: Anchor,
-        from_sound: Option<SoundId>,
-        from_clip: Option<ClipId>,
+        of: Option<SpeechSource>,
     ) -> StoredText {
         StoredText {
             id,
             anchor,
             text: self.text.clone(),
-            from_sound,
-            from_clip,
+            from_sound: match of {
+                Some(SpeechSource::Comment(sound)) => Some(sound),
+                _ => None,
+            },
+            from_clip: match of {
+                Some(SpeechSource::Clip(clip)) => Some(clip),
+                _ => None,
+            },
             speech: self.is_speech(),
             said_us: self.said_us,
         }
@@ -372,9 +378,8 @@ impl Project {
         with_copies(&mut texts, |text| {
             (text.anchor.clip() == from).then(|| {
                 let id = TextId(self.new_number());
-                let from_sound = text.sound_among(sounds);
-                let from_clip = text.clip_among(clips);
-                text.renamed(id, text.anchor.in_copy(to), from_sound, from_clip)
+                let of = text.source_among(sounds, clips);
+                text.renamed(id, text.anchor.in_copy(to), of)
             })
         });
         self.texts = texts;

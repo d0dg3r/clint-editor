@@ -396,9 +396,6 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 list_look(&mut listed, card.style, card.colours, card.font);
             }
             // What `set_shown_part` changes; a title card has none.
-            if matches!(clip.kind, ClipKind::Video { .. }) {
-                listed["even_loudness"] = json!(clip.levels.even);
-            }
             if clip.source().is_some() {
                 listed["part"] = json!(shares(clip.shown));
                 listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
@@ -408,6 +405,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             }
             // What `set_levels` changes, in the words it takes; only videos bring sound.
             if matches!(clip.kind, ClipKind::Video { .. }) {
+                listed["even_loudness"] = json!(clip.levels.even);
                 listed["noise"] = json!(clip.levels.noise);
             }
             // What `set_movement` changes, in the words it takes.
@@ -1057,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn quieter_during_speech_is_read_and_changed_with_consent_for_music_only() {
+    fn quieter_during_speech_is_read_and_changed_with_consent_for_sounds_only() {
         let mut editor = Editor::new().unwrap();
         let file = std::env::temp_dir().join(format!("clint-quiet-{}.wav", std::process::id()));
         // A comment must not be silent: a tone in place of the silence.

@@ -207,18 +207,15 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 let volume = t!("mcp_percent", number = levels.volume);
                 changes.push(value(t!("volume"), volume));
             }
+            let switched = |on| match on {
+                true => t!("mcp_on_value"),
+                false => t!("mcp_off_value"),
+            };
             if now.even != levels.even {
-                let said = match levels.even {
-                    true => t!("mcp_on_value"),
-                    false => t!("mcp_off_value"),
-                };
-                changes.push(value(t!("even_loudness"), said));
+                changes.push(value(t!("even_loudness"), switched(levels.even)));
             }
             if now.quieter_during_speech != levels.quieter_during_speech {
-                let said = match levels.quieter_during_speech {
-                    true => t!("mcp_on_value"),
-                    false => t!("mcp_off_value"),
-                };
+                let said = switched(levels.quieter_during_speech);
                 changes.push(value(t!("quieter_during_speech"), said));
             }
             if now.noise != levels.noise {

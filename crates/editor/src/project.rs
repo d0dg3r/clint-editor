@@ -983,9 +983,8 @@ impl Project {
         for text in &copied.texts {
             let id = TextId(self.new_number());
             // Words taken from a sound that came along belong to its copy.
-            let from_sound = text.sound_among(&sounds);
-            let from_clip = text.clip_among(clips);
-            let copy = text.renamed(id, anchored(text.anchor), from_sound, from_clip);
+            let of = text.source_among(&sounds, clips);
+            let copy = text.renamed(id, anchored(text.anchor), of);
             self.texts.push(copy);
             added = Some(Item::Text(id));
         }
@@ -1280,7 +1279,7 @@ fn longest(before: Duration, after: Duration) -> Duration {
 }
 
 /// Left out of the project file.
-fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
     *value == T::default()
 }
 

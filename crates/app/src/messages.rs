@@ -194,6 +194,7 @@ pub fn noise_name(noise: editor::NoiseReduction) -> std::borrow::Cow<'static, st
     }
 }
 
+/// What it is called.
 pub fn effect_name(effect: Option<Effect>) -> String {
     match effect {
         None => t!("effect_none"),

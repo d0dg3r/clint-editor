@@ -47,6 +47,19 @@ impl Level {
 
 const ALL: [Level; 3] = [Level::Volume, Level::FadeIn, Level::FadeOut];
 
+/// The words under a control that say what it does.
+fn hint_line(hint: std::borrow::Cow<'_, str>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(hint.into_owned())
+}
+
+fn with_hint(switch: Switch, hint: std::borrow::Cow<'_, str>, cx: &App) -> Div {
+    let column = div().flex().flex_col().gap_2();
+    column.child(switch).child(hint_line(hint, cx))
+}
+
 pub struct LevelSliders {
     states: [Entity<SliderState>; 3],
     /// What is being changed with a slider, so that there is a step to end.
@@ -169,12 +182,7 @@ impl MainView {
                 .flex_col()
                 .gap_2()
                 .child(div().flex().flex_wrap().gap_1().children(choices))
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(t!("noise_hint").into_owned()),
-                )
+                .child(hint_line(t!("noise_hint"), cx))
                 .into_any_element(),
         }
     }
@@ -207,12 +215,7 @@ impl MainView {
                 let levels = Levels { even, ..levels };
                 this.apply(Edit::SetLevels { item, levels }, window, cx);
             }));
-        div().flex().flex_col().gap_2().child(switch).child(
-            div()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(hint.into_owned()),
-        )
+        with_hint(switch, hint, cx)
     }
 
     /// The switch that lowers a sound during speech. Only a sound that is not a comment
@@ -245,14 +248,7 @@ impl MainView {
                 };
                 this.apply(Edit::SetLevels { item, levels }, window, cx);
             }));
-        Some(
-            div().flex().flex_col().gap_2().child(switch).child(
-                div()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(hint.into_owned()),
-            ),
-        )
+        Some(with_hint(switch, hint, cx))
     }
 
     /// Whether a file in which someone may be heard speaking is still being measured.
