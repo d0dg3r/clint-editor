@@ -16,9 +16,9 @@ The stages are built in this order. Each has a milestone and a spec, whose sub-i
 
 ## How it gets there
 
-- The numbers name stages, not releases. Until the beta, the [nightly build](https://github.com/d0dg3r/clint-editor/releases/tag/nightly) shows the state of `main`.
+- The numbers name stages. A stage may be published as a beta of its number, such as 0.6.0-beta.1, for those who want to try it early; the [nightly build](https://github.com/d0dg3r/clint-editor/releases/tag/nightly) shows the state of `main`.
 - At the end of each stage an agent checks all of it together, and notes what only people can judge.
-- People test for the first time with **1.0.0-beta.1**. What stops them blocks 1.0; new wishes do not.
+- The test with people who do not know Clint comes with **1.0.0-beta.1**. What stops them blocks 1.0; new wishes do not.
 
 ## After 1.0
 

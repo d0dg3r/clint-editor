@@ -22,7 +22,7 @@
   <a href="https://github.com/d0dg3r/clint-editor/releases/tag/nightly">nightly build</a>
 </p>
 
-> **Status: released.** Version 0.1.0 is the first release. Nightly builds of `main` are tested automatically and can be ahead of it.
+> **Status: released.** Version 0.1.0 is the latest stable release. To try what came after it, take the newest beta from the [list of releases](https://github.com/d0dg3r/clint-editor/releases). Nightly builds of `main` are tested automatically and can be ahead of both.
 
 ## See it
 
