@@ -5,8 +5,8 @@ mod common;
 
 use common::{added, ms, two_cards};
 use editor::{
-    Adjustments, ClipId, Edge, Edit, EditError, Editor, Effect, Item, Layout, Levels, PlacedClip,
-    PlacedSound, SoundId, Speed, Text, Transition,
+    Adjustments, ClipId, Edge, Edit, EditError, Editor, Effect, Item, Layout, Levels, PlacedSound,
+    SoundId, Speed, Text, Transition,
 };
 use std::path::{Path, PathBuf};
 
@@ -137,11 +137,8 @@ fn a_copy_has_the_settings_of_its_clip() {
 
     let copy = duplicate(&mut editor, clip);
 
-    let expected = PlacedClip {
-        id: copy,
-        start: original.end(),
-        ..original.clone()
-    };
+    let mut expected = original.clone();
+    (expected.id, expected.start) = (copy, original.end());
     assert_eq!(editor.layout().clips, [original, expected]);
 }
 
