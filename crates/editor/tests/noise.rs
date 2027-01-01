@@ -296,13 +296,10 @@ fn seeking_gives_what_playing_through_gives() {
                 "not the same samples"
             );
         } else {
-            // The decoder itself is not exact after a seek; cleaning adds nothing to that.
-            for (cleaned, as_it_is) in cleaned.iter().zip(&as_it_is) {
-                assert!(
-                    *cleaned <= as_it_is.max(-60.0) + 1.0,
-                    "{cleaned}, {as_it_is}"
-                );
-            }
+            assert!(
+                as_it_is.iter().chain(&cleaned).all(|&apart| apart < -60.0),
+                "not the same after a jump"
+            );
         }
     }
 }

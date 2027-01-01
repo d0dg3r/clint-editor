@@ -15,6 +15,8 @@ pub const CHANNELS: usize = 2;
 
 /// A read this far ahead of what is decoded seeks instead of decoding up to it.
 const READ_ON: i64 = SAMPLE_RATE as i64;
+/// Vorbis frames differ in length, but all are whole multiples of this many samples.
+const VORBIS_GRID: i64 = 64;
 /// Decoding starts this many seconds early, because decoders need a run-up after a seek.
 const RUN_UP: f64 = 0.3;
 /// A jump in the timestamps longer than this many seconds is kept as silence or cut.
@@ -45,6 +47,10 @@ pub struct Audio {
     start: i64,
     /// Decoded samples behind a long jump, and the sample they begin at.
     later: Option<(i64, Vec<f32>)>,
+    /// Where timestamps are coarser than a sample, as in Matroska: an input sample that
+    /// a frame begins at as counted from the start of the file, and how far apart those
+    /// places are. Zero apart where timestamps are exact.
+    frames: (i64, i64),
     /// The time of the next input sample, unknown right after a seek.
     next_time: Option<f64>,
     ended: bool,
@@ -102,6 +108,7 @@ impl Audio {
                 buffer: VecDeque::new(),
                 start: 0,
                 later: None,
+                frames: (0, 0),
                 next_time: None,
                 ended: false,
                 #[cfg(test)]
@@ -112,7 +119,21 @@ impl Audio {
                 return None;
             }
             (*audio.decoder).pkt_timebase = stream.time_base;
-            (ff::avcodec_open2(audio.decoder, codec, null_mut()) >= 0).then_some(audio)
+            if ff::avcodec_open2(audio.decoder, codec, null_mut()) < 0 {
+                return None;
+            }
+            let mut audio = audio;
+            let rate = (*stream.codecpar).sample_rate;
+            if unit * f64::from(rate) > 1.5 {
+                // The first frame says where all the others lie.
+                let frame = match (*stream.codecpar).codec_id {
+                    ff::AVCodecID::AV_CODEC_ID_VORBIS => VORBIS_GRID,
+                    _ => i64::from((*stream.codecpar).frame_size),
+                };
+                audio.frames = (0, -frame.max(1));
+                audio.decode();
+            }
+            Some(audio)
         }
     }
 
@@ -198,8 +219,9 @@ impl Audio {
 
     fn seek(&mut self, position: i64) {
         let time = self.origin + position as f64 / f64::from(SAMPLE_RATE) - RUN_UP;
-        // Before the beginning there is nothing to run up with.
-        self.seek_to(time.max(self.origin));
+        // Also before position zero: what an encoder puts there ahead of the sound is
+        // needed to decode its first samples.
+        self.seek_to(time);
     }
 
     fn seek_to(&mut self, time: f64) {
@@ -290,7 +312,14 @@ impl Audio {
             match (self.next_time, time) {
                 // The first frame after a seek says where the buffer begins.
                 (None, time) => {
-                    self.start = at(time.unwrap_or(self.origin), self.origin);
+                    let first = (time.unwrap_or(self.origin) - self.origin) * f64::from(rate);
+                    let first = self.on_frame(first.round() as i64, (*frame).nb_samples);
+                    self.next_time = Some(self.origin + first as f64 / f64::from(rate));
+                    let Some(start) = self.start_on_grid(first, rate) else {
+                        self.ended = true;
+                        return;
+                    };
+                    self.start = start;
                 }
                 // A hole in the file stays silent; an overlap is cut off.
                 (Some(_), Some(time)) if jumped => {
@@ -329,6 +358,46 @@ impl Audio {
                 None => self.buffer.extend(converted),
             }
         }
+    }
+
+    /// The input sample the frame read first after a seek begins at, from what its
+    /// timestamp says. A rounded timestamp is put right by the place of the other frames.
+    fn on_frame(&mut self, stated: i64, length: c_int) -> i64 {
+        let (known, apart) = self.frames;
+        match apart {
+            0 => stated,
+            // The first frame of the file. It may be shorter than the others, so they are
+            // counted from where it ends.
+            ..0 => {
+                let apart = match -apart {
+                    1 => i64::from(length),
+                    frame => frame,
+                };
+                self.frames = (stated + i64::from(length), apart);
+                stated
+            }
+            _ => known + ((stated - known) as f64 / apart as f64).round() as i64 * apart,
+        }
+    }
+
+    /// Lets the resampler, just set up, begin with input sample `first`, counted from
+    /// position zero, and says where its first output sample lies. Input and output
+    /// samples fall together only now and then, every 147th and 160th at 44.1 kHz. From
+    /// such a place on, the output is the same wherever reading began, so silence is put
+    /// in from the last one up to `first`.
+    unsafe fn start_on_grid(&mut self, first: i64, rate: c_int) -> Option<i64> {
+        let output = i64::from(SAMPLE_RATE);
+        let mut shared = (i64::from(rate), output);
+        while shared.1 != 0 {
+            shared = (shared.1, shared.0 % shared.1);
+        }
+        let (step, made) = (i64::from(rate) / shared.0, output / shared.0);
+        let lead = first.rem_euclid(step);
+        if lead > 0 && unsafe { ff::swr_inject_silence(self.resampler, lead as c_int) } < 0 {
+            return None;
+        }
+        let start = first.div_euclid(step).saturating_mul(made);
+        Some(start.clamp(-LAST_SAMPLE, LAST_SAMPLE))
     }
 
     unsafe fn set_up_resampler(&mut self) -> bool {
