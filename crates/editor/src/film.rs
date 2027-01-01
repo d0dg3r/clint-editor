@@ -1,6 +1,7 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
+use crate::animation::Motion;
 use crate::frame_rate::{FrameRate, SLACK};
 use crate::framing::Borders;
 use crate::look::Look;
@@ -10,7 +11,7 @@ use crate::media::frame::{Frame, Orientation};
 use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
-use crate::render::{ClipPicture, Laid, Picture, Renderer, Size, Source, Uploaded};
+use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
 use crate::text::{Colours, Setting, TextLayer, TextStyle};
 use crate::{Levels, PictureError, ShownPart, SoundMix};
 use std::collections::{HashMap, HashSet};
@@ -531,8 +532,9 @@ impl Pictures {
         }
     }
 
-    /// Draws the texts shown at a film time, and says how opaque each is, from back to front.
-    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32)> {
+    /// Draws the texts shown at a film time, and says how opaque each is and how its
+    /// animation moves it, from back to front.
+    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32, Motion)> {
         let layout = self.film.layout.clone();
         let size = self.size;
         let mut shown = Vec::new();
@@ -551,10 +553,10 @@ impl Pictures {
                 self.texts
                     .insert(text.id, Drawn::new(renderer, &setting, size));
             }
-            shown.push((text.id, opacity));
+            shown.push((text.id, opacity, text.motion_at(time)));
         }
         self.texts
-            .retain(|id, _| shown.iter().any(|(shown, _)| shown == id));
+            .retain(|id, _| shown.iter().any(|(shown, ..)| shown == id));
         shown
     }
 
@@ -617,9 +619,13 @@ impl Pictures {
             Some(_) => self.draw_texts(time + SLACK),
             None => Vec::new(),
         };
-        let texts = texts.iter().filter_map(|(id, opacity)| {
-            let layer = self.texts.get(id)?.layer.as_ref()?;
-            Some((layer, *opacity))
+        let texts = texts.iter().filter_map(|&(id, opacity, motion)| {
+            let layer = self.texts.get(&id)?.layer.as_ref()?;
+            Some(Lettering {
+                layer,
+                motion,
+                opacity,
+            })
         });
         let renderer = &self.film.machine.renderer;
         let own = shot.clip_picture(&self.card_words);

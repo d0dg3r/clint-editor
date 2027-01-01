@@ -67,6 +67,7 @@ fn recognised_stretches_become_texts_as_long_as_the_stretch() {
     assert_eq!(layout.texts[0].text.words, "Hello");
     assert_eq!(layout.texts[0].start, ms(4000));
     assert_eq!(layout.texts[0].text.length, ms(800));
+    assert_eq!(layout.texts[0].text.animation, editor::Animation::None);
     assert_eq!(layout.texts[0].clip, second);
     assert_eq!(layout.texts[1].text.words, "there");
     assert_eq!(layout.texts[1].start, ms(4800));

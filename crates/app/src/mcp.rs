@@ -369,6 +369,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "id": text.id.number(),
                 "clip": text.clip.number(),
                 "words": text.text.words,
+                "animation": text.text.animation,
                 "start_ms": millis(text.start),
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),

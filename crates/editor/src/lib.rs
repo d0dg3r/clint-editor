@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod anchor;
+mod animation;
 mod backup;
 mod claim;
 mod drivers;
@@ -38,6 +39,7 @@ mod update;
 mod waveforms;
 mod whisper;
 
+pub use animation::Animation;
 pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
 pub use film::{Film, PREVIEW_RATE, Pictures};
