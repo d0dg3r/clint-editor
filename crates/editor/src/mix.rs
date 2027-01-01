@@ -59,6 +59,18 @@ struct Voice<'a> {
 }
 
 impl Voice<'_> {
+    /// Whether it goes on where `before` ends, in the same file at the same speed, as the
+    /// parts of a split clip do.
+    fn goes_on_from(&self, before: &Voice) -> bool {
+        self.source == before.source
+            && self.speed == before.speed
+            && self.from == before.to
+            && self
+                .offset
+                .abs_diff(before.offset + (before.to - before.from))
+                <= 1
+    }
+
     /// How loud it is at a film sample between `from` and `to`, quieter during speech
     /// aside, which comes last, in `add_up`.
     fn gain(&self, sample: u64) -> f32 {
@@ -293,11 +305,26 @@ impl SoundMix {
         let mut unreadable = None;
         let mut broken = Vec::new();
         let mut piece = Vec::new();
-        for voice in voices(&self.film) {
+        let voices = voices(&self.film);
+        for voice in &voices {
             if voice.to <= new || voice.from >= to {
                 continue;
             }
             heard.push(voice.item);
+            // The decoder of what this goes on from is taken over. Starting anew gives
+            // the same samples, but at a changed speed takes long enough to be heard as
+            // a gap during playback.
+            if !self.audios.contains_key(&voice.item) {
+                let before = voices.iter().find(|before| {
+                    voice.goes_on_from(before) && self.audios.contains_key(&before.item)
+                });
+                if let Some(held) = before.and_then(|b| self.audios.remove(&b.item)) {
+                    self.audios.insert(voice.item, held);
+                    if let Some((_, _, Some(audio))) = self.audios.get_mut(&voice.item) {
+                        audio.set_noise(voice.levels.noise);
+                    }
+                }
+            }
             if let Entry::Vacant(entry) = self.audios.entry(voice.item) {
                 let audio = Audio::open(voice.source);
                 // A missing file is an error, a file without sound is not.
