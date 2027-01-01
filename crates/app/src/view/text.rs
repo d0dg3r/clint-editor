@@ -7,12 +7,25 @@ use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
 use crate::messages;
-use editor::{Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextId, TextStyle};
+use editor::{Animation, Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextId, TextStyle};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
+
+/// How much of the film is played before and after a text appears to show how it does.
+const AROUND: Duration = Duration::from_millis(500);
+
+fn animation_name(animation: Animation) -> String {
+    match animation {
+        Animation::None => t!("animation_none"),
+        Animation::Rise => t!("animation_rise"),
+        Animation::Typewriter => t!("animation_typewriter"),
+        Animation::Pop => t!("animation_pop"),
+    }
+    .into_owned()
+}
 
 /// The longest fade the sliders offer.
 const LONGEST_FADE: f32 = 5.;
@@ -177,9 +190,44 @@ impl MainView {
         };
         if self.playhead < text.start || self.playhead >= text.end() {
             // Where it has appeared completely.
-            let shown = text.start + text.text.fade_in.min(text.text.length / 2);
+            let shown = text.start + text.appeared();
             self.set_playhead(shown, window, cx);
         }
+    }
+
+    fn choose_animation(
+        &mut self,
+        animation: Animation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_adjusting(window, cx);
+        self.change_text(window, cx, |text| text.animation = animation);
+        self.end_adjusting(window, cx);
+        self.play_animation(cx);
+    }
+
+    /// Plays how the selected text appears, from shortly before it to shortly after.
+    fn play_animation(&mut self, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
+        let Some((start, appeared)) = self
+            .selected_text()
+            .filter(|text| text.text.animation != Animation::None)
+            .map(|text| (text.start, text.appeared()))
+        else {
+            return;
+        };
+        let Some(transport) = &mut self.transport else {
+            return;
+        };
+        self.playhead = start.saturating_sub(AROUND);
+        transport.player.seek(self.playhead);
+        transport.player.play();
+        transport.stop_at = Some(start + appeared + AROUND);
+        self.remember_playhead();
+        cx.notify();
     }
 
     /// Brings the field and sliders up to date with the selected text. Call before each
@@ -224,6 +272,17 @@ impl MainView {
                 }))
         });
         let styles = div().flex().flex_wrap().gap_2().children(styles);
+        let animations = Animation::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, animation)| {
+                chooser(("text-animation", i), text.animation == animation)
+                    .label(animation_name(animation))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_animation(animation, window, cx)
+                    }))
+            });
+        let animations = div().flex().flex_wrap().gap_2().children(animations);
         let mut sections = vec![
             Section {
                 title: t!("text").into_owned(),
@@ -234,6 +293,10 @@ impl MainView {
             Section {
                 title: t!("style").into_owned(),
                 body: styles.into_any_element(),
+            },
+            Section {
+                title: t!("animation").into_owned(),
+                body: animations.into_any_element(),
             },
         ];
         for (setting, slider) in Setting::ALL.into_iter().zip(&self.texts.sliders) {

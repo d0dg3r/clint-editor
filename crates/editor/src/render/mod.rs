@@ -1,6 +1,7 @@
 //! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
 //! Preview and export both use it.
 
+use crate::animation::Motion;
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
 use crate::media::frame::{Curve, Frame, Orientation, Plane};
@@ -119,7 +120,24 @@ pub struct Renderer {
 struct Over {
     rect: [f32; 4],
     opacity: f32,
-    pad: [f32; 3],
+    /// The layer is written down to `top` of its height, and on to `bottom` as far as
+    /// `cut` of its width: left of it, or with `from_right` right of it. What is not yet
+    /// written shows `behind_colour` within `behind`, and nothing elsewhere.
+    top: f32,
+    bottom: f32,
+    cut: f32,
+    behind: [f32; 4],
+    behind_colour: [f32; 4],
+    from_right: u32,
+    pad: [u32; 3],
+}
+
+/// A text layer and how it is to be laid on the picture.
+pub(crate) struct Lettering<'a> {
+    pub(crate) layer: &'a TextLayer,
+    pub(crate) motion: Motion,
+    /// From 0 to 1, beside that of the motion.
+    pub(crate) opacity: f32,
 }
 
 impl Renderer {
@@ -177,7 +195,7 @@ impl Renderer {
         &self,
         clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         size: Size,
     ) -> Result<Picture, RenderError> {
         self.render(size, |gpu, encoder, target| {
@@ -320,7 +338,7 @@ impl Gpu {
         target: &wgpu::TextureView,
         clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         size: Size,
     ) -> Result<(), RenderError> {
         let gpu = self;
@@ -356,7 +374,11 @@ impl Gpu {
                 behind = Some(draw(true));
             }
         }
-        let words = words.map(|words| (words, 1.0));
+        let words = words.map(|layer| Lettering {
+            layer,
+            motion: Motion::STILL,
+            opacity: 1.0,
+        });
         let words = self.text_bindings(words.as_slice(), size)?;
         let overlays = self.overlay_bindings(overlays, size)?;
         let texts = self.text_bindings(texts, size)?;
@@ -414,16 +436,17 @@ impl Gpu {
     /// Uploads text layers to be drawn over a film of size `film`.
     fn text_bindings(
         &self,
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         film: Size,
     ) -> Result<Vec<wgpu::BindGroup>, RenderError> {
         texts
             .iter()
-            .map(|&(text, opacity)| {
-                if !self.fits(text.size.width, text.size.height) {
+            .map(|text| {
+                let size = text.layer.size;
+                if !self.fits(size.width, size.height) {
                     return Err(RenderError::UnsupportedSize);
                 }
-                Ok(self.text_binding(text, opacity, film))
+                Ok(self.text_binding(text, film))
             })
             .collect()
     }
@@ -539,8 +562,13 @@ impl Gpu {
     }
 
     /// Uploads a text layer and describes where to draw it.
-    fn text_binding(&self, text: &TextLayer, opacity: f32, film: Size) -> wgpu::BindGroup {
+    fn text_binding(&self, lettering: &Lettering<'_>, film: Size) -> wgpu::BindGroup {
         let gpu = self;
+        let Lettering {
+            layer: text,
+            motion,
+            opacity,
+        } = *lettering;
         let picture = self.upload_texture(
             text.size,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -548,15 +576,32 @@ impl Gpu {
             text.size.width * 4,
         );
         let (width, height) = (film.width as f32, film.height as f32);
+        let (own_width, own_height) = (text.size.width as f32, text.size.height as f32);
+        // About its middle, and from below.
+        let grown = (motion.scale - 1.0) / 2.0;
+        let below = motion.below * width.min(height);
+        let written = written(text, motion.typed);
+        let (behind, behind_colour) = text.behind.unwrap_or_default();
         let uniform = Over {
             rect: [
-                text.left as f32 / width,
-                text.top as f32 / height,
-                text.size.width as f32 / width,
-                text.size.height as f32 / height,
+                (text.left as f32 - grown * own_width) / width,
+                (text.top as f32 - grown * own_height + below) / height,
+                own_width * motion.scale / width,
+                own_height * motion.scale / height,
             ],
-            opacity,
-            pad: [0.0; 3],
+            opacity: opacity * motion.opacity,
+            top: written.top / own_height,
+            bottom: written.bottom / own_height,
+            cut: written.cut / own_width,
+            behind: [
+                behind[0] / own_width,
+                behind[1] / own_height,
+                behind[2] / own_width,
+                behind[3] / own_height,
+            ],
+            behind_colour,
+            from_right: written.from_right.into(),
+            pad: [0; 3],
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -628,6 +673,54 @@ impl Gpu {
             size,
         );
         texture.create_view(&Default::default())
+    }
+}
+
+/// How far a layer is written: everything above `top`, and down to `bottom` on one side
+/// of `cut`, in the layer's pixels.
+struct Written {
+    top: f32,
+    bottom: f32,
+    cut: f32,
+    from_right: bool,
+}
+
+/// How far `layer` is written with its first `typed` characters.
+fn written(layer: &TextLayer, typed: Option<usize>) -> Written {
+    let whole = Written {
+        top: f32::MAX,
+        bottom: f32::MAX,
+        cut: 0.0,
+        from_right: false,
+    };
+    let Some(typed) = typed else {
+        return whole;
+    };
+    // The first line that is not finished.
+    let Some((index, line)) = layer
+        .lines
+        .iter()
+        .enumerate()
+        .find(|(_, line)| typed < line.first + line.ends.len())
+    else {
+        return whole;
+    };
+    let count = typed.saturating_sub(line.first);
+    let cut = match count.checked_sub(1) {
+        Some(last) => line.ends[last],
+        None if line.rtl => f32::MAX,
+        None => f32::MIN,
+    };
+    Written {
+        // The first and last lines reach to the edges, with what sticks out of them.
+        top: if index == 0 { 0.0 } else { line.top },
+        bottom: if index + 1 == layer.lines.len() {
+            f32::MAX
+        } else {
+            line.bottom
+        },
+        cut,
+        from_right: line.rtl,
     }
 }
 

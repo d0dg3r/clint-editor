@@ -56,6 +56,10 @@ _Avoid_: Caption, subtitle
 An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap. A spoken comment for the film is a sound and is pinned to its anchor clip.
 _Avoid_: Music (as the general term), soundtrack, audio clip
 
+**Animation**:
+How a text appears: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set.
+_Avoid_: Effect (which changes the picture of a clip), motion
+
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
 _Avoid_: Parent clip

@@ -317,6 +317,7 @@ fn texts_and_their_anchors_survive_saving() {
         opacity: 80,
         fade_in: ms(300),
         fade_out: ms(400),
+        animation: editor::Animation::Rise,
     };
     let edit = Edit::AddText {
         at: ms(4000),

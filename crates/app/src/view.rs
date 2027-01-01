@@ -388,10 +388,9 @@ impl MainView {
 
     /// Shows the text or overlay held in its lane, where the playhead is not on it.
     fn preview_held(&mut self) {
-        let text = self.selected_text().map(|text| {
-            let fade = text.text.fade_in;
-            (text.start..text.end(), fade.min(text.text.length / 2))
-        });
+        let text = self
+            .selected_text()
+            .map(|text| (text.start..text.end(), text.appeared()));
         let overlay = self.selected_overlay().map(|overlay| {
             let fade = overlay.settings.fade_in;
             let half = overlay.settings.length / 2;

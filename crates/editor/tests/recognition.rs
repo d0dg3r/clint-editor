@@ -67,6 +67,7 @@ fn recognised_stretches_become_texts_as_long_as_the_stretch() {
     assert_eq!(layout.texts[0].text.words, "Hello");
     assert_eq!(layout.texts[0].start, ms(4000));
     assert_eq!(layout.texts[0].text.length, ms(800));
+    assert_eq!(layout.texts[0].text.animation, editor::Animation::None);
     assert_eq!(layout.texts[0].clip, second);
     assert_eq!(layout.texts[1].text.words, "there");
     assert_eq!(layout.texts[1].start, ms(4800));
@@ -262,7 +263,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();

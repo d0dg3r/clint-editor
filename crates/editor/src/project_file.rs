@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 /// The version of the files this app writes, and the newest it reads. Spec #57 and the
 /// released 0.1.0 ask to raise it when what is written changes.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The first version whose projects have a frame rate.
 const WITH_FRAME_RATE: u32 = 4;

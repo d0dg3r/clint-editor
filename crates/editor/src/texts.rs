@@ -2,10 +2,11 @@
 //! like the rest of the project model.
 
 use crate::anchor::{Anchor, lanes, with_copies};
+use crate::animation::{Animation, Motion};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
-use crate::text::{Setting, TextStyle};
+use crate::text::{Setting, TextStyle, characters};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
@@ -38,6 +39,8 @@ pub struct Text {
     pub fade_in: Duration,
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
+    /// How it appears and leaves, beside the fades.
+    pub animation: Animation,
 }
 
 impl Default for Text {
@@ -51,6 +54,7 @@ impl Default for Text {
             opacity: 100,
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
+            animation: Animation::None,
         }
     }
 }
@@ -139,6 +143,24 @@ pub struct PlacedText {
 impl PlacedText {
     pub fn end(&self) -> Duration {
         self.start + self.text.length
+    }
+
+    /// How long after its start it is seen whole: faded in, and done with its animation.
+    pub fn appeared(&self) -> Duration {
+        let text = &self.text;
+        let animated = text
+            .animation
+            .appearing(characters(&text.words), text.length);
+        text.fade_in.min(text.length / 2).max(animated)
+    }
+
+    /// What its animation does to it at a film time.
+    pub(crate) fn motion_at(&self, time: Duration) -> Motion {
+        let into = time.saturating_sub(self.start);
+        let characters = characters(&self.text.words);
+        self.text
+            .animation
+            .motion(characters, into, self.text.length)
     }
 
     /// How opaque it is at a film time, from 0 to 1. 0 outside of it.

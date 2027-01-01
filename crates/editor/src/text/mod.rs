@@ -11,6 +11,7 @@ use cosmic_text::{
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// How a text looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,6 +66,39 @@ pub(crate) struct TextLayer {
     pub(crate) size: Size,
     /// Rows from top to bottom; red, green, blue, alpha, the colours multiplied by alpha.
     pub(crate) rgba: Vec<u8>,
+    /// Where the characters lie, line by line, for text that is written one by one.
+    pub(crate) lines: Vec<Line>,
+    /// The box behind the words, which is there before they are: left, top, width and
+    /// height in the layer's pixels, and its colour, multiplied by its opacity.
+    pub(crate) behind: Option<([f32; 4], [f32; 4])>,
+}
+
+/// One line of a layer.
+pub(crate) struct Line {
+    /// The rows of the layer it takes up, in pixels.
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+    /// How many characters come before it.
+    pub(crate) first: usize,
+    /// For each of its characters, how far from the line's start the line is written with
+    /// it, as a position across the layer in pixels.
+    pub(crate) ends: Vec<f32>,
+    /// Written from the right.
+    pub(crate) rtl: bool,
+}
+
+/// How many characters, as people see them, a text has to be written with.
+pub(crate) fn characters(words: &str) -> usize {
+    words
+        .trim_end()
+        .split(['\r', '\n'])
+        .map(|line| plain(line).graphemes(true).count())
+        .sum()
+}
+
+/// The words as they are laid out.
+fn plain(words: &str) -> String {
+    words.replace("\r\n", "\n").replace('\t', "    ")
 }
 
 /// What a style means. Lengths marked "em" are multiples of the font size.
@@ -167,7 +201,7 @@ impl Typesetter {
         if setting.words.trim().is_empty() {
             return None;
         }
-        let words = setting.words.replace("\r\n", "\n").replace('\t', "    ");
+        let words = plain(setting.words);
         let look = look(setting.style);
         let (film_width, film_height) = (film.width as f32, film.height as f32);
         let mut font_size = look.size * setting.scale * film_width.min(film_height);
@@ -295,11 +329,22 @@ impl Typesetter {
             }
         };
         let rgba = blend((&words_cover, look.colour), behind);
+        let lines = lines(&buffer, &look.place, width, padding, margin);
+        let behind = look.box_behind.map(|[r, g, b, a]| {
+            let opacity = f32::from(a) / 255.0;
+            let colour = [r, g, b].map(|v| f32::from(v) / 255.0 * opacity);
+            (
+                [margin, margin, width, height],
+                [colour[0], colour[1], colour[2], opacity],
+            )
+        });
         Some(TextLayer {
             left: (left - margin) as i32,
             top: (top - margin) as i32,
             size,
             rgba,
+            lines,
+            behind,
         })
     }
 
@@ -315,6 +360,65 @@ impl Typesetter {
         buffer.shape_until_scroll(&mut self.fonts, false);
         buffer
     }
+}
+
+/// Where the characters of each laid out line lie in the layer.
+fn lines(buffer: &Buffer, place: &Place, width: f32, padding: [f32; 2], margin: f32) -> Vec<Line> {
+    // Characters of the paragraphs before each one.
+    let mut before = vec![0];
+    for line in &buffer.lines {
+        let characters = line.text().graphemes(true).count();
+        before.push(before[before.len() - 1] + characters);
+    }
+    buffer
+        .layout_runs()
+        .map(|run| {
+            let aligned = match place {
+                Place::Middle => (width - run.line_w) / 2.0,
+                Place::LowerLeft { .. } => padding[0],
+            };
+            let starts: Vec<usize> = run.text.grapheme_indices(true).map(|(at, _)| at).collect();
+            // The character a byte of the paragraph belongs to.
+            let character = |byte| starts.partition_point(|&start| start <= byte).max(1) - 1;
+            let from = run.glyphs.iter().map(|g| character(g.start)).min();
+            let to = run.glyphs.iter().map(|g| character(g.end - 1) + 1).max();
+            let (from, to) = (from.unwrap_or(0), to.unwrap_or(0));
+            let start = if run.rtl { f32::MAX } else { f32::MIN };
+            let mut ends = vec![start; to - from];
+            for glyph in run.glyphs {
+                // A ligature is several characters in one shape, each with its share.
+                let first = character(glyph.start);
+                let count = character(glyph.end - 1) + 1 - first;
+                for i in 0..count {
+                    let share = glyph.w / count as f32;
+                    let end = &mut ends[first - from + i];
+                    *end = if run.rtl {
+                        end.min(glyph.x + glyph.w - share * (i + 1) as f32)
+                    } else {
+                        end.max(glyph.x + share * (i + 1) as f32)
+                    };
+                }
+            }
+            // With each character the line is written at least as far as before.
+            let mut reached = if run.rtl { f32::MAX } else { f32::MIN };
+            for end in &mut ends {
+                reached = if run.rtl {
+                    reached.min(*end)
+                } else {
+                    reached.max(*end)
+                };
+                *end = margin + aligned + reached;
+            }
+            let top = margin + padding[1] + run.line_top;
+            Line {
+                top,
+                bottom: top + run.line_height,
+                first: before[run.line_i] + from,
+                ends,
+                rtl: run.rtl,
+            }
+        })
+        .collect()
 }
 
 /// How much of each pixel something covers.
