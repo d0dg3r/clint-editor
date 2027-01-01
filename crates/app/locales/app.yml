@@ -448,6 +448,12 @@ movement_left:
 movement_right:
   en: To the right
   de: Nach rechts
+movement_left_hint:
+  en: The view moves to the left
+  de: Der Blick wandert nach links
+movement_right_hint:
+  en: The view moves to the right
+  de: Der Blick wandert nach rechts
 empty_borders:
   en: Empty borders
   de: Leere Ränder
@@ -458,7 +464,7 @@ borders_blur:
   en: Blurred
   de: Unscharf
 borders_crop:
-  en: Crop
+  en: Fill
   de: Zuschneiden
 borders_black:
   en: Black

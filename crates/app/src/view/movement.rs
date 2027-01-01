@@ -22,7 +22,14 @@ impl MainView {
                 Some(Movement::Left) => t!("movement_left"),
                 Some(Movement::Right) => t!("movement_right"),
             };
-            chooser(("movement", i), clip.movement == movement)
+            let button = chooser(("movement", i), clip.movement == movement);
+            // "Left" alone does not say whether the view or the photo goes there.
+            let button = match movement {
+                Some(Movement::Left) => button.tooltip(t!("movement_left_hint").into_owned()),
+                Some(Movement::Right) => button.tooltip(t!("movement_right_hint").into_owned()),
+                _ => button,
+            };
+            button
                 .label(name.into_owned())
                 .disabled(self.busy)
                 .on_click(cx.listener(move |this, _, window, cx| {

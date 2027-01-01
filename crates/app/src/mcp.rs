@@ -335,6 +335,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
     json!({
         "playhead_ms": millis(playhead),
         "length_ms": millis(layout.length),
+        "aspect_ratio": layout.aspect_ratio,
         "clips": layout.clips.iter().map(|clip| {
             let (kind, source, title) = match &clip.kind {
                 ClipKind::Video { source } => ("video", Some(path_text(source)), None),
@@ -358,6 +359,9 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             if clip.source().is_some() {
                 listed["part"] = json!(shares(clip.shown));
                 listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
+                // As the source is meant to be seen, before the rotation.
+                listed["picture_size"] = json!(clip.shape.map(|size| [size.width, size.height]));
+                listed["borders"] = json!(clip.borders);
             }
             // What `set_movement` changes, in the words it takes.
             if matches!(clip.kind, ClipKind::Photo { .. }) {
@@ -386,6 +390,13 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "start_ms": millis(text.start),
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
+                // Null where the style places it.
+                "position_x": text.text.position.map(|[x, _]| x),
+                "position_y": text.text.position.map(|[_, y]| y),
+                "scale": text.text.scale,
+                "opacity": text.text.opacity,
+                "fade_in_ms": millis(text.text.fade_in),
+                "fade_out_ms": millis(text.text.fade_out),
             });
             list_look(&mut listed, text.text.style, text.text.colours, text.text.font);
             listed
@@ -1026,6 +1037,41 @@ mod tests {
         assert!(card["text_background"].is_null());
         assert_eq!(shown["font"], "neutral");
         assert_eq!(card["font"], "neutral");
+    }
+
+    #[test]
+    fn what_decides_how_the_picture_looks_is_listed() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-listed-{}.ppm", std::process::id()));
+        let mut picture = b"P6 40 30 255 ".to_vec();
+        picture.extend([128; 40 * 30 * 3]);
+        std::fs::write(&file, picture).unwrap();
+        editor.apply(Edit::AddMedia(file.clone())).unwrap();
+        let text = editor::Text {
+            words: "Hello".into(),
+            position: Some([0.25, 0.75]),
+            scale: 2.0,
+            opacity: 60,
+            fade_in: Duration::from_millis(100),
+            fade_out: Duration::from_millis(200),
+            ..Default::default()
+        };
+        let at = Duration::ZERO;
+        editor.apply(Edit::AddText { at, text }).unwrap();
+
+        let listed = snapshot(&editor.layout(), at);
+        std::fs::remove_file(file).unwrap();
+
+        assert_eq!(listed["aspect_ratio"], "standard");
+        assert_eq!(listed["clips"][0]["picture_size"], json!([40, 30]));
+        assert_eq!(listed["clips"][0]["borders"], "blur");
+        let text = &listed["texts"][0];
+        assert_eq!(text["position_x"], 0.25);
+        assert_eq!(text["position_y"], 0.75);
+        assert_eq!(text["scale"], 2.0);
+        assert_eq!(text["opacity"], 60);
+        assert_eq!(text["fade_in_ms"], 100);
+        assert_eq!(text["fade_out_ms"], 200);
     }
 
     #[test]
