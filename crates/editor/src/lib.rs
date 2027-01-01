@@ -31,6 +31,7 @@ mod saver;
 mod shown_part;
 mod snap;
 mod sounds;
+mod speech_look;
 mod speed;
 mod text;
 mod texts;
@@ -144,6 +145,10 @@ pub enum Edit {
     AddText { at: Duration, text: Text },
     /// Gives a text other words, another look or colours, place or length.
     SetText { text: TextId, to: Text },
+    /// Gives every text from speech, of clips and comments, the look of this one, which has
+    /// to be one of them: style, colours, font, size, place, opacity, fades and animation.
+    /// Words, start and length stay. Texts recognised later take the look as well.
+    UseLookForSpeech { text: TextId },
     /// Lets a text start at another film time. It belongs to the clip there afterwards.
     MoveText { text: TextId, to: Duration },
     /// Lays a video or image over the film from a film time on. It belongs to the clip
@@ -278,6 +283,8 @@ pub enum EditError {
     NoClip,
     /// The file has no audible sound, so it cannot be a spoken comment.
     Silent,
+    /// The text was typed, so its look is not one for the texts from speech.
+    NotSpeech,
 }
 
 impl std::fmt::Display for EditError {
@@ -294,6 +301,7 @@ impl std::fmt::Display for EditError {
             EditError::NoRoomToSplit => write!(f, "no room to split here"),
             EditError::NoClip => write!(f, "there is no clip"),
             EditError::Silent => write!(f, "the recording is silent"),
+            EditError::NotSpeech => write!(f, "the text is not from speech"),
         }
     }
 }
@@ -659,6 +667,10 @@ impl Editor {
             }
             Edit::SetText { text, to } => {
                 self.project.set_text(text, to).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::UseLookForSpeech { text } => {
+                self.use_look_for_speech(text)?;
                 Ok(None)
             }
             Edit::MoveText { text, to } => {

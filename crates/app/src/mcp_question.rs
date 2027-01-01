@@ -97,6 +97,16 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
             }
             with(change(text_at(before, *text)), changes)
         }
+        Edit::UseLookForSpeech { text } => {
+            let sentence = t!("mcp_want_speech_look", what = text_at(before, *text));
+            let others = (before.texts.iter())
+                .filter(|other| other.from_speech && other.id != *text)
+                .count();
+            with(
+                sentence,
+                vec![t!("mcp_speech_look_for", count = others).into_owned()],
+            )
+        }
         Edit::MoveText { text, to } => moved(text_at(before, *text), *to),
         Edit::MoveOverlay { overlay, to } => moved(overlay_at(before, *overlay), *to),
         Edit::MoveSound { sound, to } => moved(sound_at(before, *sound), *to),

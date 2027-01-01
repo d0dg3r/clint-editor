@@ -104,7 +104,7 @@ pub(crate) struct StoredText {
     #[serde(flatten)]
     pub(crate) anchor: Anchor,
     #[serde(flatten)]
-    text: Text,
+    pub(crate) text: Text,
     /// The comment sound these words were taken from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) from_sound: Option<SoundId>,
@@ -139,7 +139,7 @@ impl StoredText {
     }
 
     /// Whether the words were taken from speech. Older files say that by `from_sound` only.
-    fn is_speech(&self) -> bool {
+    pub(crate) fn is_speech(&self) -> bool {
         self.speech || self.from_sound.is_some() || self.from_clip.is_some()
     }
 

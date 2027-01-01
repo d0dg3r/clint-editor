@@ -57,7 +57,7 @@ A video or image that lies above the main track, for example picture-in-picture 
 _Avoid_: PiP, second video track
 
 **Text**:
-Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well.
+Words shown on top of the picture, always in front of all overlays. It belongs to its anchor clip. Words taken from speech are a text as well. One of them can lend its look to all the others from speech; the project keeps that look for those recognised later.
 _Avoid_: Caption, subtitle
 
 **Sound**:

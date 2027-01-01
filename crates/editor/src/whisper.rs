@@ -4,8 +4,9 @@
 //! into the film by an edit, which divides long stretches into texts of at most two lines.
 
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::speech_look::SpeechLook;
 use crate::text::Typesetter;
-use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text, TextStyle};
+use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::env;
@@ -220,8 +221,9 @@ impl Editor {
     }
 
     /// Writes what was heard as texts, into the film as it is now: what has been trimmed
-    /// away meanwhile gets none. They replace the texts written from this speech before,
-    /// and keep their style, colours and font where all of those agree.
+    /// away meanwhile gets none. They replace the texts written from this speech before.
+    /// They take the project's look for speech, and in each part of it what all the texts
+    /// they replace agree on instead.
     pub(crate) fn write_speech(&mut self, heard: &Heard) -> Result<(), EditError> {
         let same_project = heard.project == self.project_number;
         let (_, content) = (self.used_part(heard.of))
@@ -237,7 +239,12 @@ impl Editor {
             SpeechSource::Comment(id) => text.from_sound == Some(id),
             SpeechSource::Clip(id) => text.from_clip == Some(id),
         });
-        let look = shared_look(old.map(|placed| &placed.text));
+        let film = layout.aspect_ratio.size(1080);
+        let mut typesetter = Typesetter::new();
+        let old: Vec<SpeechLook> = old
+            .map(|placed| SpeechLook::of(&placed.text, &mut typesetter, film))
+            .collect();
+        let look = self.project.speech_look.kept(&old);
 
         // The clip the texts lie on, and for a comment where its sound starts.
         let (clip, start) = match heard.of {
@@ -256,12 +263,14 @@ impl Editor {
             return Ok(());
         };
 
-        let film = layout.aspect_ratio.size(1080);
-        let mut typesetter = Typesetter::new();
-        let text_of = |words: String, length: Duration| Text {
-            words,
-            length,
-            ..look.clone()
+        let text_of = |words: String, length: Duration| {
+            let mut text = Text {
+                words,
+                length,
+                ..Text::default()
+            };
+            look.set(&mut text);
+            text
         };
         for stretch in &heard.stretches {
             let said: Vec<Word> = stretch.iter().filter(used).cloned().collect();
@@ -274,19 +283,15 @@ impl Editor {
                 let length = said.end.min(content.end).saturating_sub(from);
                 match (heard.of, start) {
                     (SpeechSource::Comment(sound), Some(start)) => {
-                        let text = text_of(words, length);
+                        let mut text = text_of(words, length);
+                        look.place(&mut text, &mut typesetter, film, None);
                         let at = start + (from - content.start);
                         self.project
                             .add_text_on_clip(placed.id, at, text, Some(sound));
                     }
                     (SpeechSource::Clip(id), _) => {
                         let mut text = text_of(words, placed.film_length(length));
-                        // A name tag keeps its corner; other words go to the lower edge.
-                        if text.style != TextStyle::LowerThird {
-                            let area = typesetter.area(&text.setting(), film);
-                            text.position =
-                                area.map(|[.., height]| [0.5, 1.0 - BELOW - height / 2.0]);
-                        }
+                        look.place(&mut text, &mut typesetter, film, Some(1.0 - BELOW));
                         self.project.add_speech_of_clip(id, from, text);
                     }
                     (SpeechSource::Comment(_), None) => {}
@@ -310,31 +315,6 @@ impl Editor {
                     .map(|text| text.clip)
             })
             .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
-    }
-}
-
-/// The style, colours and font these texts have, each where all of them have the same one,
-/// so that writing them anew keeps what was chosen for them all.
-fn shared_look<'a>(mut texts: impl Iterator<Item = &'a Text>) -> Text {
-    let fresh = Text::default();
-    let Some(first) = texts.next() else {
-        return fresh;
-    };
-    let (mut style, mut colours, mut font) = (true, true, true);
-    for text in texts {
-        style &= text.style == first.style;
-        colours &= text.colours == first.colours;
-        font &= text.font == first.font;
-    }
-    Text {
-        style: if style { first.style } else { fresh.style },
-        colours: if colours {
-            first.colours
-        } else {
-            fresh.colours
-        },
-        font: if font { first.font } else { fresh.font },
-        ..fresh
     }
 }
 

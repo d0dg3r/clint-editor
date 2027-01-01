@@ -44,6 +44,7 @@ pub fn edit(error: &EditError) -> String {
         EditError::NoRoomToSplit => t!("error_no_room_to_split").into_owned(),
         EditError::NoClip => t!("error_no_clip").into_owned(),
         EditError::Silent => t!("error_silent").into_owned(),
+        EditError::NotSpeech => t!("error_not_speech").into_owned(),
     }
 }
 

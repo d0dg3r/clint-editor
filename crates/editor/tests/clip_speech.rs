@@ -6,8 +6,8 @@ mod common;
 
 use common::{added, ms, video};
 use editor::{
-    AspectRatio, Background, ClipId, Colours, Edge, Edit, Editor, Item, RecognitionError,
-    SpeechProgress, SpeechSource, Speed, Text, TextFont, TextStyle,
+    Animation, AspectRatio, Background, ClipId, Colours, Edge, Edit, Editor, Item,
+    RecognitionError, SpeechProgress, SpeechSource, Speed, Text, TextFont, TextStyle,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -604,4 +604,311 @@ fn a_job_tells_how_far_it_is_and_can_be_cancelled() {
     assert_eq!(result.unwrap_err(), RecognitionError::Cancelled);
     assert!(started.elapsed() < Duration::from_secs(30));
     assert!(editor.layout().texts.is_empty());
+}
+
+// --- One look for all texts from speech ---------------------------------------------
+
+/// A spoken comment from a film time on, recognised.
+fn spoken_comment(editor: &mut Editor, dir: &Path, at: u64) {
+    let path = dir.join("spoken.wav");
+    let status = common::tool("ffmpeg")
+        .args(["-f", "lavfi", "-i", "sine=frequency=500:duration=2", "-y"])
+        .arg(&path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let edit = Edit::AddComment { path, at: ms(at) };
+    let Some(Item::Sound(sound)) = editor.apply(edit).unwrap() else {
+        panic!("no comment");
+    };
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+}
+
+fn typed(editor: &mut Editor, at: u64) {
+    let text = Text {
+        words: "Typed".into(),
+        ..Text::default()
+    };
+    editor.apply(Edit::AddText { at: ms(at), text }).unwrap();
+}
+
+/// Gives a text a look that differs from a fresh one in every part.
+fn restyled(editor: &mut Editor, index: usize) -> Text {
+    let placed = editor.layout().texts[index].clone();
+    let to = Text {
+        style: TextStyle::Box,
+        colours: Colours {
+            text: Some([250, 220, 0]),
+            background: Some(Background::Colour([0, 0, 90])),
+        },
+        font: TextFont::Serif,
+        scale: 1.5,
+        position: Some([0.4, 0.2]),
+        opacity: 60,
+        fade_in: ms(200),
+        fade_out: ms(100),
+        animation: Animation::Rise,
+        ..placed.text
+    };
+    editor
+        .apply(Edit::SetText {
+            text: placed.id,
+            to: to.clone(),
+        })
+        .unwrap();
+    to
+}
+
+fn use_for_speech(editor: &mut Editor, index: usize) {
+    let text = editor.layout().texts[index].id;
+    editor.apply(Edit::UseLookForSpeech { text }).unwrap();
+}
+
+/// Everything of a text but its words and length.
+fn look_of(text: &Text) -> Text {
+    Text {
+        words: String::new(),
+        length: ms(1000),
+        position: None,
+        ..text.clone()
+    }
+}
+
+/// Where the middle of a text lies across the picture, and its lower edge.
+fn lower_edge(editor: &Editor, text: &Text) -> [f32; 2] {
+    let size = editor.layout().aspect_ratio.size(1080);
+    let [left, top, width, height] = editor.text_area(text, size).unwrap();
+    [left + width / 2.0, top + height]
+}
+
+#[track_caller]
+fn assert_edges(editor: &Editor, texts: &[&Text], expected: [f32; 2]) {
+    for text in texts {
+        let edge = lower_edge(editor, text);
+        assert!(
+            (edge[0] - expected[0]).abs() < 0.003 && (edge[1] - expected[1]).abs() < 0.003,
+            "{:?} lies at {edge:?}, not {expected:?}",
+            text.words
+        );
+    }
+}
+
+#[test]
+fn all_texts_from_speech_take_the_look_in_one_step() {
+    let dir = common::folder("clip_speech_look_all");
+    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    recognise(&mut editor, clip);
+    spoken_comment(&mut editor, &dir, 3000);
+    typed(&mut editor, 5000);
+    let chosen = restyled(&mut editor, 0);
+    let before = editor.layout().texts;
+    assert_eq!(before.len(), 5);
+
+    use_for_speech(&mut editor, 0);
+
+    let after = editor.layout().texts;
+    let edge = lower_edge(&editor, &chosen);
+    for (was, is) in before.iter().zip(&after) {
+        assert_eq!(is.text.words, was.text.words);
+        assert_eq!((is.start, is.text.length), (was.start, was.text.length));
+        if was.from_speech {
+            assert_eq!(look_of(&is.text), look_of(&chosen), "{}", is.text.words);
+            assert_edges(&editor, &[&is.text], edge);
+        } else {
+            assert_eq!(is, was, "a typed text stays");
+        }
+    }
+    assert!(editor.undo());
+    assert_eq!(editor.layout().texts, before);
+    assert!(editor.redo());
+    assert_eq!(editor.layout().texts, after);
+}
+
+#[test]
+fn only_a_text_from_speech_lends_its_look() {
+    let dir = common::folder("clip_speech_look_typed");
+    let (mut editor, _) = with_clip(&dir, late_tone(&dir));
+    typed(&mut editor, 1000);
+    let text = editor.layout().texts[0].id;
+    let before = editor.layout();
+
+    let refused = editor.apply(Edit::UseLookForSpeech { text });
+
+    assert_eq!(refused, Err(editor::EditError::NotSpeech));
+    assert_eq!(editor.layout(), before);
+    editor.apply(Edit::Delete(vec![Item::Text(text)])).unwrap();
+    let gone = editor.apply(Edit::UseLookForSpeech { text });
+    assert_eq!(gone, Err(editor::EditError::Gone));
+}
+
+#[test]
+fn texts_of_one_and_two_lines_share_their_lower_edge() {
+    for ratio in [AspectRatio::Wide, AspectRatio::Tall] {
+        let dir = common::folder(&format!("clip_speech_look_edge_{ratio:?}"));
+        let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+        let mut segments = vec![segment(&[("Yes", 0, 300)])];
+        segments.push(long_segment());
+        says(&dir, serde_json::json!(segments));
+        recognise(&mut editor, clip);
+        // Only the colour of the short one changes: nothing moves.
+        let placed = editor.layout().texts[0].clone();
+        let mut to = placed.text.clone();
+        to.colours.text = Some([250, 220, 0]);
+        editor
+            .apply(Edit::SetText {
+                text: placed.id,
+                to,
+            })
+            .unwrap();
+        editor.apply(Edit::SetAspectRatio(ratio)).unwrap();
+        let source = editor.layout().texts[0].text.clone();
+        let edge = lower_edge(&editor, &source);
+
+        use_for_speech(&mut editor, 0);
+
+        let texts = editor.layout().texts;
+        let all: Vec<&Text> = texts.iter().map(|placed| &placed.text).collect();
+        assert_edges(&editor, &all, edge);
+
+        // Recognised anew, they lie there too.
+        recognise(&mut editor, clip);
+        let texts = editor.layout().texts;
+        let all: Vec<&Text> = texts.iter().map(|placed| &placed.text).collect();
+        assert_edges(&editor, &all, edge);
+    }
+}
+
+#[test]
+fn texts_recognised_later_take_the_look() {
+    let dir = common::folder("clip_speech_look_later");
+    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    recognise(&mut editor, clip);
+    let chosen = restyled(&mut editor, 0);
+    let edge = lower_edge(&editor, &chosen);
+    use_for_speech(&mut editor, 0);
+    // None is left to agree on anything.
+    let all = editor.layout().texts;
+    let items = all.iter().map(|text| Item::Text(text.id)).collect();
+    editor.apply(Edit::Delete(items)).unwrap();
+
+    recognise(&mut editor, clip);
+    spoken_comment(&mut editor, &dir, 3000);
+
+    let texts = editor.layout().texts;
+    assert_eq!(texts.len(), 4);
+    for placed in &texts {
+        assert_eq!(look_of(&placed.text), look_of(&chosen), "{placed:?}");
+        assert_edges(&editor, &[&placed.text], edge);
+    }
+}
+
+#[test]
+fn recognising_again_keeps_what_the_old_texts_agree_on_over_the_look() {
+    let dir = common::folder("clip_speech_look_agreed");
+    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    recognise(&mut editor, clip);
+    let chosen = restyled(&mut editor, 0);
+    use_for_speech(&mut editor, 0);
+    // Both are made smaller and plain; only one is made fainter.
+    for (index, opacity) in [(0, 30), (1, 60)] {
+        let placed = editor.layout().texts[index].clone();
+        let to = Text {
+            scale: 0.8,
+            animation: Animation::None,
+            position: Some([0.5, 0.5]),
+            opacity,
+            ..placed.text
+        };
+        editor
+            .apply(Edit::SetText {
+                text: placed.id,
+                to,
+            })
+            .unwrap();
+    }
+
+    recognise(&mut editor, clip);
+
+    for placed in editor.layout().texts {
+        assert_eq!(placed.text.scale, 0.8);
+        assert_eq!(placed.text.animation, Animation::None);
+        assert_eq!(placed.text.opacity, chosen.opacity, "they differed");
+        assert_eq!(placed.text.style, chosen.style);
+        let [_, y] = placed.text.position.unwrap();
+        assert!((y - 0.5).abs() < 0.003, "{y}");
+    }
+}
+
+#[test]
+fn a_long_fade_fits_a_short_text() {
+    let dir = common::folder("clip_speech_look_fade");
+    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("long", 0, 4000)]),
+            segment(&[("short", 5000, 5300)])
+        ]),
+    );
+    recognise(&mut editor, clip);
+    let placed = editor.layout().texts[0].clone();
+    let to = Text {
+        fade_in: ms(2000),
+        ..placed.text
+    };
+    editor
+        .apply(Edit::SetText {
+            text: placed.id,
+            to,
+        })
+        .unwrap();
+
+    use_for_speech(&mut editor, 0);
+
+    let short = editor.layout().texts[1].clone();
+    assert_eq!(short.text.length, ms(300));
+    assert_eq!(short.text.fade_in, ms(300));
+}
+
+#[test]
+fn the_look_for_speech_is_saved_with_its_project_and_stays_with_it() {
+    let dir = common::folder("clip_speech_look_saved");
+    let (mut editor, clip) = with_clip(&dir, late_tone(&dir));
+    recognise(&mut editor, clip);
+    let plain = dir.join("plain.clint");
+    editor.save_as(&plain).unwrap();
+    let written = std::fs::read_to_string(&plain).unwrap();
+    assert!(!written.contains(r#""speech_look""#), "nothing was chosen");
+    // The named project goes on being saved; this copy stays as it is.
+    let other = dir.join("other.clint");
+    std::fs::copy(&plain, &other).unwrap();
+
+    let chosen = restyled(&mut editor, 0);
+    use_for_speech(&mut editor, 0);
+    assert!(editor.copy(&[Item::Text(editor.layout().texts[0].id)]));
+    let project = dir.join("film.clint");
+    editor.save_as(&project).unwrap();
+
+    let mut reopened = Editor::new().unwrap();
+    reopened.open(&project).unwrap();
+    reopened.use_whisper(stand_in("whisper-heard.sh"));
+    reopened.use_whisper_model(dir.join("ggml-base.bin"));
+    recognise(&mut reopened, clip);
+    for placed in reopened.layout().texts {
+        assert_eq!(look_of(&placed.text), look_of(&chosen));
+    }
+
+    // Pasted into another project, the text looks as before; that project keeps its own.
+    editor.open(&other).unwrap();
+    editor.apply(Edit::Paste { at: ms(3000) }).unwrap();
+    let pasted = editor.layout().texts.last().unwrap().clone();
+    assert_eq!(look_of(&pasted.text), look_of(&chosen));
+    let items = (editor.layout().texts.iter())
+        .map(|text| Item::Text(text.id))
+        .collect();
+    editor.apply(Edit::Delete(items)).unwrap();
+    recognise(&mut editor, clip);
+    for placed in editor.layout().texts {
+        assert_eq!(look_of(&placed.text), look_of(&Text::default()));
+    }
 }

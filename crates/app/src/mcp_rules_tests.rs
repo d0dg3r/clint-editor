@@ -248,3 +248,15 @@ fn speech_can_be_asked_of_a_video_with_sound_only() {
 
     assert!(refused.unwrap_err().contains("video"));
 }
+
+#[test]
+fn a_typed_text_lends_its_look_to_nothing() {
+    let (mut editor, _, _, text) = film();
+
+    let refused = asked(
+        &mut editor,
+        json!({"kind": "use_look_for_speech", "text": text}),
+    );
+
+    assert!(refused.unwrap_err().contains("typed"));
+}

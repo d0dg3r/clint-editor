@@ -236,6 +236,9 @@ fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Resu
             }
             Ok(Edit::SetText { text: id, to })
         }
+        "use_look_for_speech" => Ok(Edit::UseLookForSpeech {
+            text: text_id(layout, need(request.text, "text")?)?,
+        }),
         "move_text" => Ok(Edit::MoveText {
             text: text_id(layout, need(request.text, "text")?)?,
             to: to_time(request)?,
@@ -511,6 +514,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
             "position_y",
         ],
         "move_text" => &["text", "to_ms"],
+        "use_look_for_speech" => &["text"],
         "set_overlay" => &[
             "overlay",
             "length_ms",

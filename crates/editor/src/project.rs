@@ -8,6 +8,7 @@ use crate::movement::{Movement, Stretch};
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
+use crate::speech_look::SpeechLook;
 use crate::speed::Speed;
 use crate::text::{self, Colours, Setting, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
@@ -38,6 +39,9 @@ pub(crate) struct Project {
     pub(crate) texts: Vec<StoredText>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) sounds: Vec<Sound>,
+    /// How texts from speech look when they are written.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub(crate) speech_look: SpeechLook,
     /// In their order: a later one is in front.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) overlays: Vec<StoredOverlay>,
