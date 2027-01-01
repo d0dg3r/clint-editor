@@ -430,6 +430,8 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "start_ms": millis(text.start),
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
+                "from_clip": text.from_clip.map(|clip| clip.number()),
+                "from_speech": text.from_speech,
                 // Null where the style places it.
                 "position_x": text.text.position.map(|[x, _]| x),
                 "position_y": text.text.position.map(|[_, y]| y),

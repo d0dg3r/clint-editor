@@ -1,23 +1,42 @@
-//! Whisper as a separate program (ADR 0005): the multilingual base model, language
-//! detection, and the stretches it writes down.
+//! Speech as texts, of spoken comments and of video clips. Whisper runs as a separate
+//! program (ADR 0005): the multilingual base model and language detection. A `SpeechJob`
+//! listens without the editor, so that the window stays usable; what it `Heard` is written
+//! into the film by an edit, which divides long stretches into texts of at most two lines.
 
-use crate::{ClipId, Editor, SoundId, Text};
+use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
+use crate::text::Typesetter;
+use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text, TextStyle};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// Official whisper.cpp source of the multilingual base model.
 const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
 const MODEL_FILE: &str = "ggml-base.bin";
 const MODEL_SHA256: &str = "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe";
 
-/// Why recognition added no texts. The comment sound stays on the film.
+/// A gap this long between two words starts a new text.
+const PAUSE: Duration = Duration::from_secs(1);
+
+/// How far above the lower edge the texts of a clip's speech lie, as a share of the
+/// picture's height.
+const BELOW: f32 = 0.06;
+
+/// How often a running program is looked at.
+const LOOK: Duration = Duration::from_millis(20);
+
+/// Why recognition added no texts. The film stays as it was.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecognitionError {
     /// There is no Whisper program to run.
@@ -28,6 +47,10 @@ pub enum RecognitionError {
     Download,
     /// The model file is not the checked multilingual base model.
     ModelCheck,
+    /// Nothing that is said was found in the clip.
+    NoSpeech,
+    /// It was cancelled.
+    Cancelled,
 }
 
 impl std::fmt::Display for RecognitionError {
@@ -37,17 +60,70 @@ impl std::fmt::Display for RecognitionError {
             RecognitionError::Failed => write!(f, "recognition failed"),
             RecognitionError::Download => write!(f, "the model could not be downloaded"),
             RecognitionError::ModelCheck => write!(f, "the model failed its check"),
+            RecognitionError::NoSpeech => write!(f, "there is no speech"),
+            RecognitionError::Cancelled => write!(f, "cancelled"),
         }
     }
 }
 
 impl std::error::Error for RecognitionError {}
 
-/// One stretch Whisper wrote down, as times from the start of the recording.
-struct Stretch {
+/// Whose speech is written down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechSource {
+    /// A spoken comment.
+    Comment(SoundId),
+    /// A video clip's own sound.
+    Clip(ClipId),
+}
+
+/// How far a `SpeechJob` is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SpeechProgress {
+    /// The speech model is downloaded, which happens once.
+    Model,
+    /// Whisper listens; the share it has done, from 0 to 1.
+    Listening(f32),
+}
+
+/// One word Whisper wrote down, with its times from the start of the source.
+#[derive(Debug, Clone, PartialEq)]
+struct Word {
+    words: String,
     from: Duration,
     to: Duration,
-    words: String,
+    /// Written to the word before without a space, as a part of a word that was cut.
+    glued: bool,
+}
+
+/// What a `SpeechJob` heard, for `Edit::WriteSpeech`.
+#[derive(Debug, Clone)]
+pub struct Heard {
+    of: SpeechSource,
+    project: u64,
+    source: PathBuf,
+    /// The words of each stretch.
+    stretches: Vec<Vec<Word>>,
+}
+
+impl Heard {
+    pub fn of(&self) -> SpeechSource {
+        self.of
+    }
+}
+
+/// Listens to the used part of a comment or clip. It works apart from the editor, so that
+/// it can run on another thread.
+pub struct SpeechJob {
+    of: SpeechSource,
+    project: u64,
+    source: PathBuf,
+    /// The used part, as times from the start of the source.
+    content: Range<Duration>,
+    program: Option<PathBuf>,
+    model: Option<PathBuf>,
+    model_url: Option<String>,
+    data_folder: Option<PathBuf>,
 }
 
 #[derive(Deserialize)]
@@ -59,9 +135,17 @@ struct WhisperFile {
 struct WhisperSegment {
     offsets: WhisperOffsets,
     text: String,
+    #[serde(default)]
+    tokens: Vec<WhisperToken>,
 }
 
 #[derive(Deserialize)]
+struct WhisperToken {
+    offsets: WhisperOffsets,
+    text: String,
+}
+
+#[derive(Deserialize, Clone, Copy)]
 struct WhisperOffsets {
     from: u64,
     to: u64,
@@ -89,32 +173,125 @@ impl Editor {
         self.recognition_problem
     }
 
-    /// Runs Whisper on the comment sound and writes its stretches as texts. Texts already
-    /// taken from that sound are replaced. Failure leaves the sound and the previous texts.
-    pub(crate) fn recognise_comment(&mut self, sound: SoundId) {
-        self.recognition_problem = None;
-        match self.stretches_of(sound) {
-            Ok(stretches) => {
-                let clip = self.clip_of_comment(sound);
-                let look = self.look_of_comment(sound);
-                self.project.delete_texts_from(sound);
-                if let Some(clip) = clip {
-                    self.add_stretches(sound, clip, stretches, look);
+    /// What listens to a comment or to a video clip. `Gone` if it is not in the film, or is
+    /// not a spoken comment or a video.
+    pub fn speech_job(&self, of: SpeechSource) -> Result<SpeechJob, EditError> {
+        let (source, content) = self.used_part(of).ok_or(EditError::Gone)?;
+        Ok(SpeechJob {
+            of,
+            project: self.project_number,
+            source,
+            content,
+            program: self.whisper.clone(),
+            model: self.whisper_model.clone(),
+            model_url: self.whisper_model_url.clone(),
+            data_folder: self.data_folder.clone(),
+        })
+    }
+
+    /// The file whose speech it is, and the part of it that the film uses.
+    fn used_part(&self, of: SpeechSource) -> Option<(PathBuf, Range<Duration>)> {
+        let layout = self.layout();
+        match of {
+            SpeechSource::Comment(id) => {
+                let sound = layout.sound(id).filter(|sound| sound.comment)?;
+                Some((sound.source.clone(), sound.content.clone()))
+            }
+            SpeechSource::Clip(id) => {
+                let clip = layout.clip(id)?;
+                match &clip.kind {
+                    ClipKind::Video { source } => Some((source.clone(), clip.content.clone())),
+                    _ => None,
                 }
             }
-            Err(problem) => self.recognition_problem = Some(problem),
         }
     }
 
-    fn stretches_of(&self, sound: SoundId) -> Result<Vec<Stretch>, RecognitionError> {
-        let source = self
-            .layout()
-            .sound(sound)
-            .map(|placed| placed.source.clone())
-            .ok_or(RecognitionError::Failed)?;
-        let program = self.whisper_program()?;
-        let model = self.whisper_model_file()?;
-        run_whisper(&program, &model, &source)
+    /// Listens and writes at once. Failure leaves the film as it was.
+    pub(crate) fn recognise(&mut self, of: SpeechSource) -> Result<(), EditError> {
+        let job = self.speech_job(of)?;
+        match job.run(&AtomicBool::new(false), |_| {}) {
+            Ok(heard) => self.write_speech(&heard),
+            Err(problem) => {
+                self.recognition_problem = Some(problem);
+                Ok(())
+            }
+        }
+    }
+
+    /// Writes what was heard as texts, into the film as it is now: what has been trimmed
+    /// away meanwhile gets none. They replace the texts written from this speech before,
+    /// and keep their style, colours and font where all of those agree.
+    pub(crate) fn write_speech(&mut self, heard: &Heard) -> Result<(), EditError> {
+        let same_project = heard.project == self.project_number;
+        let (_, content) = (self.used_part(heard.of))
+            .filter(|(source, _)| same_project && *source == heard.source)
+            .ok_or(EditError::Gone)?;
+        let layout = self.layout();
+        let old = layout.texts.iter().filter(|text| match heard.of {
+            SpeechSource::Comment(id) => text.from_sound == Some(id),
+            SpeechSource::Clip(id) => text.from_clip == Some(id),
+        });
+        let look = shared_look(old.map(|placed| &placed.text));
+
+        // The clip the texts lie on, and for a comment where its sound starts.
+        let (clip, start) = match heard.of {
+            SpeechSource::Comment(id) => {
+                let clip = self.clip_of_comment(id);
+                let start = layout.sound(id).map(|sound| sound.start);
+                self.project.delete_texts_from(id);
+                (clip, start)
+            }
+            SpeechSource::Clip(id) => {
+                self.project.delete_speech_of_clip(id);
+                (Some(id), None)
+            }
+        };
+        let Some(placed) = clip.and_then(|id| layout.clip(id)) else {
+            return Ok(());
+        };
+
+        let film = layout.aspect_ratio.size(1080);
+        let mut typesetter = Typesetter::new();
+        let text_of = |words: String, length: Duration| Text {
+            words,
+            length,
+            ..look.clone()
+        };
+        for stretch in &heard.stretches {
+            let used: Vec<Word> = (stretch.iter())
+                .filter(|word| content.contains(&((word.from + word.to) / 2)))
+                .cloned()
+                .collect();
+            let pieces = divide(used, |words| {
+                let text = text_of(words.to_owned(), Duration::ZERO);
+                typesetter.lines(&text.setting(), film) <= 2
+            });
+            for (words, said) in pieces {
+                let from = said.start.clamp(content.start, content.end);
+                let length = said.end.min(content.end).saturating_sub(from);
+                match (heard.of, start) {
+                    (SpeechSource::Comment(sound), Some(start)) => {
+                        let text = text_of(words, length);
+                        let at = start + (from - content.start);
+                        self.project
+                            .add_text_on_clip(placed.id, at, text, Some(sound));
+                    }
+                    (SpeechSource::Clip(id), _) => {
+                        let mut text = text_of(words, placed.film_length(length));
+                        // A name tag keeps its corner; other words go to the lower edge.
+                        if text.style != TextStyle::LowerThird {
+                            let area = typesetter.area(&text.setting(), film);
+                            text.position =
+                                area.map(|[.., height]| [0.5, 1.0 - BELOW - height / 2.0]);
+                        }
+                        self.project.add_speech_of_clip(id, from, text);
+                    }
+                    (SpeechSource::Comment(_), None) => {}
+                }
+            }
+        }
+        Ok(())
     }
 
     fn clip_of_comment(&self, sound: SoundId) -> Option<ClipId> {
@@ -132,59 +309,254 @@ impl Editor {
             })
             .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
     }
+}
 
-    /// The style, colours and font the texts of a comment have, each where all of them have
-    /// the same one, so that writing them anew keeps what was chosen for them all.
-    fn look_of_comment(&self, sound: SoundId) -> Text {
-        let mut texts = (self.layout().texts.into_iter())
-            .filter(|placed| placed.from_sound == Some(sound))
-            .map(|placed| placed.text);
-        let fresh = Text::default();
-        let Some(first) = texts.next() else {
-            return fresh;
-        };
-        let (mut style, mut colours, mut font) = (true, true, true);
-        for text in texts {
-            style &= text.style == first.style;
-            colours &= text.colours == first.colours;
-            font &= text.font == first.font;
+/// The style, colours and font these texts have, each where all of them have the same one,
+/// so that writing them anew keeps what was chosen for them all.
+fn shared_look<'a>(mut texts: impl Iterator<Item = &'a Text>) -> Text {
+    let fresh = Text::default();
+    let Some(first) = texts.next() else {
+        return fresh;
+    };
+    let (mut style, mut colours, mut font) = (true, true, true);
+    for text in texts {
+        style &= text.style == first.style;
+        colours &= text.colours == first.colours;
+        font &= text.font == first.font;
+    }
+    Text {
+        style: if style { first.style } else { fresh.style },
+        colours: if colours {
+            first.colours
+        } else {
+            fresh.colours
+        },
+        font: if font { first.font } else { fresh.font },
+        ..fresh
+    }
+}
+
+/// The words of a stretch as the pieces that are each one text: `fits` says whether a piece
+/// takes at most two lines. A pause starts a new one, and where a stretch needs several
+/// they are about equally long.
+fn divide(words: Vec<Word>, mut fits: impl FnMut(&str) -> bool) -> Vec<(String, Range<Duration>)> {
+    let mut units = Vec::new();
+    for word in words {
+        if fits(&word.words) {
+            units.push(word);
+        } else {
+            units.extend(letters(&word));
         }
-        Text {
-            style: if style { first.style } else { fresh.style },
-            colours: if colours {
-                first.colours
-            } else {
-                fresh.colours
-            },
-            font: if font { first.font } else { fresh.font },
-            ..fresh
+    }
+    let mut pieces = Vec::new();
+    for run in units.chunk_by(|before, after| after.from.saturating_sub(before.to) < PAUSE) {
+        let total: usize = run.iter().map(|word| word.words.chars().count() + 1).sum();
+        let mut packed = pack(run, usize::MAX, &mut fits);
+        if packed.len() > 1 {
+            let count = packed.len();
+            let mut limit = total.div_ceil(count);
+            loop {
+                packed = pack(run, limit, &mut fits);
+                if packed.len() <= count {
+                    break;
+                }
+                limit += 1;
+            }
+        }
+        pieces.extend(packed);
+    }
+    pieces
+}
+
+/// Takes words into each piece while it fits and stays within `limit` characters.
+fn pack(
+    words: &[Word],
+    limit: usize,
+    fits: &mut impl FnMut(&str) -> bool,
+) -> Vec<(String, Range<Duration>)> {
+    let mut pieces: Vec<(String, Range<Duration>)> = Vec::new();
+    for word in words {
+        if let Some((text, said)) = pieces.last_mut() {
+            let space = if word.glued { "" } else { " " };
+            let longer = format!("{text}{space}{}", word.words);
+            if longer.chars().count() <= limit && fits(&longer) {
+                *text = longer;
+                said.end = said.end.max(word.to);
+                continue;
+            }
+        }
+        pieces.push((word.words.clone(), word.from..word.to));
+    }
+    pieces
+}
+
+/// A word too long for one text, as its letters, each with its share of the word's time.
+/// So are the sentences of languages that write no spaces.
+fn letters(word: &Word) -> Vec<Word> {
+    let letters: Vec<&str> = word.words.graphemes(true).collect();
+    let share = word.to.saturating_sub(word.from) / letters.len().max(1) as u32;
+    (letters.iter().zip(0..))
+        .map(|(letter, index)| Word {
+            words: (*letter).to_owned(),
+            from: word.from + share * index,
+            to: word.from + share * (index + 1),
+            glued: index > 0 || word.glued,
+        })
+        .collect()
+}
+
+/// What Whisper writes for a noise or for music, not for something said: "[BLANK_AUDIO]",
+/// "(wind)", "*laughs*" and notes.
+fn annotation(text: &str) -> bool {
+    let bracketed = |open, close| text.starts_with(open) && text.ends_with(close);
+    bracketed('[', ']')
+        || bracketed('(', ')')
+        || bracketed('*', '*')
+        || !text.chars().any(char::is_alphanumeric)
+}
+
+/// The words of a segment with their times, from its tokens where they tell them apart, and
+/// otherwise by how long each word is.
+fn words_of(segment: &WhisperSegment) -> Vec<Word> {
+    let text = segment.text.trim();
+    let (from, to) = (segment.offsets.from, segment.offsets.to);
+    if text.is_empty() || annotation(text) || to <= from {
+        return Vec::new();
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    // A token that starts with a space starts a word.
+    let mut spoken: Vec<Vec<&WhisperToken>> = Vec::new();
+    for token in segment.tokens.iter().filter(|t| !t.text.starts_with("[_")) {
+        match spoken.last_mut() {
+            Some(word) if !token.text.starts_with(' ') => word.push(token),
+            _ => spoken.push(vec![token]),
+        }
+    }
+    let times: Vec<(u64, u64)> = if spoken.len() == words.len() {
+        spoken
+            .iter()
+            .map(|tokens| {
+                // Punctuation is often timed at the end of the pause behind a word.
+                let said = (tokens.iter().rev())
+                    .find(|token| token.text.chars().any(char::is_alphanumeric))
+                    .unwrap_or(&tokens[tokens.len() - 1]);
+                (tokens[0].offsets.from, said.offsets.to)
+            })
+            .collect()
+    } else {
+        let all: u64 = words.iter().map(|word| word.chars().count() as u64).sum();
+        let mut before = 0;
+        words
+            .iter()
+            .map(|word| {
+                let start = from + (to - from) * before / all;
+                before += word.chars().count() as u64;
+                (start, from + (to - from) * before / all)
+            })
+            .collect()
+    };
+    (words.iter().zip(times))
+        .map(|(word, (start, end))| {
+            let start = start.clamp(from, to);
+            Word {
+                words: (*word).to_owned(),
+                from: Duration::from_millis(start),
+                to: Duration::from_millis(end.clamp(start, to)),
+                glued: false,
+            }
+        })
+        .collect()
+}
+
+impl SpeechJob {
+    /// Listens to the used part. Setting `cancel` stops it, also while the model is
+    /// downloaded; `progress` is told how far it is.
+    pub fn run(
+        &self,
+        cancel: &AtomicBool,
+        mut progress: impl FnMut(SpeechProgress),
+    ) -> Result<Heard, RecognitionError> {
+        let recording = Temporary::new("wav");
+        let heard = |stretches| Heard {
+            of: self.of,
+            project: self.project,
+            source: self.source.clone(),
+            stretches,
+        };
+        let nothing = match self.of {
+            SpeechSource::Comment(_) => Ok(heard(Vec::new())),
+            SpeechSource::Clip(_) => Err(RecognitionError::NoSpeech),
+        };
+        if !self.write_recording(&recording.0, cancel)? {
+            return nothing;
+        }
+        let program = self.whisper_program()?;
+        let model = self.whisper_model_file(cancel, &mut progress)?;
+        let segments = run_whisper(&program, &model, &recording.0, cancel, &mut progress)?;
+        let stretches: Vec<Vec<Word>> = segments
+            .iter()
+            .map(|segment| {
+                let mut words = words_of(segment);
+                for word in &mut words {
+                    word.from += self.content.start;
+                    word.to += self.content.start;
+                }
+                words
+            })
+            .filter(|words| !words.is_empty())
+            .collect();
+        match stretches.is_empty() {
+            true => nothing,
+            false => Ok(heard(stretches)),
         }
     }
 
-    fn add_stretches(&mut self, sound: SoundId, clip: ClipId, stretches: Vec<Stretch>, look: Text) {
-        let layout = self.layout();
-        let Some(placed) = layout.sound(sound) else {
-            return;
-        };
-        let start = placed.start;
-        for stretch in stretches {
-            let words = stretch.words.trim().to_owned();
-            if words.is_empty() || stretch.to <= stretch.from {
-                continue;
-            }
-            let text = Text {
-                words,
-                length: stretch.to - stretch.from,
-                ..look.clone()
-            };
-            self.project
-                .add_text_on_clip(clip, start + stretch.from, text, Some(sound));
+    /// Writes the used part of the source's own sound, neither louder nor stretched, as a
+    /// WAV file. `false` if there is nothing to hear in it.
+    fn write_recording(&self, to: &Path, cancel: &AtomicBool) -> Result<bool, RecognitionError> {
+        if !self.source.is_file() {
+            return Err(RecognitionError::Failed);
         }
+        let Some(mut audio) = Audio::open(&self.source) else {
+            return Ok(false);
+        };
+        let sample = |time: Duration| (time.as_secs_f64() * f64::from(SAMPLE_RATE)).round() as i64;
+        let (mut at, end) = (sample(self.content.start), sample(self.content.end));
+        let bytes = u32::try_from((end - at).max(0) * 2).map_err(|_| RecognitionError::Failed)?;
+        let failed = |_| RecognitionError::Failed;
+        let mut file = io::BufWriter::new(File::create(to).map_err(failed)?);
+        file.write_all(&wav_header(bytes)).map_err(failed)?;
+        let mut heard = false;
+        while at < end {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(RecognitionError::Cancelled);
+            }
+            let count = (end - at).min(i64::from(SAMPLE_RATE)) as usize;
+            let mut samples = vec![0.0_f32; count * CHANNELS];
+            audio.add(at, &mut samples);
+            let mono: Vec<u8> = samples
+                .as_chunks::<CHANNELS>()
+                .0
+                .iter()
+                .flat_map(|frame| {
+                    let value = frame.iter().sum::<f32>() / CHANNELS as f32;
+                    heard |= value.abs() > SILENT;
+                    ((value.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16).to_le_bytes()
+                })
+                .collect();
+            file.write_all(&mono).map_err(failed)?;
+            at += count as i64;
+        }
+        if audio.failed() {
+            return Err(RecognitionError::Failed);
+        }
+        file.flush().map_err(failed)?;
+        Ok(heard)
     }
 
     fn whisper_program(&self) -> Result<PathBuf, RecognitionError> {
         let path = self
-            .whisper
+            .program
             .clone()
             .or_else(|| env::var_os("CLINT_WHISPER").map(PathBuf::from))
             .unwrap_or_else(default_program);
@@ -195,8 +567,12 @@ impl Editor {
         }
     }
 
-    fn whisper_model_file(&self) -> Result<PathBuf, RecognitionError> {
-        if let Some(model) = &self.whisper_model {
+    fn whisper_model_file(
+        &self,
+        cancel: &AtomicBool,
+        progress: &mut impl FnMut(SpeechProgress),
+    ) -> Result<PathBuf, RecognitionError> {
+        if let Some(model) = &self.model {
             return model
                 .is_file()
                 .then(|| model.clone())
@@ -215,16 +591,80 @@ impl Editor {
         }
         fs::create_dir_all(&folder).map_err(|_| RecognitionError::Download)?;
         let url = self
-            .whisper_model_url
+            .model_url
             .clone()
             .unwrap_or_else(|| MODEL_URL.to_owned());
-        download(&url, &path)?;
+        progress(SpeechProgress::Model);
+        download(&url, &path, cancel)?;
         if checked(&path) {
             Ok(path)
         } else {
             let _ = fs::remove_file(&path);
             Err(RecognitionError::ModelCheck)
         }
+    }
+}
+
+/// A file in the temporary folder, removed when it is done with.
+struct Temporary(PathBuf);
+
+impl Temporary {
+    fn new(extension: &str) -> Temporary {
+        static NUMBER: AtomicU64 = AtomicU64::new(0);
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        let name = format!("clint-whisper-{}-{number}.{extension}", std::process::id());
+        Temporary(env::temp_dir().join(name))
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// The start of a WAV file of `bytes` of mono 16-bit sound.
+fn wav_header(bytes: u32) -> [u8; 44] {
+    let mut header = [0; 44];
+    let fields: [&[u8]; 13] = [
+        b"RIFF",
+        &bytes.saturating_add(36).to_le_bytes(),
+        b"WAVE",
+        b"fmt ",
+        &16_u32.to_le_bytes(),
+        &1_u16.to_le_bytes(),
+        &1_u16.to_le_bytes(),
+        &SAMPLE_RATE.to_le_bytes(),
+        &(SAMPLE_RATE * 2).to_le_bytes(),
+        &2_u16.to_le_bytes(),
+        &16_u16.to_le_bytes(),
+        b"data",
+        &bytes.to_le_bytes(),
+    ];
+    for (to, from) in header.iter_mut().zip(fields.concat()) {
+        *to = from;
+    }
+    header
+}
+
+/// Waits for a program and stops it when `cancel` is set; `meanwhile` is called now and
+/// then.
+fn wait(
+    mut child: Child,
+    cancel: &AtomicBool,
+    mut meanwhile: impl FnMut(),
+) -> Result<ExitStatus, Option<io::Error>> {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(None);
+        }
+        if let Some(status) = child.try_wait().map_err(Some)? {
+            return Ok(status);
+        }
+        meanwhile();
+        thread::sleep(LOOK);
     }
 }
 
@@ -250,59 +690,80 @@ fn run_whisper(
     program: &Path,
     model: &Path,
     sound: &Path,
-) -> Result<Vec<Stretch>, RecognitionError> {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|since| since.as_nanos())
-        .unwrap_or(0);
-    let prefix = env::temp_dir().join(format!("clint-whisper-{stamp}"));
-    let status = command(program)
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(SpeechProgress),
+) -> Result<Vec<WhisperSegment>, RecognitionError> {
+    let json = Temporary::new("json");
+    let prefix = json.0.with_extension("");
+    progress(SpeechProgress::Listening(0.0));
+    let mut child = command(program)
         .args(["-m"])
         .arg(model)
         .args(["-f"])
         .arg(sound)
-        .args(["-l", "auto", "-oj", "-of"])
+        .args(["-l", "auto", "-ojf", "-of"])
         .arg(&prefix)
-        .arg("-np")
+        .args(["-np", "-pp"])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|_| RecognitionError::NoProgram)?;
-    let json = prefix.with_extension("json");
-    let parsed = (|| {
-        if !status.success() {
-            return Err(RecognitionError::Failed);
+    let percent = Arc::new(AtomicU32::new(0));
+    if let Some(said) = child.stderr.take() {
+        let percent = percent.clone();
+        // Not waited for: it ends with the pipe.
+        thread::spawn(move || {
+            for line in BufReader::new(said).split(b'\n').map_while(Result::ok) {
+                if let Some(done) = percent_of(&String::from_utf8_lossy(&line)) {
+                    percent.store(done, Ordering::Relaxed);
+                }
+            }
+        });
+    }
+    let mut told = 0;
+    let status = wait(child, cancel, || {
+        let done = percent.load(Ordering::Relaxed).min(100);
+        if done != told {
+            told = done;
+            progress(SpeechProgress::Listening(done as f32 / 100.0));
         }
-        let bytes = fs::read(&json).map_err(|_| RecognitionError::Failed)?;
-        let file: WhisperFile =
-            serde_json::from_slice(&bytes).map_err(|_| RecognitionError::Failed)?;
-        Ok(file
-            .transcription
-            .into_iter()
-            .map(|segment| Stretch {
-                from: Duration::from_millis(segment.offsets.from),
-                to: Duration::from_millis(segment.offsets.to),
-                words: segment.text,
-            })
-            .collect())
-    })();
-    let _ = fs::remove_file(&json);
-    parsed
+    });
+    match status {
+        Ok(status) if status.success() => {}
+        Err(None) => return Err(RecognitionError::Cancelled),
+        _ => return Err(RecognitionError::Failed),
+    }
+    let bytes = fs::read(&json.0).map_err(|_| RecognitionError::Failed)?;
+    // A token may hold half a letter, which is not text by itself.
+    let file: WhisperFile = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+        .map_err(|_| RecognitionError::Failed)?;
+    Ok(file.transcription)
 }
 
-fn download(url: &str, target: &Path) -> Result<(), RecognitionError> {
+/// The share in "whisper_print_progress_callback: progress =  40%".
+fn percent_of(line: &str) -> Option<u32> {
+    let done = line.split_once("progress =")?.1;
+    done.trim().strip_suffix('%')?.trim().parse().ok()
+}
+
+fn download(url: &str, target: &Path, cancel: &AtomicBool) -> Result<(), RecognitionError> {
     let temporary = target.with_extension("part");
-    let status = command(curl())
+    let child = command(curl())
         .args(["--fail", "--location", "--retry", "3", "--output"])
         .arg(&temporary)
         .arg(url)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(|_| RecognitionError::Download)?;
-    if !status.success() {
+    let problem = match wait(child, cancel, || {}) {
+        Ok(status) if status.success() => None,
+        Err(None) => Some(RecognitionError::Cancelled),
+        _ => Some(RecognitionError::Download),
+    };
+    if let Some(problem) = problem {
         let _ = fs::remove_file(&temporary);
-        return Err(RecognitionError::Download);
+        return Err(problem);
     }
     fs::rename(&temporary, target).map_err(|_| {
         let _ = fs::remove_file(&temporary);

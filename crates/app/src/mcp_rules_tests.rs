@@ -236,3 +236,15 @@ fn a_time_past_what_there_is_is_refused_though_nothing_would_change() {
 
     assert_eq!(said, Err("`to_ms` must be from 200 to 1000.".into()));
 }
+
+#[test]
+fn speech_can_be_asked_of_a_video_with_sound_only() {
+    let (mut editor, photo, _, _) = film();
+
+    let refused = asked(
+        &mut editor,
+        json!({"kind": "recognise_clip", "clip": photo}),
+    );
+
+    assert!(refused.unwrap_err().contains("video"));
+}

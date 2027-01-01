@@ -136,6 +136,7 @@ impl MainView {
                 if matches!(clip.kind, ClipKind::Video { .. }) {
                     sections.push(self.speed_section(&clip, cx));
                     sections.extend(self.level_sections(clip.levels));
+                    sections.extend(self.clip_speech_section(&clip, cx));
                 }
                 let look = self.look_sections(&clip, window, cx);
                 sections.extend(look.map(|(title, body)| Section { title, body }));

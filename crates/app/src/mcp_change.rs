@@ -145,6 +145,9 @@ fn edit_of(request: &ChangeRequest, layout: &Layout, playhead: Duration) -> Resu
         "recognise_comment" | "recognize_comment" => Ok(Edit::RecogniseComment {
             sound: sound_id(layout, need(request.sound, "sound")?)?,
         }),
+        "recognise_clip" | "recognize_clip" => Ok(Edit::RecogniseClip {
+            clip: clip_id(layout, need(request.clip, "clip")?)?,
+        }),
         "record" | "record_comment" | "start_recording" | "start_microphone" | "microphone" => {
             Err(t!("mcp_change_unknown").into_owned())
         }
@@ -451,6 +454,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "add_comment" | "insert_media" | "add_sound" | "add_overlay" => &["path", "at_ms"],
         "add_media" => &["path"],
         "recognise_comment" | "recognize_comment" => &["sound"],
+        "recognise_clip" | "recognize_clip" => &["clip"],
         // All but the first: a new card has no number yet.
         "insert_title_card" => &[
             "at_ms",

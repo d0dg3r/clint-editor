@@ -49,6 +49,39 @@ recognise_again:
 recognise_again_hint:
   en: The texts of this comment are replaced, even if they were edited.
   de: Die Texte dieses Kommentars werden ersetzt, auch wenn sie geändert wurden.
+error_no_whisper_clip:
+  en: The speech recognition program is missing. The film stays as it is.
+  de: Das Programm für die Spracherkennung fehlt. Der Film bleibt, wie er ist.
+error_recognition_clip:
+  en: The words could not be written as texts. The film stays as it is.
+  de: Die Wörter konnten nicht als Texte geschrieben werden. Der Film bleibt, wie er ist.
+error_whisper_download_clip:
+  en: The speech model could not be downloaded. The film stays as it is.
+  de: Das Sprachmodell konnte nicht geladen werden. Der Film bleibt, wie er ist.
+error_whisper_model_clip:
+  en: The speech model failed its check. The film stays as it is.
+  de: Das Sprachmodell hat die Prüfung nicht bestanden. Der Film bleibt, wie er ist.
+error_no_speech:
+  en: No speech was found. The film stays as it is.
+  de: Es wurde keine Sprache gefunden. Der Film bleibt, wie er ist.
+error_speech_cancelled:
+  en: Writing the speech was cancelled. The film stays as it is.
+  de: Das Schreiben der Sprache wurde abgebrochen. Der Film bleibt, wie er ist.
+error_speech_under_way:
+  en: Speech is already being written as texts. Ask again when that is done.
+  de: Es wird bereits Sprache als Texte geschrieben. Frag erneut, wenn das fertig ist.
+write_speech:
+  en: Write speech as texts
+  de: Sprache als Texte schreiben
+recognise_again_clip_hint:
+  en: "Texts written from this clip (%{count}) are replaced, even if they were edited. Undo brings them back."
+  de: "Die Texte aus diesem Clip (%{count}) werden ersetzt, auch wenn sie geändert wurden. Rückgängig holt sie zurück."
+speech_listening:
+  en: Listening to the speech…
+  de: Die Sprache wird angehört …
+speech_model:
+  en: Downloading the speech model, once…
+  de: Das Sprachmodell wird einmalig geladen …
 clip_binding:
   en: Clip
   de: Clip
@@ -733,6 +766,12 @@ mcp_want_add_comment_at_playhead:
 mcp_want_recognise_comment:
   en: "Write the words of %{what} as texts."
   de: "%{what} als Texte schreiben."
+mcp_want_recognise_clip:
+  en: "%{what}: write its speech as texts."
+  de: "%{what}: die Sprache als Texte schreiben."
+mcp_replaced:
+  en: "Texts from this clip that are replaced: %{count}."
+  de: "Ersetzte Texte aus diesem Clip: %{count}."
 mcp_want_title_card:
   en: "Add the title card \"%{words}\" at %{time}."
   de: "Die Titelkarte «%{words}» bei %{time} hinzufügen."
@@ -884,11 +923,11 @@ mcp_as_the_style:
   en: "as the style has it"
   de: "wie im Stil"
 mcp_tool_read_project:
-  en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
-  de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
+  en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. A text with `from_speech` was written from speech, of the comment `from_sound` or of the clip `from_clip`. Does not change the film.
+  de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ein Text mit `from_speech` wurde aus Sprache geschrieben, aus dem Kommentar `from_sound` oder dem Clip `from_clip`. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `recognise_clip` with `clip` writes the speech in the used part of a video as texts at the lower edge and replaces those written from that clip before; the answer comes when the listening has ended. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `recognise_clip` mit `clip` schreibt die Sprache im verwendeten Teil eines Videos als Texte an den unteren Rand und ersetzt die, die vorher aus diesem Clip geschrieben wurden; die Antwort kommt, wenn das Anhören fertig ist. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
@@ -1111,6 +1150,9 @@ mcp_levels_of:
 mcp_last_clip:
   en: "The last clip has no transition: no clip follows it."
   de: "Der letzte Clip hat keinen Übergang: Auf ihn folgt kein Clip."
+mcp_clip_has_no_sound:
+  en: This video has no sound.
+  de: Dieses Video hat keinen Ton.
 mcp_not_a_comment:
   en: "This sound is not a spoken comment."
   de: "Dieser Ton ist kein gesprochener Kommentar."

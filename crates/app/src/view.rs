@@ -41,11 +41,12 @@ use crate::mcp::{Ask, Verdict, WindowMcp};
 use crate::measure::{Measure, Next};
 use crate::recording::{MicError, Recording};
 use crate::sound::Output;
+use crate::speech::SpeechBar;
 use crate::transport::Transport;
 use crate::{messages, theme};
 use editor::{
     ClipId, Edit, Editor, ExportJob, Item, LastRun, Layout, PREVIEW_RATE, ProjectError,
-    RecentProject, SaveState, SaveStatus, SoundId,
+    RecentProject, SaveState, SaveStatus, SpeechSource,
 };
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Selectable as _;
@@ -64,7 +65,7 @@ pub use project::data_folder;
 use rust_i18n::t;
 pub use screen::{Places, Screen};
 use std::borrow::Cow;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -133,6 +134,12 @@ pub struct MainView {
     pasting: Option<usize>,
     /// The export that runs or has just ended.
     export: Option<Entity<ExportBar>>,
+    /// The speech that is being listened to.
+    speech: Option<Entity<SpeechBar>>,
+    /// The agent that waits for that.
+    speech_reply: Option<oneshot::Sender<Verdict>>,
+    /// Which videos have a sound, as far as it was asked.
+    with_sound: HashMap<PathBuf, bool>,
     project: ProjectInfo,
     /// The projects to go back to.
     recent: Vec<RecentProject>,
@@ -170,10 +177,7 @@ enum Action {
         path: PathBuf,
         at: Duration,
     },
-    /// Runs recognition again on a comment sound.
-    RecogniseComment {
-        sound: SoundId,
-    },
+
     /// Continues where the user left off, or with the project the app was started with.
     Resume {
         data_folder: PathBuf,
@@ -316,6 +320,9 @@ impl MainView {
             adjusting: false,
             pasting: None,
             export: None,
+            speech: None,
+            speech_reply: None,
+            with_sound: HashMap::new(),
             project: ProjectInfo::default(),
             recent: Vec::new(),
             draft_to_delete: None,
@@ -547,6 +554,17 @@ impl MainView {
                 return;
             }
         };
+        // Listening takes long, so it has a bar of its own and answers when that ends.
+        let speech = match edit {
+            Edit::RecogniseComment { sound } => Some(SpeechSource::Comment(sound)),
+            Edit::RecogniseClip { clip } => Some(SpeechSource::Clip(clip)),
+            _ => None,
+        };
+        if let Some(of) = speech {
+            self.start_speech(of, Some(ask.reply), window, cx);
+            self.show_next_agent_ask(window, cx);
+            return;
+        }
         // Copying may copy a recording and open a video, so it is an action.
         if matches!(edit, Edit::CopyTo { .. }) {
             let reply = ask.reply;
@@ -562,15 +580,7 @@ impl MainView {
             let edit = edit.clone();
             move |editor| editor.apply(edit)
         }) {
-            Some(Ok(_)) => {
-                if matches!(edit, Edit::RecogniseComment { .. })
-                    && let Some(editor) = self.editor.clone()
-                    && let Some(problem) = lock(&editor).recognition_problem()
-                {
-                    self.message = Some(messages::recognition(&problem));
-                }
-                Verdict::Accepted
-            }
+            Some(Ok(_)) => Verdict::Accepted,
             Some(Err(error)) => {
                 let said = messages::edit(&error);
                 self.message = Some(said.clone());
@@ -1311,6 +1321,7 @@ impl MainView {
         if outcome.switched {
             // What an agent asked for was meant for the project that was open.
             self.drop_agent_asks();
+            self.drop_speech();
             self.selection.set(None);
             self.playhead = Duration::ZERO;
             self.remember_playhead();
@@ -1319,6 +1330,7 @@ impl MainView {
         if outcome.switched || outcome.found {
             self.strip.retry_thumbnails();
             self.look.retry();
+            self.with_sound.clear();
         }
         self.film_changed(window, cx);
         self.tell_about_crash(window, cx);
@@ -1641,22 +1653,17 @@ fn carry_out(editor: &Mutex<Editor>, action: Action) -> Outcome {
                     }
                 })
                 .map_err(|error| messages::edit(&error))
-                .and_then(|()| match editor.recognition_problem() {
-                    Some(problem) => Err(messages::recognition(&problem)),
-                    None => Ok(()),
+                .and_then(|()| match (editor.recognition_problem(), outcome.added) {
+                    (Some(problem), Some(Item::Sound(sound))) => Err(messages::recognition(
+                        &problem,
+                        SpeechSource::Comment(sound),
+                    )),
+                    _ => Ok(()),
                 });
             editor.end_step();
             let _ = std::fs::remove_file(&path);
             result
         }
-        Action::RecogniseComment { sound } => editor
-            .apply(Edit::RecogniseComment { sound })
-            .map(|_| ())
-            .map_err(|error| messages::edit(&error))
-            .and_then(|()| match editor.recognition_problem() {
-                Some(problem) => Err(messages::recognition(&problem)),
-                None => Ok(()),
-            }),
         Action::Relocate { from, to } => editor
             .apply(Edit::Relocate { from, to })
             .map(|_| outcome.found = true)
@@ -1912,5 +1919,6 @@ impl Render for MainView {
             .child(self.controls(window, cx))
             .child(self.film_area(window, cx))
             .children(self.export.clone())
+            .children(self.speech.clone())
     }
 }

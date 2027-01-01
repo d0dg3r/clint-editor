@@ -265,7 +265,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
-    assert_eq!(json["version"], 5);
+    assert_eq!(json["version"], 6);
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();

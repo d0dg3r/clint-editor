@@ -6,6 +6,7 @@ use crate::animation::{Animated, Animation};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
+use crate::speed::Speed;
 use crate::text::{Colours, Setting, TextFont, TextStyle, characters};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
@@ -107,6 +108,13 @@ pub(crate) struct StoredText {
     /// The comment sound these words were taken from, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) from_sound: Option<SoundId>,
+    /// The video clip whose speech these words were taken from, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_clip: Option<ClipId>,
+    /// The words were taken from speech. It stays with every copy, also where the two
+    /// fields above do not.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    speech: bool,
 }
 
 impl StoredText {
@@ -122,18 +130,34 @@ impl StoredText {
         copied.map(|(_, copy)| *copy)
     }
 
+    /// The clip a copy of these words is taken from, among `clips`, originals with their
+    /// copies, as `sound_among` is for a comment.
+    pub(crate) fn clip_among(&self, clips: &[(ClipId, ClipId)]) -> Option<ClipId> {
+        let clip = self.from_clip?;
+        let copied = clips.iter().find(|(original, _)| *original == clip);
+        copied.map(|(_, copy)| *copy)
+    }
+
+    /// Whether the words were taken from speech. Older files say that by `from_sound` only.
+    fn is_speech(&self) -> bool {
+        self.speech || self.from_sound.is_some() || self.from_clip.is_some()
+    }
+
     /// A copy under another name, belonging to `anchor`.
     pub(crate) fn renamed(
         &self,
         id: TextId,
         anchor: Anchor,
         from_sound: Option<SoundId>,
+        from_clip: Option<ClipId>,
     ) -> StoredText {
         StoredText {
             id,
             anchor,
             text: self.text.clone(),
             from_sound,
+            from_clip,
+            speech: self.is_speech(),
         }
     }
 }
@@ -149,8 +173,13 @@ pub struct PlacedText {
     /// The lane it is shown in, counted from zero. Texts that overlap have different ones.
     pub lane: usize,
     pub text: Text,
-    /// The comment sound these words were taken from, if they came from speech.
+    /// The comment sound these words were taken from, if they were.
     pub from_sound: Option<SoundId>,
+    /// The video clip whose speech these words were taken from, if they were.
+    pub from_clip: Option<ClipId>,
+    /// The words were taken from speech, of a comment or a clip, rather than typed. A copy
+    /// stays marked where it belongs to neither.
+    pub from_speech: bool,
 }
 
 impl PlacedText {
@@ -216,6 +245,8 @@ pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
                 lane: 0,
                 text: stored.text.clone().within(),
                 from_sound: stored.from_sound,
+                from_clip: stored.from_clip,
+                from_speech: stored.is_speech(),
             })
         })
         .collect();
@@ -236,6 +267,8 @@ impl Project {
             anchor,
             text: text.within(),
             from_sound: None,
+            from_clip: None,
+            speech: false,
         });
         Some(id)
     }
@@ -255,20 +288,42 @@ impl Project {
             anchor,
             text: text.within(),
             from_sound,
+            from_clip: None,
+            speech: from_sound.is_some(),
         });
         Some(id)
+    }
+
+    /// A text of `clip`'s own speech, starting where its content shows the point `said`.
+    pub(crate) fn add_speech_of_clip(&mut self, clip: ClipId, said: Duration, text: Text) {
+        let id = TextId(self.new_number());
+        self.texts.push(StoredText {
+            id,
+            anchor: Anchor::in_content(clip, said),
+            text: text.within(),
+            from_sound: None,
+            from_clip: Some(clip),
+            speech: true,
+        });
     }
 
     /// Copies the texts of a clip for `to`, a copy of it. Words taken from one of `sounds`,
     /// originals with their copies, belong to its copy; those of any other sound to none, so
     /// that recognising it again leaves them alone.
-    pub(crate) fn copy_texts(&mut self, from: ClipId, to: ClipId, sounds: &[(SoundId, SoundId)]) {
+    pub(crate) fn copy_texts(
+        &mut self,
+        from: ClipId,
+        to: ClipId,
+        clips: &[(ClipId, ClipId)],
+        sounds: &[(SoundId, SoundId)],
+    ) {
         let mut texts = std::mem::take(&mut self.texts);
         with_copies(&mut texts, |text| {
             (text.anchor.clip() == from).then(|| {
                 let id = TextId(self.new_number());
                 let from_sound = text.sound_among(sounds);
-                text.renamed(id, text.anchor.in_copy(to), from_sound)
+                let from_clip = text.clip_among(clips);
+                text.renamed(id, text.anchor.in_copy(to), from_sound, from_clip)
             })
         });
         self.texts = texts;
@@ -306,6 +361,31 @@ impl Project {
                 text.from_sound = Some(to);
             }
         }
+    }
+
+    /// After a split, the words that went to the second part are of its speech.
+    pub(crate) fn split_speech(&mut self, first: ClipId, second: ClipId) {
+        for text in &mut self.texts {
+            if text.from_clip == Some(first) && text.anchor.clip() == second {
+                text.from_clip = Some(second);
+            }
+        }
+    }
+
+    /// Keeps the words of a clip's speech on screen as long as they are said at its new
+    /// speed.
+    pub(crate) fn stretch_speech(&mut self, clip: ClipId, old: Speed, new: Speed) {
+        for stored in &mut self.texts {
+            if stored.from_clip == Some(clip) && stored.anchor.clip() == clip {
+                let said = old.content_length(stored.text.length);
+                stored.text.length = microsecond(new.film_length(said));
+            }
+        }
+    }
+
+    /// Takes away every text that came from this clip's speech, wherever it was moved.
+    pub(crate) fn delete_speech_of_clip(&mut self, clip: ClipId) {
+        self.texts.retain(|text| text.from_clip != Some(clip));
     }
 
     /// Takes away every text that came from this comment sound.

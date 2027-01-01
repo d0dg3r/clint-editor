@@ -49,6 +49,14 @@ impl Anchor {
         })
     }
 
+    /// Anchors to a point of a clip's content.
+    pub(crate) fn in_content(clip: ClipId, point: Duration) -> Anchor {
+        Anchor {
+            clip,
+            point: microsecond(point),
+        }
+    }
+
     pub(crate) fn clip(&self) -> ClipId {
         self.clip
     }

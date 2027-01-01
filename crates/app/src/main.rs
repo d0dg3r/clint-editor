@@ -17,6 +17,7 @@ mod measure;
 mod messages;
 mod recording;
 mod sound;
+mod speech;
 mod system;
 mod theme;
 mod transport;
