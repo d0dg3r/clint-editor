@@ -43,6 +43,8 @@ impl Drop for Device {
 impl Device {
     pub fn open() -> Result<Device, RenderError> {
         let _one_at_a_time = drivers::lock();
+        #[cfg(target_os = "linux")]
+        drivers::load_graphics();
         // Vulkan and DirectX 12 first: an OpenGL adapter can be offered and then fail.
         let (device, queue) = open_device(wgpu::Backends::PRIMARY)
             .or_else(|_| open_device(wgpu::Backends::all()))
