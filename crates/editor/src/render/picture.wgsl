@@ -26,6 +26,10 @@ struct Layer {
     hdr: u32,
     // For HDR: turns the two bytes of a sample into its value in 10 bits.
     ten_bit: f32,
+    // Left, top, width and height of the part of the picture that is drawn into `rect`.
+    part: vec4f,
+    // 1 while the part moves, see `area`.
+    moving: u32,
 }
 
 @group(0) @binding(0) var<uniform> layer: Layer;
@@ -50,7 +54,7 @@ fn corner(@builtin(vertex_index) index: u32) -> Corner {
     let low = max(layer.rect.xy, vec2f(0.0));
     let high = min(layer.rect.xy + layer.rect.zw, vec2f(1.0));
     let p = mix(low, high, shown);
-    let centred = (p - layer.rect.xy) / layer.rect.zw - 0.5;
+    let centred = layer.part.xy + (p - layer.rect.xy) / layer.rect.zw * layer.part.zw - 0.5;
     let uv = vec2f(dot(layer.turn_u, centred), dot(layer.turn_v, centred)) + 0.5;
     return Corner(vec4f(p.x * 2.0 - 1.0, 1.0 - p.y * 2.0, 0.0, 1.0), uv, shown);
 }
@@ -184,7 +188,8 @@ fn blurred(uv: vec2f, radius: f32) -> vec3f {
         // A spiral with the golden angle covers the disc evenly.
         let far = sqrt((f32(i) + 0.5) / f32(taps));
         let angle = f32(i) * 2.399963;
-        let step = vec2f(cos(angle) / layer.adjust.w, sin(angle)) * far * radius;
+        // `radius` is a share of the height of what is shown, which may be a part.
+        let step = vec2f(cos(angle) / layer.adjust.w, sin(angle)) * far * radius * layer.part.zw;
         let weight = exp(-2.0 * far * far);
         sum += source(uv + vec2f(dot(layer.turn_u, step), dot(layer.turn_v, step))) * weight;
         weights += weight;
@@ -272,10 +277,34 @@ fn scratches(x: f32, pixel: f32) -> f32 {
     return sum;
 }
 
+// The source averaged over what one pixel of the film covers of it, `across` and `down`.
+// A picture that is shown smaller than it is leaves out much of its detail when it is taken
+// at single places, and which detail it is changes with every step of a movement.
+fn area(uv: vec2f, across: vec2f, down: vec2f) -> vec3f {
+    let size = vec2f(textureDimensions(plane_y));
+    // A place every texel or so; beyond eight a side there is nothing more to see.
+    let count = clamp(ceil(vec2f(length(across * size), length(down * size))), vec2f(1.0), vec2f(8.0));
+    var sum = vec3f(0.0);
+    for (var x = 0.0; x < count.x; x += 1.0) {
+        for (var y = 0.0; y < count.y; y += 1.0) {
+            let at = (vec2f(x, y) + 0.5) / count - 0.5;
+            sum += source(uv + across * at.x + down * at.y);
+        }
+    }
+    return sum / (count.x * count.y);
+}
+
 @fragment
 fn colour(in: Corner) -> @location(0) vec4f {
     let pixel = fwidth(in.shown.x);
-    var rgb = source(in.uv);
+    let across = dpdx(in.uv);
+    let down = dpdy(in.uv);
+    var rgb: vec3f;
+    if layer.moving == 1u {
+        rgb = area(in.uv, across, down);
+    } else {
+        rgb = source(in.uv);
+    }
     // Soft and dream mix in a blurred copy.
     if layer.effect == 9u {
         rgb = mix(rgb, blurred(in.uv, 0.012), 0.75);

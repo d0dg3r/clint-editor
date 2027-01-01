@@ -8,7 +8,11 @@ mod export;
 mod export_dialog;
 mod icons;
 mod mcp;
+mod mcp_allowed;
 mod mcp_change;
+mod mcp_question;
+#[cfg(test)]
+mod mcp_rules_tests;
 mod measure;
 mod messages;
 mod recording;

@@ -3,16 +3,30 @@
 
 use super::MainView;
 use super::chooser;
+use super::colours::Part;
 use super::edit_menu::edit_menu;
 use super::panel::Section;
 use super::strip::seconds;
+use super::transition::AROUND;
 use crate::messages;
-use editor::{Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextId, TextStyle};
+use editor::{
+    Animation, Colours, Edit, Item, PlacedText, SHOWN_LENGTH, Text, TextFont, TextId, TextStyle,
+};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderScale, SliderState, SliderValue};
 use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
+
+pub(super) fn animation_name(animation: Animation) -> String {
+    match animation {
+        Animation::None => t!("animation_none"),
+        Animation::Rise => t!("animation_rise"),
+        Animation::Typewriter => t!("animation_typewriter"),
+        Animation::Pop => t!("animation_pop"),
+    }
+    .into_owned()
+}
 
 /// The longest fade the sliders offer.
 const LONGEST_FADE: f32 = 5.;
@@ -169,17 +183,67 @@ impl MainView {
         }
     }
 
-    /// Moves the playhead into the selected text if it is elsewhere, so that what is being
-    /// changed is seen.
+    /// A change by one click: a step of its own.
+    fn click_text(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Text),
+    ) {
+        self.end_adjusting(window, cx);
+        self.change_text(window, cx, change);
+        self.end_adjusting(window, cx);
+    }
+
+    /// Changes the colours or the font of the words of what is selected, a text or a title
+    /// card, as part of the step under way.
+    pub(super) fn change_words(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Colours, &mut TextFont),
+    ) {
+        if self.selected_text().is_some() {
+            self.change_text(window, cx, |text| change(&mut text.colours, &mut text.font));
+        } else {
+            self.change_card(window, cx, |card| change(&mut card.colours, &mut card.font));
+        }
+    }
+
+    /// Moves the playhead into the selected text if it is elsewhere, or where it is still
+    /// appearing, so that what is being changed is seen.
     pub(super) fn show_selected_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.selected_text() else {
             return;
         };
-        if self.playhead < text.start || self.playhead >= text.end() {
-            // Where it has appeared completely.
-            let shown = text.start + text.text.fade_in.min(text.text.length / 2);
+        // Where it has appeared completely.
+        let shown = text.start + text.appeared();
+        if self.playhead < shown || self.playhead >= text.end() {
             self.set_playhead(shown, window, cx);
         }
+    }
+
+    fn choose_animation(
+        &mut self,
+        animation: Animation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.click_text(window, cx, |text| text.animation = animation);
+        self.play_animation(cx);
+    }
+
+    /// Plays how the selected text appears, from shortly before it to shortly after.
+    fn play_animation(&mut self, cx: &mut Context<Self>) {
+        let Some((start, appeared)) = self
+            .selected_text()
+            .filter(|text| text.text.animation != Animation::None)
+            .map(|text| (text.start, text.appeared()))
+        else {
+            return;
+        };
+        let from = start.saturating_sub(AROUND);
+        self.play_once(from, start + appeared + AROUND, cx);
     }
 
     /// Brings the field and sliders up to date with the selected text. Call before each
@@ -216,14 +280,23 @@ impl MainView {
     pub(super) fn text_sections(&self, text: &Text, cx: &mut Context<Self>) -> Vec<Section> {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
             chooser(("text-style", i), text.style == style)
-                .label(super::title_card::style_name(style))
+                .label(messages::style_name(style))
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.end_adjusting(window, cx);
-                    this.change_text(window, cx, |text| text.style = style);
-                    this.end_adjusting(window, cx);
+                    this.click_text(window, cx, |text| text.restyle(style));
                 }))
         });
         let styles = div().flex().flex_wrap().gap_2().children(styles);
+        let animations = Animation::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, animation)| {
+                chooser(("text-animation", i), text.animation == animation)
+                    .label(animation_name(animation))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.choose_animation(animation, window, cx)
+                    }))
+            });
+        let animations = div().flex().flex_wrap().gap_2().children(animations);
         let mut sections = vec![
             Section {
                 title: t!("text").into_owned(),
@@ -234,6 +307,22 @@ impl MainView {
             Section {
                 title: t!("style").into_owned(),
                 body: styles.into_any_element(),
+            },
+            Section {
+                title: t!("font").into_owned(),
+                body: self.font_choice(text.font, cx),
+            },
+            Section {
+                title: t!("animation").into_owned(),
+                body: animations.into_any_element(),
+            },
+            Section {
+                title: t!("text_colour").into_owned(),
+                body: self.colour_choice(Part::Words, cx),
+            },
+            Section {
+                title: t!("text_background").into_owned(),
+                body: self.colour_choice(Part::Behind, cx),
             },
         ];
         for (setting, slider) in Setting::ALL.into_iter().zip(&self.texts.sliders) {

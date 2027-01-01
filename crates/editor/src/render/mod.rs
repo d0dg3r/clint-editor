@@ -1,6 +1,7 @@
 //! The wgpu engine: composes the picture of a film into main memory (ADR 0002).
 //! Preview and export both use it.
 
+use crate::animation::Animated;
 use crate::framing::{Borders, fills};
 use crate::look::{Effect, Look};
 use crate::media::frame::{Curve, Frame, Orientation, Plane};
@@ -81,12 +82,34 @@ struct Layer {
     hdr: u32,
     /// For HDR: turns the two bytes of a sample into its value in 10 bits.
     ten_bit: f32,
+    /// Left, top, width and height of the part of the picture drawn into `rect`.
+    part: [f32; 4],
+    /// 1 while the part moves: what each pixel covers is averaged then.
+    moving: u32,
+    /// The size of the whole is a multiple of 16 bytes.
+    pad: [u32; 3],
 }
+
+/// The planes of a picture that never changes, such as a photo's, on the graphics card:
+/// uploaded the first time it is drawn, and drawn again from there. It belongs to that one
+/// picture and goes with it; clones share it.
+#[derive(Clone, Default)]
+pub(crate) struct Uploaded(Arc<Mutex<Option<Planes>>>);
+
+/// Textures, and the device that holds them.
+type Planes = (wgpu::Device, Arc<[wgpu::TextureView]>);
 
 /// The picture of a clip and how it is to be drawn.
 pub(crate) struct Source<'a> {
     pub(crate) frame: &'a Frame,
     pub(crate) orientation: Orientation,
+    /// Left, top, width and height of the part that is shown, as fractions of the picture
+    /// turned by `orientation`. It is placed as a picture of its shape would be.
+    pub(crate) part: [f32; 4],
+    /// Whether the part moves from picture to picture.
+    pub(crate) moving: bool,
+    /// Where to keep the picture's planes, if it is the same every time.
+    pub(crate) uploaded: Option<&'a Uploaded>,
     /// What is seen where the picture does not fill the film.
     pub(crate) borders: Borders,
     /// Changes the picture and its blurred copy only, not the background or the texts.
@@ -119,7 +142,16 @@ pub struct Renderer {
 struct Over {
     rect: [f32; 4],
     opacity: f32,
-    pad: [f32; 3],
+    /// The size of the whole is a multiple of 16 bytes.
+    pad: [u32; 3],
+}
+
+/// A text layer and how it is to be laid on the picture.
+pub(crate) struct Lettering<'a> {
+    pub(crate) layer: &'a TextLayer,
+    pub(crate) animated: Animated,
+    /// From 0 to 1, beside that of the animated.
+    pub(crate) opacity: f32,
 }
 
 impl Renderer {
@@ -155,6 +187,13 @@ impl Renderer {
         }
     }
 
+    /// The longest side a picture may have on the graphics device.
+    pub fn largest_picture(&self) -> u32 {
+        self.device().map_or(0, |device| {
+            device.gpu().device.limits().max_texture_dimension_2d
+        })
+    }
+
     /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
     pub fn text(&self, setting: &Setting<'_>, size: Size) -> Option<TextLayer> {
         self.typesetter().draw(setting, size)
@@ -177,7 +216,7 @@ impl Renderer {
         &self,
         clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         size: Size,
     ) -> Result<Picture, RenderError> {
         self.render(size, |gpu, encoder, target| {
@@ -320,7 +359,7 @@ impl Gpu {
         target: &wgpu::TextureView,
         clip: ClipPicture<'_>,
         overlays: &[Laid<'_>],
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         size: Size,
     ) -> Result<(), RenderError> {
         let gpu = self;
@@ -336,27 +375,28 @@ impl Gpu {
             let Source {
                 frame,
                 orientation,
+                part,
+                uploaded,
                 borders,
-                look,
-                number,
+                ..
             } = source;
             let (width, height) = frame.size();
             if !self.fits(width, height) {
                 return Err(RenderError::UnsupportedSize);
             }
-            let shape = shape(frame, orientation);
+            let shape = shape(frame, orientation) * part[2] / part[3];
             let filled = fills(shape, size.width as f32 / size.height as f32);
             let cover = filled || borders == Borders::Crop;
+            let planes = self.planes(frame, uploaded);
             let draw = |cover| {
                 let rect = place(shape, cover, size);
-                self.layer(frame, orientation, rect, look, number, size, None)
+                self.layer(&source, &planes, rect, size, None)
             };
             layer = Some(draw(cover));
             if !filled && borders == Borders::Blur {
                 behind = Some(draw(true));
             }
         }
-        let words = words.map(|words| (words, 1.0));
         let words = self.text_bindings(words.as_slice(), size)?;
         let overlays = self.overlay_bindings(overlays, size)?;
         let texts = self.text_bindings(texts, size)?;
@@ -390,15 +430,19 @@ impl Gpu {
                 if !self.fits(width, height) {
                     return Err(RenderError::UnsupportedSize);
                 }
-                Ok(self.layer(
-                    overlay.frame,
-                    overlay.orientation,
-                    overlay.rect,
-                    Look::default(),
-                    0,
-                    film,
-                    Some(overlay.opacity),
-                ))
+                let source = Source {
+                    frame: overlay.frame,
+                    orientation: overlay.orientation,
+                    part: WHOLE,
+                    moving: false,
+                    uploaded: None,
+                    borders: Borders::Black,
+                    look: Look::default(),
+                    number: 0,
+                };
+                let planes = self.planes(overlay.frame, None);
+                let opacity = Some(overlay.opacity);
+                Ok(self.layer(&source, &planes, overlay.rect, film, opacity))
             })
             .collect()
     }
@@ -414,16 +458,17 @@ impl Gpu {
     /// Uploads text layers to be drawn over a film of size `film`.
     fn text_bindings(
         &self,
-        texts: &[(&TextLayer, f32)],
+        texts: &[Lettering<'_>],
         film: Size,
     ) -> Result<Vec<wgpu::BindGroup>, RenderError> {
         texts
             .iter()
-            .map(|&(text, opacity)| {
-                if !self.fits(text.size.width, text.size.height) {
+            .map(|text| {
+                let size = text.layer.size;
+                if !self.fits(size.width, size.height) {
                     return Err(RenderError::UnsupportedSize);
                 }
-                Ok(self.text_binding(text, opacity, film))
+                Ok(self.text_binding(text, film))
             })
             .collect()
     }
@@ -436,22 +481,45 @@ impl Gpu {
         }
     }
 
-    /// Uploads a frame and describes how to draw it into `rect`, fractions of the film.
+    /// The planes of a frame on this device, taken from `kept` if they are there.
+    fn planes(&self, frame: &Frame, kept: Option<&Uploaded>) -> Arc<[wgpu::TextureView]> {
+        let upload = || frame.planes().iter().map(|p| self.upload(p)).collect();
+        let Some(Uploaded(kept)) = kept else {
+            return upload();
+        };
+        let mut kept = kept.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((device, planes)) = kept.as_ref()
+            && *device == self.device
+        {
+            return planes.clone();
+        }
+        let planes: Arc<[_]> = upload();
+        *kept = Some((self.device.clone(), planes.clone()));
+        planes
+    }
+
+    /// Describes how to draw the source's `part` into `rect`, fractions of the
+    /// film.
     /// `overlay` is the opacity of an overlay, which also shows through where it is
     /// transparent; the picture of a clip does not.
-    #[allow(clippy::too_many_arguments)]
     fn layer(
         &self,
-        frame: &Frame,
-        orientation: Orientation,
+        source: &Source<'_>,
+        views: &[wgpu::TextureView],
         rect: [f32; 4],
-        look: Look,
-        number: u64,
         film: Size,
         overlay: Option<f32>,
     ) -> wgpu::BindGroup {
         let gpu = self;
-        let views: Vec<_> = frame.planes().iter().map(|p| self.upload(p)).collect();
+        let &Source {
+            frame,
+            orientation,
+            part,
+            moving,
+            look,
+            number,
+            ..
+        } = source;
         let colours = frame.colours();
         let (kr, kb) = (colours.kr, colours.kb);
         let kg = 1.0 - kr - kb;
@@ -502,6 +570,9 @@ impl Gpu {
             alpha: (overlay.is_some() && frame.has_alpha()).into(),
             hdr,
             ten_bit: frame.ten_bit_factor(),
+            part,
+            moving: moving.into(),
+            pad: [0; 3],
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         // Not every picture has a third and fourth plane; the shader ignores those then.
@@ -539,8 +610,13 @@ impl Gpu {
     }
 
     /// Uploads a text layer and describes where to draw it.
-    fn text_binding(&self, text: &TextLayer, opacity: f32, film: Size) -> wgpu::BindGroup {
+    fn text_binding(&self, lettering: &Lettering<'_>, film: Size) -> wgpu::BindGroup {
         let gpu = self;
+        let Lettering {
+            layer: text,
+            animated,
+            opacity,
+        } = *lettering;
         let picture = self.upload_texture(
             text.size,
             wgpu::TextureFormat::Rgba8Unorm,
@@ -548,15 +624,19 @@ impl Gpu {
             text.size.width * 4,
         );
         let (width, height) = (film.width as f32, film.height as f32);
+        let (own_width, own_height) = (text.size.width as f32, text.size.height as f32);
+        // About its middle, and from below.
+        let grown = (animated.scale - 1.0) / 2.0;
+        let below = animated.below * width.min(height);
         let uniform = Over {
             rect: [
-                text.left as f32 / width,
-                text.top as f32 / height,
-                text.size.width as f32 / width,
-                text.size.height as f32 / height,
+                (text.left as f32 - grown * own_width) / width,
+                (text.top as f32 - grown * own_height + below) / height,
+                own_width * animated.scale / width,
+                own_height * animated.scale / height,
             ],
-            opacity,
-            pad: [0.0; 3],
+            opacity: opacity * animated.opacity,
+            pad: [0; 3],
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
         gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -713,6 +793,9 @@ fn effect_number(effect: Option<Effect>) -> u32 {
     }
 }
 
+/// All of a picture.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
 /// The width of a picture per height, as it is meant to be seen.
 fn shape(frame: &Frame, orientation: Orientation) -> f32 {
     let (width, height) = frame.size();
@@ -722,6 +805,16 @@ fn shape(frame: &Frame, orientation: Orientation) -> f32 {
     } else {
         shape
     }
+}
+
+/// Where a whole picture of this size lies in a film without blurred or cut borders.
+pub(crate) fn whole(picture: Size, film: Size) -> [f32; 4] {
+    let shape = picture.width as f32 / picture.height as f32;
+    place(
+        shape,
+        fills(shape, film.width as f32 / film.height as f32),
+        film,
+    )
 }
 
 /// Where a picture of this shape lies in the middle of the film: as large as it can be

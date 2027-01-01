@@ -5,12 +5,22 @@
 //! Rust, so a film looks the same everywhere. All sizes are relative to the film's picture.
 
 use crate::render::Size;
+
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap,
-    fontdb,
+    Attrs, Buffer, Family, Font, FontSystem, LayoutRun, Metrics, Shaping, SwashCache, SwashContent,
+    Weight, Wrap, fontdb,
 };
+pub use font::TextFont;
+pub use sample::{FontSample, FontSamples};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
+use unicode_normalization::UnicodeNormalization;
+use unicode_segmentation::UnicodeSegmentation;
+
+mod font;
+mod sample;
 
 /// How a text looks.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -36,6 +46,38 @@ impl TextStyle {
     ];
 }
 
+/// Colours chosen instead of the style's, each red, green, blue. A text or title card
+/// without them looks as its style does.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Colours {
+    /// Of the words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<[u8; 3]>,
+    /// Of the box behind the words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<Background>,
+}
+
+/// What was chosen to lie behind the words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Background {
+    /// Nothing: the words cast a shadow.
+    Without,
+    /// An opaque box of this colour.
+    Colour([u8; 3]),
+}
+
+impl TextStyle {
+    /// The colour of the words and of the box behind them, if the style has one. The box
+    /// of `Box` also lets the picture through.
+    pub fn own_colours(self) -> ([u8; 3], Option<[u8; 3]>) {
+        let look = look(self);
+        (look.colour, look.box_behind.map(|[r, g, b, _]| [r, g, b]))
+    }
+}
+
 /// What is to be drawn.
 pub(crate) struct Setting<'a> {
     pub words: &'a str,
@@ -44,6 +86,11 @@ pub(crate) struct Setting<'a> {
     pub position: Option<[f32; 2]>,
     /// The size as a multiple of the style's.
     pub scale: f32,
+    pub colours: Colours,
+    pub font: TextFont,
+    /// How many characters, as people see them, are written so far; `None` for all. The
+    /// words lie where they will, and a box behind them is there whole.
+    pub typed: Option<usize>,
 }
 
 struct Arranged {
@@ -67,6 +114,20 @@ pub(crate) struct TextLayer {
     pub(crate) rgba: Vec<u8>,
 }
 
+/// How many characters, as people see them, a text has to be written with.
+pub(crate) fn characters(words: &str) -> usize {
+    words
+        .trim_end()
+        .split(['\r', '\n'])
+        .map(|line| plain(line).graphemes(true).count())
+        .sum()
+}
+
+/// The words as they are laid out.
+fn plain(words: &str) -> String {
+    words.replace("\r\n", "\n").replace('\t', "    ")
+}
+
 /// What a style means. Lengths marked "em" are multiples of the font size.
 struct Look {
     /// The font size as a fraction of the picture's shorter side.
@@ -81,6 +142,26 @@ struct Look {
     /// The box around the words, sideways and up and down. em
     padding: [f32; 2],
     place: Place,
+}
+
+/// The box around words that are given one although their style has none. em
+const PADDING: [f32; 2] = [0.6, 0.3];
+
+impl Look {
+    fn coloured(mut self, colours: Colours) -> Look {
+        self.colour = colours.text.unwrap_or(self.colour);
+        match colours.background {
+            Some(Background::Without) => self.box_behind = None,
+            Some(Background::Colour([r, g, b])) => {
+                self.box_behind = Some([r, g, b, 255]);
+                if self.padding == [0.0, 0.0] {
+                    self.padding = PADDING;
+                }
+            }
+            None => {}
+        }
+        self
+    }
 }
 
 enum Place {
@@ -116,7 +197,7 @@ fn look(style: TextStyle) -> Look {
             size: 0.06,
             width: 0.8,
             box_behind: Some([0, 0, 0, 170]),
-            padding: [0.6, 0.3],
+            padding: PADDING,
             ..middle
         },
         TextStyle::LowerThird => Look {
@@ -124,7 +205,7 @@ fn look(style: TextStyle) -> Look {
             width: 0.7,
             colour: [0x18, 0x22, 0x26],
             box_behind: Some([255, 255, 255, 255]),
-            padding: [0.6, 0.3],
+            padding: PADDING,
             place: Place::LowerLeft {
                 left: 0.06,
                 below: 0.08,
@@ -134,32 +215,128 @@ fn look(style: TextStyle) -> Look {
     }
 }
 
-const FAMILY: &str = "Noto Sans";
-
-/// The fonts that come with the app, see `fonts/OFL.txt`. Armenian and Georgian letters are
-/// in files of their own and are found there.
-const FONTS: [&[u8]; 3] = [
+/// The fonts of `TextFont::Neutral`, see `fonts/OFL.txt`. Armenian and Georgian letters are
+/// in files of their own and are found there. Every other font has these behind it, for
+/// the letters it does not have.
+const NEUTRAL: [&[u8]; 3] = [
     include_bytes!("../../fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../../fonts/NotoSansArmenian-SemiBold.ttf"),
     include_bytes!("../../fonts/NotoSansGeorgian-SemiBold.ttf"),
 ];
 
-pub(crate) struct Typesetter {
+/// What one font is set with. Each has its own, so that no letter is looked for in another
+/// chosen font.
+struct Faces {
     fonts: FontSystem,
+    /// The chosen font; `None` for the neutral one, which the others make up for.
+    chosen: Option<Arc<Font>>,
     glyphs: SwashCache,
+}
+
+impl Faces {
+    fn new(font: TextFont) -> Faces {
+        let mut database = fontdb::Database::new();
+        let face = font.face();
+        for file in NEUTRAL.into_iter().chain(face.file) {
+            database.load_font_source(fontdb::Source::Binary(Arc::new(file)));
+        }
+        // A fixed language: the system's would choose other shapes for some letters.
+        let mut fonts = FontSystem::new_with_locale_and_db("en-US".into(), database);
+        let chosen = face.file.and_then(|_| {
+            let id = fonts
+                .db()
+                .faces()
+                .find(|info| info.families.iter().any(|(name, _)| name == face.family))?
+                .id;
+            fonts.get_font(id, Weight(face.weight))
+        });
+        Faces {
+            fonts,
+            chosen,
+            glyphs: SwashCache::new(),
+        }
+    }
+
+    /// Whether the chosen font has a shape for a letter as a whole. One it would put
+    /// together from the letter and separate accents comes out with them out of place.
+    fn has_whole(&self, letter: &str) -> bool {
+        let Some(chosen) = &self.chosen else {
+            return true;
+        };
+        let mut characters = letter.chars();
+        match (characters.next(), characters.next()) {
+            (Some(only), None) => {
+                only.is_whitespace() || chosen.as_swash().charmap().map(only) != 0
+            }
+            // Line breaks and the like are not letters.
+            _ => letter.chars().all(char::is_whitespace),
+        }
+    }
+
+    /// Adds how much the letters of a line cover, its left end on the baseline at `origin`.
+    /// Of a line that is being written only its first `written` characters, as people see
+    /// them, are added.
+    fn ink(
+        &mut self,
+        run: &LayoutRun<'_>,
+        origin: (f32, f32),
+        cover: &mut Cover,
+        written: Option<usize>,
+    ) {
+        let starts: Vec<usize> = run.text.grapheme_indices(true).map(|(at, _)| at).collect();
+        // The character a byte of the paragraph belongs to.
+        let character = |byte| starts.partition_point(|&start| start <= byte).max(1) - 1;
+        for glyph in run.glyphs {
+            let mut columns = i32::MIN..i32::MAX;
+            if let Some(written) = written {
+                // A ligature is several characters in one shape, each with its share.
+                let first = character(glyph.start);
+                let count = character(glyph.end - 1) + 1 - first;
+                let shown = written.saturating_sub(first);
+                if shown == 0 {
+                    continue;
+                }
+                if shown < count {
+                    let share = glyph.w * shown as f32 / count as f32;
+                    if glyph.level.is_rtl() {
+                        columns.start = (origin.0 + glyph.x + glyph.w - share).round() as i32;
+                    } else {
+                        columns.end = (origin.0 + glyph.x + share).round() as i32;
+                    }
+                }
+            }
+            let placed = glyph.physical(origin, 1.0);
+            let Some(image) = self.glyphs.get_image(&mut self.fonts, placed.cache_key) else {
+                continue;
+            };
+            // The fonts shipped have no coloured glyphs.
+            if image.content != SwashContent::Mask {
+                continue;
+            }
+            cover.add(
+                &image.data,
+                image.placement.width,
+                placed.x + image.placement.left,
+                placed.y - image.placement.top,
+                columns,
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Typesetter {
+    /// Made when a font is first used.
+    faces: HashMap<TextFont, Faces>,
 }
 
 impl Typesetter {
     pub(crate) fn new() -> Typesetter {
-        let mut database = fontdb::Database::new();
-        for font in FONTS {
-            database.load_font_source(fontdb::Source::Binary(Arc::new(font)));
-        }
-        Typesetter {
-            // A fixed language: the system's would choose other shapes for some letters.
-            fonts: FontSystem::new_with_locale_and_db("en-US".into(), database),
-            glyphs: SwashCache::new(),
-        }
+        Typesetter::default()
+    }
+
+    fn faces(&mut self, font: TextFont) -> &mut Faces {
+        self.faces.entry(font).or_insert_with(|| Faces::new(font))
     }
 
     /// Where on a picture of the size `film` the words or their box lie.
@@ -167,14 +344,15 @@ impl Typesetter {
         if setting.words.trim().is_empty() {
             return None;
         }
-        let words = setting.words.replace("\r\n", "\n").replace('\t', "    ");
-        let look = look(setting.style);
+        let words = plain(setting.words);
+        let look = look(setting.style).coloured(setting.colours);
         let (film_width, film_height) = (film.width as f32, film.height as f32);
-        let mut font_size = look.size * setting.scale * film_width.min(film_height);
+        let size = look.size * setting.font.face().size;
+        let mut font_size = size * setting.scale * film_width.min(film_height);
         let (buffer, block, padding) = loop {
             let padding = look.padding.map(|em| (em * font_size).round());
             let widest = (look.width * film_width - 2.0 * padding[0]).max(1.0);
-            let buffer = self.lay_out(&words, font_size, look.line_height, widest);
+            let buffer = self.lay_out(setting.font, &words, font_size, look.line_height, widest);
             let mut block = [0.0_f32, 0.0];
             for run in buffer.layout_runs() {
                 block[0] = block[0].max(run.line_w);
@@ -248,6 +426,7 @@ impl Typesetter {
             width,
             height,
         } = self.arrange(setting, film)?;
+        let faces = self.faces(setting.font);
         // Room around it for the shadow and for letters that reach out of their line.
         let margin = (0.3 * font_size).ceil();
         let size = Size {
@@ -256,28 +435,22 @@ impl Typesetter {
         };
 
         let mut words_cover = Cover::new(size);
+        // How many characters the paragraphs before each one have.
+        let mut before = vec![0];
+        for line in &buffer.lines {
+            let characters = line.text().graphemes(true).count();
+            before.push(before[before.len() - 1] + characters);
+        }
         for run in buffer.layout_runs() {
             let aligned = match look.place {
                 Place::Middle => (width - run.line_w) / 2.0,
                 Place::LowerLeft { .. } => padding[0],
             };
             let origin = (margin + aligned, margin + padding[1] + run.line_y);
-            for glyph in run.glyphs {
-                let placed = glyph.physical(origin, 1.0);
-                let Some(image) = self.glyphs.get_image(&mut self.fonts, placed.cache_key) else {
-                    continue;
-                };
-                // The fonts shipped have no coloured glyphs.
-                if image.content != SwashContent::Mask {
-                    continue;
-                }
-                words_cover.add(
-                    &image.data,
-                    image.placement.width,
-                    placed.x + image.placement.left,
-                    placed.y - image.placement.top,
-                );
-            }
+            let written = setting
+                .typed
+                .map(|typed| typed.saturating_sub(before[run.line_i]));
+            faces.ink(&run, origin, &mut words_cover, written);
         }
 
         let behind = match look.box_behind {
@@ -289,7 +462,8 @@ impl Typesetter {
             None => {
                 let reach = (0.06 * font_size).round() as i32;
                 let mut shadow = Cover::new(size);
-                shadow.add(&words_cover.alpha, size.width, 0, reach / 2);
+                let all = i32::MIN..i32::MAX;
+                shadow.add(&words_cover.alpha, size.width, 0, reach / 2, all);
                 shadow.blur(reach as usize);
                 (shadow, [0, 0, 0], 0.75)
             }
@@ -303,16 +477,50 @@ impl Typesetter {
         })
     }
 
-    fn lay_out(&mut self, words: &str, size: f32, line_height: f32, width: f32) -> Buffer {
+    fn lay_out(
+        &mut self,
+        font: TextFont,
+        words: &str,
+        size: f32,
+        line_height: f32,
+        width: f32,
+    ) -> Buffer {
         let mut buffer = Buffer::new_empty(Metrics::new(size, (line_height * size).round()));
         // A word longer than a line is broken.
         buffer.set_wrap(Wrap::WordOrGlyph);
         buffer.set_size(Some(width), None);
+        // Letters spelled in pieces, as macOS writes them, are put together first, so that
+        // a text looks the same however it was typed.
+        let words: String = words.nfc().collect();
+        let face = font.face();
         let attributes = Attrs::new()
-            .family(Family::Name(FAMILY))
-            .weight(Weight::SEMIBOLD);
-        buffer.set_text(words, &attributes, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
+            .family(Family::Name(face.family))
+            .weight(Weight(face.weight));
+        // The neutral font is also set at its usual size where another one is larger.
+        let neutral = TextFont::Neutral.face();
+        let usual = Attrs::new()
+            .family(Family::Name(neutral.family))
+            .weight(Weight(neutral.weight))
+            .metrics(Metrics::new(size / face.size, (line_height * size).round()));
+        let faces = self.faces(font);
+        let mut lacked = false;
+        let spans: Vec<(&str, Attrs<'_>)> = words
+            .graphemes(true)
+            .map(|letter| {
+                if faces.has_whole(letter) {
+                    (letter, attributes.clone())
+                } else {
+                    lacked = true;
+                    (letter, usual.clone())
+                }
+            })
+            .collect();
+        if lacked {
+            buffer.set_rich_text(spans, &attributes, Shaping::Advanced, None);
+        } else {
+            buffer.set_text(&words, &attributes, Shaping::Advanced, None);
+        }
+        buffer.shape_until_scroll(&mut faces.fonts, false);
         buffer
     }
 }
@@ -334,8 +542,9 @@ impl Cover {
         }
     }
 
-    /// Lays another cover of `width` over this one, its corner at `left`, `top`.
-    fn add(&mut self, other: &[u8], width: u32, left: i32, top: i32) {
+    /// Lays another cover of `width` over this one, its corner at `left`, `top`, as far as
+    /// it lies in `columns` of this one.
+    fn add(&mut self, other: &[u8], width: u32, left: i32, top: i32, columns: Range<i32>) {
         for (row, line) in other.chunks(width.max(1) as usize).enumerate() {
             let y = top + row as i32;
             if y < 0 || y as usize >= self.height {
@@ -343,7 +552,7 @@ impl Cover {
             }
             for (column, &value) in line.iter().enumerate() {
                 let x = left + column as i32;
-                if x >= 0 && (x as usize) < self.width {
+                if x >= 0 && (x as usize) < self.width && columns.contains(&x) {
                     let under = &mut self.alpha[y as usize * self.width + x as usize];
                     let gap = u32::from(255 - value) * u32::from(255 - *under);
                     *under = 255 - ((gap + 127) / 255) as u8;

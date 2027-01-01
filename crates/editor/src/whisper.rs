@@ -96,9 +96,10 @@ impl Editor {
         match self.stretches_of(sound) {
             Ok(stretches) => {
                 let clip = self.clip_of_comment(sound);
+                let look = self.look_of_comment(sound);
                 self.project.delete_texts_from(sound);
                 if let Some(clip) = clip {
-                    self.add_stretches(sound, clip, stretches);
+                    self.add_stretches(sound, clip, stretches, look);
                 }
             }
             Err(problem) => self.recognition_problem = Some(problem),
@@ -132,7 +133,35 @@ impl Editor {
             .or_else(|| layout.clip_at(placed.start).map(|clip| clip.id))
     }
 
-    fn add_stretches(&mut self, sound: SoundId, clip: ClipId, stretches: Vec<Stretch>) {
+    /// The style, colours and font the texts of a comment have, each where all of them have
+    /// the same one, so that writing them anew keeps what was chosen for them all.
+    fn look_of_comment(&self, sound: SoundId) -> Text {
+        let mut texts = (self.layout().texts.into_iter())
+            .filter(|placed| placed.from_sound == Some(sound))
+            .map(|placed| placed.text);
+        let fresh = Text::default();
+        let Some(first) = texts.next() else {
+            return fresh;
+        };
+        let (mut style, mut colours, mut font) = (true, true, true);
+        for text in texts {
+            style &= text.style == first.style;
+            colours &= text.colours == first.colours;
+            font &= text.font == first.font;
+        }
+        Text {
+            style: if style { first.style } else { fresh.style },
+            colours: if colours {
+                first.colours
+            } else {
+                fresh.colours
+            },
+            font: if font { first.font } else { fresh.font },
+            ..fresh
+        }
+    }
+
+    fn add_stretches(&mut self, sound: SoundId, clip: ClipId, stretches: Vec<Stretch>, look: Text) {
         let layout = self.layout();
         let Some(placed) = layout.sound(sound) else {
             return;
@@ -146,7 +175,7 @@ impl Editor {
             let text = Text {
                 words,
                 length: stretch.to - stretch.from,
-                ..Text::default()
+                ..look.clone()
             };
             self.project
                 .add_text_on_clip(clip, start + stretch.from, text, Some(sound));

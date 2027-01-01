@@ -5,6 +5,7 @@ use super::MainView;
 use super::chooser;
 use super::panel::Section;
 use super::strip::seconds;
+use crate::messages::transition_name;
 use editor::{ClipId, Edit, Editor, Item, Layout, TRANSITION_LENGTH, Transition, TransitionKind};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
@@ -12,8 +13,8 @@ use gpui_kit::*;
 use rust_i18n::t;
 use std::time::Duration;
 
-/// How much of the film is played before and after a transition to show it.
-const AROUND: Duration = Duration::from_millis(500);
+/// How much of the film is played before and after what has just been chosen, to show it.
+pub(super) const AROUND: Duration = Duration::from_millis(500);
 
 /// How long the clip at this place takes to change from the one before it.
 pub(super) fn incoming(layout: &Layout, index: usize) -> Duration {
@@ -21,20 +22,6 @@ pub(super) fn incoming(layout: &Layout, index: usize) -> Duration {
     before
         .and_then(|clip| clip.transition)
         .map_or(Duration::ZERO, |t| t.length)
-}
-
-pub(super) fn kind_name(kind: TransitionKind) -> String {
-    match kind {
-        TransitionKind::Fade => t!("transition_fade"),
-        TransitionKind::ThroughBlack => t!("transition_through_black"),
-        TransitionKind::Wipe => t!("transition_wipe"),
-        TransitionKind::SlideIn => t!("transition_slide_in"),
-        TransitionKind::Push => t!("transition_push"),
-        TransitionKind::Circle => t!("transition_circle"),
-        TransitionKind::Zoom => t!("transition_zoom"),
-        TransitionKind::Blur => t!("transition_blur"),
-    }
-    .into_owned()
 }
 
 pub struct TransitionSlider {
@@ -78,7 +65,7 @@ impl MainView {
             .map(|(i, kind)| {
                 let chosen = current.is_some_and(|t| t.kind == kind);
                 chooser(("transition-kind", i), chosen)
-                    .label(kind_name(kind))
+                    .label(transition_name(kind))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.choose_transition(clip, kind, window, cx)
                     }))
@@ -127,9 +114,6 @@ impl MainView {
 
     /// Plays the transition behind a clip, from shortly before it to shortly after it.
     fn play_transition(&mut self, clip: ClipId, cx: &mut Context<Self>) {
-        if self.recording_holds() {
-            return;
-        }
         let Some((shown, transition)) = self
             .layout
             .clip(clip)
@@ -137,13 +121,22 @@ impl MainView {
         else {
             return;
         };
+        let from = (shown.end() - transition.length).saturating_sub(AROUND);
+        self.play_once(from, shown.end() + AROUND, cx);
+    }
+
+    /// Plays the film from one time to another, to show what has just been chosen.
+    pub(super) fn play_once(&mut self, from: Duration, to: Duration, cx: &mut Context<Self>) {
+        if self.recording_holds() {
+            return;
+        }
         let Some(transport) = &mut self.transport else {
             return;
         };
-        self.playhead = (shown.end() - transition.length).saturating_sub(AROUND);
+        self.playhead = from;
         transport.player.seek(self.playhead);
         transport.player.play();
-        transport.stop_at = Some(shown.end() + AROUND);
+        transport.stop_at = Some(to);
         self.remember_playhead();
         cx.notify();
     }

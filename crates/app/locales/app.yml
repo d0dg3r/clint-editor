@@ -418,6 +418,42 @@ rotate:
 rotate_hint:
   en: Turn a quarter clockwise
   de: Eine Vierteldrehung im Uhrzeigersinn
+crop:
+  en: Crop
+  de: Ausschnitt
+crop_hint:
+  en: Choose the part of the picture that is shown
+  de: Den Teil des Bildes wählen, der gezeigt wird
+crop_done:
+  en: Done
+  de: Fertig
+whole_picture:
+  en: Whole picture
+  de: Ganzes Bild
+movement:
+  en: Movement
+  de: Bewegung
+movement_none:
+  en: None
+  de: Keine
+movement_zoom_in:
+  en: Zoom in
+  de: Heranzoomen
+movement_zoom_out:
+  en: Zoom out
+  de: Wegzoomen
+movement_left:
+  en: To the left
+  de: Nach links
+movement_right:
+  en: To the right
+  de: Nach rechts
+movement_left_hint:
+  en: The view moves to the left
+  de: Der Blick wandert nach links
+movement_right_hint:
+  en: The view moves to the right
+  de: Der Blick wandert nach rechts
 empty_borders:
   en: Empty borders
   de: Leere Ränder
@@ -428,7 +464,7 @@ borders_blur:
   en: Blurred
   de: Unscharf
 borders_crop:
-  en: Crop
+  en: Fill
   de: Zuschneiden
 borders_black:
   en: Black
@@ -508,9 +544,93 @@ style_lower_third:
 style_big:
   en: Big
   de: Groß
+font:
+  en: Font
+  de: Schrift
+font_neutral:
+  en: Neutral
+  de: Neutral
+font_serif:
+  en: Serif
+  de: Serife
+font_handwriting:
+  en: Handwriting
+  de: Handschrift
+font_poster:
+  en: Poster
+  de: Plakat
+font_rounded:
+  en: Rounded
+  de: Rund
+font_typewriter:
+  en: Typewriter
+  de: Schreibmaschine
+animation:
+  en: Animation
+  de: Animation
+animation_none:
+  en: None
+  de: Keine
+animation_rise:
+  en: Rise
+  de: Aufsteigen
+animation_typewriter:
+  en: Typewriter
+  de: Schreibmaschine
+animation_pop:
+  en: Pop
+  de: Aufploppen
 background:
   en: Background
   de: Hintergrund
+text_colour:
+  en: Text colour
+  de: Textfarbe
+text_background:
+  en: Text background
+  de: Texthintergrund
+other_colour:
+  en: Other colour
+  de: Andere Farbe
+hue:
+  en: Hue
+  de: Farbton
+colour_none:
+  en: None
+  de: Keine
+colour_white:
+  en: White
+  de: Weiß
+colour_sun:
+  en: Yellow
+  de: Gelb
+colour_coral:
+  en: Red
+  de: Rot
+colour_sky:
+  en: Light blue
+  de: Hellblau
+colour_lime:
+  en: Light green
+  de: Hellgrün
+colour_teal:
+  en: Teal
+  de: Petrol
+colour_red:
+  en: Brick red
+  de: Ziegelrot
+colour_blue:
+  en: Night blue
+  de: Nachtblau
+colour_green:
+  en: Olive
+  de: Olivgrün
+colour_yellow:
+  en: Mustard
+  de: Senfgelb
+colour_black:
+  en: Black
+  de: Schwarz
 transition:
   en: Transition
   de: Übergang
@@ -611,71 +731,68 @@ mcp_want_add_comment_at_playhead:
   en: "Set %{file} as a comment, pinned at the playhead %{time}. The named time is not used."
   de: "%{file} als Kommentar setzen, angeheftet an der Abspielposition %{time}. Die genannte Zeit wird nicht verwendet."
 mcp_want_recognise_comment:
-  en: Recognise a comment.
-  de: Einen Kommentar erkennen.
+  en: "Write the words of %{what} as texts."
+  de: "%{what} als Texte schreiben."
 mcp_want_title_card:
-  en: "Add the title card \"%{words}\"."
-  de: "Die Titelkarte «%{words}» hinzufügen."
-mcp_want_set_title_card:
-  en: "Change a title card to \"%{words}\"."
-  de: "Eine Titelkarte in «%{words}» ändern."
+  en: "Add the title card \"%{words}\" at %{time}."
+  de: "Die Titelkarte «%{words}» bei %{time} hinzufügen."
+mcp_want_change:
+  en: "Change %{what}."
+  de: "%{what} ändern."
+mcp_want_value:
+  en: "%{name}: %{value}."
+  de: "%{name}: %{value}."
+mcp_want_move:
+  en: "Move %{what} to %{time}."
+  de: "%{what} nach %{time} verschieben."
 mcp_want_add_text:
   en: "Add the text \"%{words}\" at %{time}."
   de: "Den Text «%{words}» bei %{time} hinzufügen."
-mcp_want_set_text:
-  en: "Change a text to \"%{words}\"."
-  de: "Einen Text in «%{words}» ändern."
-mcp_want_move_text:
-  en: "Move a text to %{time}."
-  de: "Einen Text nach %{time} verschieben."
 mcp_want_add_overlay:
   en: "Lay %{file} over the film at %{time}."
   de: "%{file} bei %{time} über den Film legen."
-mcp_want_set_overlay:
-  en: Change an overlay.
-  de: Ein Overlay ändern.
-mcp_want_move_overlay:
-  en: "Move an overlay to %{time}."
-  de: "Ein Overlay nach %{time} verschieben."
 mcp_want_raise_overlay:
-  en: Put an overlay in front.
-  de: Ein Overlay nach vorn legen.
+  en: "Put %{what} in front."
+  de: "%{what} nach vorn legen."
 mcp_want_lower_overlay:
-  en: Put an overlay behind.
-  de: Ein Overlay nach hinten legen.
+  en: "Put %{what} behind."
+  de: "%{what} nach hinten legen."
 mcp_want_delete:
-  en: "Delete a %{what}."
+  en: "Delete %{what}."
   de: "%{what} löschen."
 mcp_want_delete_several:
   en: "Delete %{count} items, along with what is attached to deleted clips."
   de: "%{count} Elemente löschen, samt allem, was an gelöschten Clips hängt."
-mcp_want_trim:
-  en: Trim a clip.
-  de: Einen Clip kürzen.
+mcp_want_trim_start:
+  en: "Change the start of %{what}."
+  de: "%{what} am Anfang ändern."
+mcp_want_trim_end:
+  en: "Change the end of %{what}."
+  de: "%{what} am Ende ändern."
 mcp_want_split:
-  en: "Split the clip at %{time}."
-  de: "Den Clip bei %{time} teilen."
+  en: "Split %{what}."
+  de: "%{what} teilen."
 mcp_want_duplicate:
-  en: Duplicate a clip with everything attached to it.
-  de: Einen Clip mit allem duplizieren, was an ihm hängt.
+  en: "Duplicate %{what} with everything attached to it."
+  de: "%{what} mit allem duplizieren, was daran hängt."
 mcp_want_duplicate_clips:
   en: "Duplicate %{count} clips with everything attached to them."
   de: "%{count} Clips mit allem duplizieren, was an ihnen hängt."
 mcp_want_paste:
-  en: Paste what was copied at %{time}.
-  de: Das Kopierte bei %{time} einfügen.
+  en: "Paste what was copied at %{time}."
+  de: "Das Kopierte bei %{time} einfügen."
 mcp_want_copy:
-  en: "Copy something to %{time}: %{what}."
-  de: "Etwas nach %{time} kopieren: %{what}."
+  en: "Copy %{what} to %{time}."
+  de: "%{what} nach %{time} kopieren."
 mcp_want_copy_clip:
-  en: Put a copy of a clip, with everything attached to it, behind the clip at %{time}.
-  de: Eine Kopie eines Clips mit allem, was an ihm hängt, hinter den Clip bei %{time} setzen.
+  en: "Put a copy of %{what}, with everything attached to it, behind the clip at %{time}."
+  de: "%{what} samt allem, was daran hängt, kopieren und hinter den Clip bei %{time} setzen."
 mcp_want_copy_clips:
   en: "Put copies of %{count} clips, with everything attached to them, behind the clip at %{time}."
   de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, hinter den Clip bei %{time} setzen."
 mcp_want_copy_clip_end:
-  en: Put a copy of a clip, with everything attached to it, at the end of the film.
-  de: Eine Kopie eines Clips mit allem, was an ihm hängt, ans Ende des Films setzen.
+  en: "Put a copy of %{what}, with everything attached to it, at the end of the film."
+  de: "%{what} samt allem, was daran hängt, kopieren und ans Ende des Films setzen."
 mcp_want_copy_clips_end:
   en: "Put copies of %{count} clips, with everything attached to them, at the end of the film."
   de: "Kopien von %{count} Clips mit allem, was an ihnen hängt, ans Ende des Films setzen."
@@ -689,77 +806,89 @@ mcp_want_move_clips_end:
   en: "Move %{count} clips together, with everything attached to them, to the end of the film."
   de: "%{count} Clips zusammen mit allem, was an ihnen hängt, ans Ende des Films verschieben."
 mcp_want_move_clip:
-  en: "Move a clip behind the clip at %{time}."
-  de: "Einen Clip hinter den Clip bei %{time} verschieben."
+  en: "Move %{what} behind the clip at %{time}."
+  de: "%{what} hinter den Clip bei %{time} verschieben."
 mcp_want_move_clip_start:
-  en: Move a clip to the start of the film.
-  de: Einen Clip an den Anfang des Films verschieben.
+  en: "Move %{what} to the start of the film."
+  de: "%{what} an den Anfang des Films verschieben."
 mcp_want_move_clip_end:
-  en: Move a clip to the end of the film.
-  de: Einen Clip ans Ende des Films verschieben.
-mcp_want_levels:
-  en: Change how loud something is.
-  de: Ändern, wie laut etwas ist.
-mcp_want_effect:
-  en: Change the look of a clip.
-  de: Das Aussehen eines Clips ändern.
-mcp_want_adjustments:
-  en: Change brightness, contrast or saturation of a clip.
-  de: Helligkeit, Kontrast oder Sättigung eines Clips ändern.
-mcp_want_set_length:
-  en: Change how long a clip is shown.
-  de: Ändern, wie lange ein Clip gezeigt wird.
+  en: "Move %{what} to the end of the film."
+  de: "%{what} ans Ende des Films verschieben."
 mcp_want_aspect:
-  en: Change the shape of the film.
-  de: Die Form des Films ändern.
-mcp_want_borders:
-  en: Change the borders of a clip.
-  de: Die Ränder eines Clips ändern.
+  en: "Change the shape of the film to %{ratio}."
+  de: "Die Form des Films auf %{ratio} ändern."
 mcp_want_rotate:
-  en: Turn a clip.
-  de: Einen Clip drehen.
-mcp_want_speed:
-  en: Change how fast a clip plays.
-  de: Ändern, wie schnell ein Clip läuft.
-mcp_want_transition:
-  en: Change how a clip changes into the next.
-  de: Ändern, wie ein Clip in den nächsten übergeht.
+  en: "Turn %{what} by a quarter clockwise."
+  de: "%{what} um eine Vierteldrehung nach rechts drehen."
 mcp_want_pin:
-  en: Pin a sound to its clip.
-  de: Einen Ton an seinen Clip heften.
+  en: "Pin %{what} to its clip."
+  de: "%{what} an den zugehörigen Clip heften."
 mcp_want_unpin:
-  en: Let a sound keep its film time.
-  de: Einen Ton bei seiner Filmzeit lassen.
-mcp_want_move_sound:
-  en: "Move a sound to %{time}."
-  de: "Einen Ton nach %{time} verschieben."
-mcp_want_trim_sound:
-  en: Trim a sound.
-  de: Einen Ton kürzen.
+  en: "Let %{what} keep its film time."
+  de: "%{what} vom Clip lösen und bei der Filmzeit lassen."
 mcp_want_relocate:
   en: "Find %{file}."
   de: "%{file} suchen."
-mcp_item_clip:
-  en: clip
-  de: einen Clip
-mcp_item_text:
-  en: text
-  de: einen Text
-mcp_item_sound:
-  en: sound
-  de: einen Ton
-mcp_item_overlay:
-  en: overlay
-  de: ein Overlay
-mcp_item_transition:
-  en: transition
-  de: einen Übergang
+mcp_the_video:
+  en: "the video at %{time}"
+  de: "Das Video bei %{time}"
+mcp_the_photo:
+  en: "the photo at %{time}"
+  de: "Das Foto bei %{time}"
+mcp_the_title_card:
+  en: "the title card \"%{words}\" at %{time}"
+  de: "Die Titelkarte «%{words}» bei %{time}"
+mcp_the_text:
+  en: "the text \"%{words}\" at %{time}"
+  de: "Den Text «%{words}» bei %{time}"
+mcp_the_sound:
+  en: "the sound %{file} at %{time}"
+  de: "Den Ton %{file} bei %{time}"
+mcp_the_overlay:
+  en: "the overlay %{file} at %{time}"
+  de: "Das Overlay %{file} bei %{time}"
+mcp_the_transition:
+  en: "the transition behind the clip at %{time}"
+  de: "Den Übergang hinter dem Clip bei %{time}"
+mcp_quoted:
+  en: "\"%{words}\""
+  de: "«%{words}»"
+mcp_words:
+  en: "Words"
+  de: "Wortlaut"
+mcp_box:
+  en: "Box behind the words"
+  de: "Kasten hinter den Wörtern"
+mcp_card_colour:
+  en: "Background"
+  de: "Hintergrund"
+mcp_size:
+  en: "Size"
+  de: "Größe"
+mcp_place:
+  en: "Position"
+  de: "Position"
+mcp_percent:
+  en: "%{number} %"
+  de: "%{number} %"
+mcp_position:
+  en: "%{left} % from the left and %{top} % from the top"
+  de: "%{left} % von links und %{top} % von oben"
+mcp_part:
+  en: "%{width} % wide and %{height} % high, %{left} % from the left and %{top} % from the top"
+  de: "%{width} % breit und %{height} % hoch, %{left} % von links und %{top} % von oben"
+mcp_whole_picture:
+  en: "the whole picture"
+  de: "das ganze Bild"
+mcp_as_the_style:
+  en: "as the style has it"
+  de: "wie im Stil"
 mcp_tool_read_project:
   en: Read the clips, sounds, texts, overlays, transitions and the playhead of the open project. A transition has the id of the clip it is behind. Does not change the film.
   de: Die Clips, Töne, Texte, Overlays, Übergänge und die Abspielposition des offenen Projekts lesen. Ein Übergang hat die id des Clips, hinter dem er liegt. Ändert den Film nicht.
 mcp_tool_change_film:
-  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started.
-  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden.
+  en: Ask to change the open film. Nothing happens until the person accepts the change in the window. Reading needs no consent. To delete several things as one step, give `delete` a list `items` of `item` and `id`. `copy`, `duplicate` and `move_clip` take such a list of clips as well. A comment is pinned at the playhead and can then be recognised; the microphone cannot be started. `set_shown_part` with `clip` and `part` (left, top, width, height as shares from 0 to 1) shows only that part of a video or photo, without `part` the whole picture. `add_text`, `set_text`, `insert_title_card` and `set_title_card` take `animation` (none, rise, typewriter or pop). `set_movement` with `clip` and `movement` (none, zoom_in, zoom_out, left, right) lets a photo zoom or pan slowly while it is shown; left and right say where the view goes.
+  de: Eine Änderung am offenen Film anfragen. Es geschieht nichts, bis die Person die Änderung im Fenster annimmt. Lesen braucht keine Zustimmung. Um mehrere Dinge in einem Schritt zu löschen, `delete` eine Liste `items` aus `item` und `id` geben. `copy`, `duplicate` und `move_clip` nehmen auch eine solche Liste von Clips. Ein Kommentar wird an der Abspielposition angeheftet und kann danach erkannt werden; das Mikrofon kann nicht gestartet werden. `set_shown_part` mit `clip` und `part` (links, oben, Breite, Höhe als Anteile von 0 bis 1) zeigt von einem Video oder Foto nur diesen Ausschnitt, ohne `part` das ganze Bild. `add_text`, `set_text`, `insert_title_card` und `set_title_card` nehmen `animation` (none, rise, typewriter oder pop). `set_movement` mit `clip` und `movement` (none, zoom_in, zoom_out, left, right) lässt ein Foto langsam zoomen oder schwenken, solange es gezeigt wird; left und right sagen, wohin der Blick wandert.
 mcp_instructions:
   en: Clint speaks MCP in the open window. Reading does not change the film. A change happens only after the person accepts it in the window.
   de: Clint spricht MCP im offenen Fenster. Lesen ändert den Film nicht. Eine Änderung geschieht erst, nachdem die Person sie im Fenster angenommen hat.
@@ -784,9 +913,21 @@ mcp_cannot_name_user:
 mcp_change_missing:
   en: "Missing %{name}."
   de: "%{name} fehlt."
+mcp_change_field:
+  en: "`%{kind}` does not take %{names}."
+  de: "`%{kind}` nimmt %{names} nicht."
+mcp_unknown_background:
+  en: A text background is a colour or `none`.
+  de: Ein Texthintergrund ist eine Farbe oder `none`.
+mcp_unknown_font:
+  en: That font is not offered.
+  de: Diese Schrift wird nicht angeboten.
 mcp_unknown_style:
   en: That text style is not offered.
   de: Dieser Textstil wird nicht angeboten.
+mcp_unknown_animation:
+  en: That animation is not offered.
+  de: Diese Animation gibt es nicht.
 mcp_unknown_effect:
   en: That effect is not offered.
   de: Dieser Effekt wird nicht angeboten.
@@ -796,6 +937,9 @@ mcp_unknown_speed:
 mcp_unknown_ratio:
   en: That shape of the film is not offered.
   de: Diese Form des Films wird nicht angeboten.
+mcp_unknown_movement:
+  en: That movement is not offered.
+  de: Diese Bewegung wird nicht angeboten.
 mcp_unknown_borders:
   en: Those borders are not offered.
   de: Diese Ränder werden nicht angeboten.
@@ -886,24 +1030,6 @@ play_keys:
 pause_keys:
   en: Pause (Space)
   de: Pause (Leertaste)
-colour_teal:
-  en: Teal
-  de: Petrol
-colour_red:
-  en: Brick red
-  de: Ziegelrot
-colour_blue:
-  en: Night blue
-  de: Nachtblau
-colour_green:
-  en: Olive
-  de: Olivgrün
-colour_yellow:
-  en: Mustard
-  de: Senfgelb
-colour_black:
-  en: Black
-  de: Schwarz
 cut:
   en: Cut
   de: Ausschneiden
@@ -949,3 +1075,54 @@ keep:
 error_cannot_delete:
   en: "\"%{file}\" cannot be deleted."
   de: "„%{file}“ kann nicht gelöscht werden."
+mcp_change_nothing:
+  en: "The film is already like this, so nothing would change."
+  de: "Der Film ist schon so, es würde sich nichts ändern."
+mcp_wrong_clip:
+  en: "`%{kind}` changes only %{right}. Clip %{number} is %{actual}."
+  de: "`%{kind}` ändert nur %{right}. Clip %{number} ist %{actual}."
+mcp_right_videos:
+  en: "videos"
+  de: "Videos"
+mcp_right_photos:
+  en: "photos"
+  de: "Fotos"
+mcp_right_title_cards:
+  en: "title cards"
+  de: "Titelkarten"
+mcp_right_videos_and_photos:
+  en: "videos and photos"
+  de: "Videos und Fotos"
+mcp_right_photos_and_title_cards:
+  en: "photos and title cards"
+  de: "Fotos und Titelkarten"
+mcp_is_video:
+  en: "a video"
+  de: "ein Video"
+mcp_is_photo:
+  en: "a photo"
+  de: "ein Foto"
+mcp_is_title_card:
+  en: "a title card"
+  de: "eine Titelkarte"
+mcp_levels_of:
+  en: "`set_levels` changes only clips and sounds."
+  de: "`set_levels` ändert nur Clips und Töne."
+mcp_last_clip:
+  en: "The last clip has no transition: no clip follows it."
+  de: "Der letzte Clip hat keinen Übergang: Auf ihn folgt kein Clip."
+mcp_not_a_comment:
+  en: "This sound is not a spoken comment."
+  de: "Dieser Ton ist kein gesprochener Kommentar."
+mcp_image_has_no_sound:
+  en: "An image has no sound, so it has no volume."
+  de: "Ein Bild hat keinen Ton und daher keine Lautstärke."
+mcp_out_of_range:
+  en: "`%{name}` must be from %{least} to %{most}."
+  de: "`%{name}` muss zwischen %{least} und %{most} liegen."
+mcp_part_outside:
+  en: "`part` is [left, top, width, height] as shares of the picture: width and height from %{smallest} to 1, and the part must not reach beyond the picture."
+  de: "`part` ist [links, oben, Breite, Höhe] als Anteile des Bildes: Breite und Höhe von %{smallest} bis 1, und der Ausschnitt darf nicht über das Bild hinausreichen."
+mcp_corner_or_position:
+  en: "Give `corner` or `position_x` and `position_y`, not both."
+  de: "Gib `corner` oder `position_x` und `position_y` an, nicht beides."

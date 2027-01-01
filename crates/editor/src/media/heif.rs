@@ -16,6 +16,8 @@ const MOST_PIXELS: i64 = 250_000_000;
 /// A photo of the HEIF family, ready to be shown.
 pub(super) struct Photo {
     pub frame: Frame,
+    /// Whether it was scaled down from what the file has.
+    pub reduced: bool,
     pub orientation: Orientation,
     /// The decoder of the last tile and its stream.
     pub decoder: Decoder,
@@ -49,14 +51,15 @@ struct Layout {
 }
 
 /// The main picture of the file, whole.
-pub(super) fn read(input: &Input) -> Result<Photo, OpenError> {
+pub(super) fn read(input: &Input, within: u32) -> Result<Photo, OpenError> {
     unsafe {
         let layout = layout(input.0)?;
         let (tiles, decoder, stream) = decode(input, &layout)?;
         let notes = (layout.notes, layout.count);
-        let mut frame = assemble(&layout, &tiles)?
-            .fitted(super::video::LARGEST_PHOTO)
-            .ok_or(OpenError::Unreadable)?;
+        let whole = assemble(&layout, &tiles)?;
+        let (width, height) = whole.size();
+        let reduced = width.max(height) > within;
+        let mut frame = whole.fitted(within).ok_or(OpenError::Unreadable)?;
         if is_display_p3(notes) || frame.in_display_p3() {
             frame = frame
                 .converted_from_display_p3()
@@ -64,6 +67,7 @@ pub(super) fn read(input: &Input) -> Result<Photo, OpenError> {
         }
         Ok(Photo {
             frame,
+            reduced,
             orientation: Orientation::from_side_data(notes.0, notes.1),
             decoder,
             stream,

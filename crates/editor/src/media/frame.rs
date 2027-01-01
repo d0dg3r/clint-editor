@@ -314,6 +314,28 @@ impl Frame {
     }
 
     /// Width of one pixel in relation to its height.
+    /// How much memory the picture takes, about.
+    pub(super) fn bytes(&self) -> usize {
+        let frame = unsafe { &*self.0 };
+        let size = unsafe {
+            let format: ff::AVPixelFormat = std::mem::transmute(frame.format);
+            ff::av_image_get_buffer_size(format, frame.width, frame.height, 1)
+        };
+        size.max(0) as usize
+    }
+
+    #[cfg(test)]
+    pub(super) fn grey(width: i32, height: i32) -> Frame {
+        let frame = Frame::empty();
+        unsafe {
+            (*frame.0).format = ff::AVPixelFormat::AV_PIX_FMT_GRAY8 as i32;
+            (*frame.0).width = width;
+            (*frame.0).height = height;
+            assert!(ff::av_frame_get_buffer(frame.0, 0) >= 0);
+        }
+        frame
+    }
+
     pub fn pixel_aspect(&self) -> f32 {
         let ratio = unsafe { (*self.0).sample_aspect_ratio };
         if ratio.num > 0 && ratio.den > 0 {

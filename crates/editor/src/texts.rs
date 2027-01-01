@@ -2,10 +2,11 @@
 //! like the rest of the project model.
 
 use crate::anchor::{Anchor, lanes, with_copies};
+use crate::animation::{Animated, Animation};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
-use crate::text::{Setting, TextStyle};
+use crate::text::{Colours, Setting, TextFont, TextStyle, characters};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
@@ -23,6 +24,8 @@ pub struct Text {
     /// May have several lines.
     pub words: String,
     pub style: TextStyle,
+    pub colours: Colours,
+    pub font: TextFont,
     /// Where the middle of the text lies, as fractions of the picture's width and height.
     /// `None` for the place the style gives it.
     pub position: Option<[f32; 2]>,
@@ -38,6 +41,8 @@ pub struct Text {
     pub fade_in: Duration,
     #[serde(rename = "fade_out_us", with = "microseconds")]
     pub fade_out: Duration,
+    /// How it appears and leaves, beside the fades.
+    pub animation: Animation,
 }
 
 impl Default for Text {
@@ -45,12 +50,15 @@ impl Default for Text {
         Text {
             words: String::new(),
             style: TextStyle::default(),
+            colours: Colours::default(),
+            font: TextFont::default(),
             position: None,
             scale: 1.0,
             length: LENGTH,
             opacity: 100,
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
+            animation: Animation::None,
         }
     }
 }
@@ -62,11 +70,20 @@ impl Text {
             style: self.style,
             position: self.position,
             scale: self.scale,
+            colours: self.colours,
+            font: self.font,
+            typed: None,
         }
     }
 
+    /// Starts anew from a style: with its colours.
+    pub fn restyle(&mut self, style: TextStyle) {
+        self.style = style;
+        self.colours = Colours::default();
+    }
+
     /// The nearest to it that can be shown.
-    fn within(mut self) -> Text {
+    pub fn within(mut self) -> Text {
         let number = |value: f32, or: f32| if value.is_finite() { value } else { or };
         self.position = self
             .position
@@ -139,6 +156,24 @@ pub struct PlacedText {
 impl PlacedText {
     pub fn end(&self) -> Duration {
         self.start + self.text.length
+    }
+
+    /// How long after its start it is seen whole: faded in, and done with its animation.
+    pub fn appeared(&self) -> Duration {
+        let text = &self.text;
+        let animated =
+            text.animation
+                .appearing(characters(&text.words), text.length, text.fade_out);
+        text.fade_in.min(text.length / 2).max(animated)
+    }
+
+    /// What its animation does to it at a film time.
+    pub(crate) fn animated_at(&self, time: Duration) -> Animated {
+        let into = time.saturating_sub(self.start);
+        let characters = characters(&self.text.words);
+        self.text
+            .animation
+            .at(characters, into, self.text.length, self.text.fade_out)
     }
 
     /// How opaque it is at a film time, from 0 to 1. 0 outside of it.

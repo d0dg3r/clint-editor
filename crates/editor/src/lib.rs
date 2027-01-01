@@ -1,6 +1,7 @@
 //! The headless editor: the only way the interface changes or reads a film.
 
 mod anchor;
+mod animation;
 mod backup;
 mod claim;
 mod drivers;
@@ -15,6 +16,7 @@ mod log;
 mod look;
 mod media;
 mod mix;
+mod movement;
 mod overlays;
 mod playback;
 mod project;
@@ -25,6 +27,7 @@ mod recordings;
 mod render;
 mod run;
 mod saver;
+mod shown_part;
 mod snap;
 mod sounds;
 mod speed;
@@ -36,6 +39,7 @@ mod update;
 mod waveforms;
 mod whisper;
 
+pub use animation::Animation;
 pub use export::{Codec, ExportError, ExportJob, Preset, writable_codecs};
 pub use files::ProjectError;
 pub use film::{Film, PREVIEW_RATE, Pictures};
@@ -49,6 +53,7 @@ pub use media::decoder::Decoding;
 pub use media::libraries::{Library, ffmpeg_libraries};
 pub use media::video::OpenError;
 pub use mix::{SoundError, SoundMix};
+pub use movement::Movement;
 pub use overlays::{Corner, OVERLAY_SIZE, Overlay, Place, PlacedOverlay};
 pub use playback::{Player, Shown, SoundFeed, Statistics};
 pub use project::{
@@ -60,9 +65,10 @@ pub use recent::RecentProject;
 pub use render::{GraphicsFault, Picture, RenderError, Size};
 pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
+pub use shown_part::ShownPart;
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
-pub use text::TextStyle;
+pub use text::{Background, Colours, FontSample, FontSamples, TextFont, TextStyle};
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
@@ -121,11 +127,11 @@ pub enum Edit {
     /// Puts a title card behind the clip shown at the playhead, at the end if there is
     /// none. It is shown for three seconds.
     InsertTitleCard { playhead: Duration, card: TitleCard },
-    /// Gives a title card other words, another style or background.
+    /// Gives a title card other words, another style, background or colours.
     SetTitleCard { clip: ClipId, card: TitleCard },
     /// Writes a text over the picture from a film time on. It belongs to the clip there.
     AddText { at: Duration, text: Text },
-    /// Gives a text other words, another look, place or length.
+    /// Gives a text other words, another look or colours, place or length.
     SetText { text: TextId, to: Text },
     /// Lets a text start at another film time. It belongs to the clip there afterwards.
     MoveText { text: TextId, to: Duration },
@@ -192,6 +198,14 @@ pub enum Edit {
     SetBorders { clip: ClipId, borders: Borders },
     /// Turns a video or photo by a quarter clockwise.
     Rotate { clip: ClipId },
+    /// Lets a video or photo show only a part of its picture, or all of it again with
+    /// [`ShownPart::WHOLE`].
+    SetShownPart { clip: ClipId, part: ShownPart },
+    /// Lets a photo zoom or pan slowly, or stand still with `None`.
+    SetMovement {
+        clip: ClipId,
+        movement: Option<Movement>,
+    },
     /// Lets a video play slower or faster. What is trimmed stays as it is.
     SetSpeed { clip: ClipId, speed: Speed },
     /// Chooses how a clip changes into the next one, or takes that away with `None`. The
@@ -207,6 +221,27 @@ pub enum Edit {
     /// Says where a missing original is now. Other missing originals from the same folder
     /// that lie next to it there are found along the way.
     Relocate { from: PathBuf, to: PathBuf },
+}
+
+/// What `Editor::try_out` found an edit would do.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// It would leave the film as it is.
+    Nothing,
+    /// The film would be laid out like this.
+    Changes(Box<Layout>),
+    /// It reads files, which was not done.
+    Unknown,
+}
+
+impl Outcome {
+    /// How the film would be laid out, where that is known and differs.
+    pub fn layout(&self) -> Option<&Layout> {
+        match self {
+            Outcome::Changes(layout) => Some(layout),
+            Outcome::Nothing | Outcome::Unknown => None,
+        }
+    }
 }
 
 /// Why an edit was not carried out. The project is unchanged then.
@@ -367,6 +402,7 @@ impl Editor {
         let machine = Arc::new(Machine {
             renderer: Arc::new(Renderer::new()?),
             devices: Mutex::new(Devices::default()),
+            photos: Arc::default(),
             decoding,
         });
         let nothing = Film {
@@ -449,12 +485,14 @@ impl Editor {
         }
     }
 
-    /// Whether `edit` could be carried out now, tried on a copy of the project: the film,
-    /// undo and what was copied stay as they are. Of an edit that reads files only what is
-    /// known without reading them is looked at, so that one may still fail.
-    pub fn check(&mut self, edit: &Edit) -> Result<(), EditError> {
+    /// Whether `edit` could be carried out now, and what would come of it, tried on a
+    /// copy of the project: the film, undo and what was copied stay as they are. Of an
+    /// edit that reads files only what is known without reading them is looked at, so
+    /// that one may still fail.
+    pub fn try_out(&mut self, edit: &Edit) -> Result<Outcome, EditError> {
         let mut trial = self.project.clone();
         let has_clip = |at| trial.layout().clip_at(at).is_some();
+        let changed = |after: &Project| Outcome::Changes(Box::new(after.layout()));
         match edit {
             Edit::AddOverlay { .. } if trial.layout().clips.is_empty() => Err(EditError::NoClip),
             Edit::AddComment { at, .. } if !has_clip(*at) => Err(EditError::NoClip),
@@ -464,27 +502,53 @@ impl Editor {
             | Edit::AddComment { .. }
             | Edit::AddOverlay { .. }
             | Edit::RecogniseComment { .. }
-            | Edit::Relocate { .. } => Ok(()),
+            | Edit::Relocate { .. } => Ok(Outcome::Unknown),
             // Both would keep a recording of what they paste.
             Edit::Paste { at } => match &self.copied {
                 Some(copied) => {
                     let at_home = self.copied_from == self.project_number;
-                    trial.paste(copied, *at, None, at_home).map(drop)
+                    trial.paste(copied, *at, None, at_home)?;
+                    Ok(changed(&trial))
                 }
-                None => Ok(()),
+                None => Ok(Outcome::Nothing),
             },
             Edit::CopyTo { items, at } => {
                 let copied = trial.copy_of(items).ok_or(EditError::Gone)?;
-                trial.paste(&copied, *at, None, true).map(drop)
+                trial.paste(&copied, *at, None, true)?;
+                Ok(changed(&trial))
             }
             // The others change the project alone: carried out on the copy.
             _ => {
                 std::mem::swap(&mut self.project, &mut trial);
                 let result = self.carry_out(edit.clone());
-                self.project = trial;
-                result.map(drop)
+                // Now the other way round: `trial` is what came of it.
+                std::mem::swap(&mut self.project, &mut trial);
+                result?;
+                Ok(match trial == self.project {
+                    true => Outcome::Nothing,
+                    false => changed(&trial),
+                })
             }
         }
+    }
+
+    /// Where the whole picture of a video or photo lies in the film's picture while its
+    /// shown part is chosen, see `Film::choosing_part`: left, top, width and height as
+    /// fractions. `None` for a title card and for a file that cannot be read.
+    pub fn whole_picture_area(&mut self, clip: ClipId) -> Option<[f32; 4]> {
+        let layout = self.project.layout();
+        let clip = layout.clip(clip)?;
+        let source = clip.source()?;
+        // Older projects did not note it.
+        let shape = match clip.shape {
+            Some(shape) => shape,
+            None => self.import(source).ok()?.shape,
+        };
+        let shape = match clip.rotation % 2 {
+            0 => shape,
+            _ => shape.turned(),
+        };
+        Some(render::whole(shape, layout.aspect_ratio.size(1080)))
     }
 
     pub fn can_undo(&self) -> bool {
@@ -547,6 +611,18 @@ impl Editor {
             }
             Edit::Rotate { clip } => {
                 self.project.rotate(clip).ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetShownPart { clip, part } => {
+                self.project
+                    .set_shown_part(clip, part)
+                    .ok_or(EditError::Gone)?;
+                Ok(None)
+            }
+            Edit::SetMovement { clip, movement } => {
+                self.project
+                    .set_movement(clip, movement)
+                    .ok_or(EditError::Gone)?;
                 Ok(None)
             }
             Edit::SetSpeed { clip, speed } => {

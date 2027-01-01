@@ -104,4 +104,13 @@ Clint is an independent project. It is not affiliated with or endorsed by Micros
 
 [MIT](LICENSE)
 
-The film's text is set in Noto Sans, under the [SIL Open Font License](crates/editor/fonts/OFL.txt). The fonts are built into the program, so packages must ship that licence too.
+The film's texts are set in six fonts, all under the [SIL Open Font License](crates/editor/fonts/OFL.txt) and none with a Reserved Font Name. They are built into the program, so packages must ship that licence too. The files are unchanged from these sources:
+
+| Font in Clint | File in `crates/editor/fonts` | Source, at commit | Version |
+| --- | --- | --- | --- |
+| Neutral | `NotoSans*-SemiBold.ttf` | [notofonts](https://github.com/notofonts) | 2.015 (Latin) |
+| Serif | `NotoSerif-SemiBold.ttf` | [notofonts.github.io](https://github.com/notofonts/notofonts.github.io) `38b15c2`, `fonts/NotoSerif/googlefonts/ttf` | 2.013 |
+| Handwriting | `Caveat-Variable.ttf` (`Caveat[wght].ttf`) | [google/fonts](https://github.com/google/fonts) `d50d12f`, `ofl/caveat` | 2.000 |
+| Poster | `Anton-Regular.ttf` | google/fonts `d50d12f`, `ofl/anton` | 2.116 |
+| Rounded | `Nunito-Variable.ttf` (`Nunito[wght].ttf`) | google/fonts `d50d12f`, `ofl/nunito` | 3.602 |
+| Typewriter | `CourierPrime-Bold.ttf` | google/fonts `d50d12f`, `ofl/courierprime` | 3.018 |

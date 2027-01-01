@@ -104,7 +104,7 @@ fn reopened_as_from_before(mut editor: Editor, project: &Path) -> Editor {
     drop(editor);
     let text = std::fs::read_to_string(project).unwrap();
     let mut json: serde_json::Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
     json["version"] = serde_json::json!(3);
     std::fs::write(project, json.to_string()).unwrap();
 

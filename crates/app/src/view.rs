@@ -4,14 +4,19 @@
 
 mod about;
 mod close;
+mod colours;
+pub(crate) use colours::colour_said;
 mod crash;
+mod crop;
 mod edit_menu;
+mod fonts;
 mod framing;
 mod handles;
 pub mod keys;
 mod levels;
 mod look;
 mod media;
+mod movement;
 mod overlay;
 mod panel;
 mod pin;
@@ -108,9 +113,12 @@ pub struct MainView {
     strip: strip::Strip,
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
+    colours: colours::ColourControls,
+    fonts: fonts::FontControls,
     texts: text::TextControls,
     overlays: overlay::OverlayControls,
     handles: handles::Handles,
+    crop: crop::Crop,
     length_slider: media::LengthSlider,
     level_sliders: levels::LevelSliders,
     transition_slider: transition::TransitionSlider,
@@ -293,9 +301,12 @@ impl MainView {
             strip,
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
+            colours: colours::ColourControls::new(window, cx),
+            fonts: Default::default(),
             texts: text::TextControls::new(window, cx),
             overlays: overlay::OverlayControls::new(window, cx),
             handles: handles::Handles::default(),
+            crop: crop::Crop::default(),
             length_slider: media::LengthSlider::new(window, cx),
             level_sliders: levels::LevelSliders::new(window, cx),
             transition_slider: transition::TransitionSlider::new(window, cx),
@@ -379,19 +390,19 @@ impl MainView {
             self.show_selected_overlay(window, cx);
         }
         if let Some((clip, _)) = self.selected_card() {
-            let (start, end) = (clip.start, clip.start + clip.length);
-            if self.playhead < start || self.playhead >= end {
-                self.set_playhead(start, window, cx);
+            // Where its words have appeared completely.
+            let shown = clip.start + clip.words_appeared();
+            if self.playhead < shown || self.playhead >= clip.start + clip.length {
+                self.set_playhead(shown, window, cx);
             }
         }
     }
 
     /// Shows the text or overlay held in its lane, where the playhead is not on it.
     fn preview_held(&mut self) {
-        let text = self.selected_text().map(|text| {
-            let fade = text.text.fade_in;
-            (text.start..text.end(), fade.min(text.text.length / 2))
-        });
+        let text = self
+            .selected_text()
+            .map(|text| (text.start + text.appeared()..text.end(), Duration::ZERO));
         let overlay = self.selected_overlay().map(|overlay| {
             let fade = overlay.settings.fade_in;
             let half = overlay.settings.length / 2;
@@ -520,9 +531,25 @@ impl MainView {
         let Some(ask) = self.agent_ask.take() else {
             return;
         };
+        let Some(editor) = self.editor.clone() else {
+            let failed = Verdict::Failed(t!("error_graphics").into_owned());
+            let _ = ask.reply.send(failed);
+            return;
+        };
+        // From the film as it is now: it may have changed since the question.
+        let edit = match ask.edit(&mut lock(&editor)) {
+            Ok(edit) => edit,
+            Err(said) => {
+                self.message = Some(said.clone());
+                let _ = ask.reply.send(Verdict::Failed(said));
+                self.show_next_agent_ask(window, cx);
+                cx.notify();
+                return;
+            }
+        };
         // Copying may copy a recording and open a video, so it is an action.
-        if matches!(ask.edit, Edit::CopyTo { .. }) {
-            let Ask { edit, reply, .. } = ask;
+        if matches!(edit, Edit::CopyTo { .. }) {
+            let reply = ask.reply;
             self.perform(
                 async move { Ok(Some(Action::AgentCopy { edit, reply })) },
                 window,
@@ -531,7 +558,6 @@ impl MainView {
             self.show_next_agent_ask(window, cx);
             return;
         }
-        let edit = ask.edit.clone();
         let verdict = match self.edit(window, cx, {
             let edit = edit.clone();
             move |editor| editor.apply(edit)
@@ -612,12 +638,13 @@ impl MainView {
                 missing: editor.missing(),
                 can_bring_back: editor.can_bring_back(),
             };
-            (project, editor.film())
+            (project, self.crop.preview(editor.film()))
         };
         self.show_project(project, window);
         // Whatever changed, undo would now take back something else.
         self.deleted = None;
-        self.strip.hold_thumbnails(self.look.dragging);
+        self.strip
+            .hold_thumbnails(self.look.dragging || self.crop.holds());
         self.watch_saving(cx);
         self.leave_gone_items();
         // A drag of clips ends with them.
@@ -713,7 +740,7 @@ impl MainView {
         cx.notify();
     }
 
-    pub fn toggle_play(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.recording_holds() {
             return;
         }
@@ -722,6 +749,8 @@ impl MainView {
             self.message = None;
         }
         self.deleted = None;
+        // The film is played, not the picture a part is chosen from.
+        self.end_cropping(window, cx);
         if let Some(transport) = &mut self.transport
             && transport.dragging.is_none()
         {
@@ -1280,6 +1309,8 @@ impl MainView {
         }
         // Names of clips mean nothing in another project.
         if outcome.switched {
+            // What an agent asked for was meant for the project that was open.
+            self.drop_agent_asks();
             self.selection.set(None);
             self.playhead = Duration::ZERO;
             self.remember_playhead();
@@ -1737,6 +1768,7 @@ impl Render for MainView {
         if window.focused(cx).is_none() {
             self.focus.focus(window, cx);
         }
+        self.sync_crop(window, cx);
         self.sync_title_card(window, cx);
         self.sync_text(window, cx);
         self.sync_overlay(window, cx);
@@ -1792,8 +1824,17 @@ impl Render for MainView {
                     cx.notify();
                     return;
                 }
+                // Colours tried with the sliders are given up, what stays selected.
+                if this.cancel_colours(window, cx) {
+                    return;
+                }
                 // What is dragged otherwise goes back to where it was.
                 if this.cancel_drag(window, cx) {
+                    return;
+                }
+                // First out of choosing a part, the clip stays selected.
+                if this.cropping().is_some() {
+                    this.end_cropping(window, cx);
                     return;
                 }
                 // Escape also lets go of what the mouse holds.
@@ -1811,7 +1852,7 @@ impl Render for MainView {
                 }
             }))
             .on_modifiers_changed(cx.listener(|this, _, window, cx| this.snap_again(window, cx)))
-            .on_action(cx.listener(|this, _: &TogglePlay, _, cx| this.toggle_play(cx)))
+            .on_action(cx.listener(|this, _: &TogglePlay, window, cx| this.toggle_play(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_in(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_out(window, cx)))
             .on_action(cx.listener(|this, _: &ZoomFit, _, cx| this.zoom_to_fit(cx)))

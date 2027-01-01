@@ -4,7 +4,7 @@
 //! person accepts it in the window.
 
 use crate::mcp_change::{self, ChangeRequest};
-use editor::{ClipKind, Edit, Editor, Layout};
+use editor::{Background, ClipKind, Colours, Edit, Editor, Layout, ShownPart, TextFont, TextStyle};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -26,10 +26,21 @@ use tokio_util::sync::CancellationToken;
 
 /// A change an agent wants. The film stays as it is until the person answers.
 pub struct Ask {
-    pub edit: Edit,
+    pub request: ChangeRequest,
+    /// The playhead when it was asked for, which the person was told.
+    pub playhead: Duration,
     /// What the window shows before the person accepts or refuses.
     pub consent: String,
     pub reply: oneshot::Sender<Verdict>,
+}
+
+impl Ask {
+    /// The edit to carry out once the person accepts, for a film laid out as `layout`.
+    /// It is made anew from what was asked, so that only what that names changes, and
+    /// not what was changed while the person read the question.
+    pub fn edit(&self, editor: &mut Editor) -> Result<Edit, String> {
+        mcp_change::edit_for(&self.request, editor, self.playhead)
+    }
 }
 
 /// What the person answered, or what became of an accepted change.
@@ -62,6 +73,14 @@ impl WindowMcp {
         editor: SharedEditor,
         playhead: SharedPlayhead,
     ) -> Result<(WindowMcp, Receiver<Ask>), String> {
+        WindowMcp::listen_at(socket_path(), editor, playhead)
+    }
+
+    fn listen_at(
+        path: Option<PathBuf>,
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+    ) -> Result<(WindowMcp, Receiver<Ask>), String> {
         let stop = Arc::new(AtomicBool::new(false));
         let cancel = CancellationToken::new();
         let (ready_tx, ready_rx) = mpsc::channel();
@@ -73,6 +92,7 @@ impl WindowMcp {
             .name("clint-mcp".into())
             .spawn(move || {
                 listen(
+                    path,
                     editor,
                     playhead,
                     thread_asks,
@@ -169,6 +189,7 @@ async fn refuse() -> i32 {
 }
 
 fn listen(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -176,7 +197,9 @@ fn listen(
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
+    // One thread: requests are taken up in the order they came, which is the order the
+    // person is asked in.
+    let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
@@ -187,7 +210,7 @@ fn listen(
         }
     };
     runtime.block_on(async move {
-        if let Err(error) = serve_window(editor, playhead, asks, stop, cancel, ready).await {
+        if let Err(error) = serve_window(path, editor, playhead, asks, stop, cancel, ready).await {
             editor::fault("MCP", error);
         }
     });
@@ -199,15 +222,23 @@ struct ClintServer {
     playhead: SharedPlayhead,
     asks: Option<Sender<Ask>>,
     refuse: bool,
+    /// Cancelled when the window stops listening.
+    stopping: CancellationToken,
 }
 
 impl ClintServer {
-    fn reading(editor: SharedEditor, playhead: SharedPlayhead, asks: Sender<Ask>) -> Self {
+    fn reading(
+        editor: SharedEditor,
+        playhead: SharedPlayhead,
+        asks: Sender<Ask>,
+        stopping: CancellationToken,
+    ) -> Self {
         Self {
             editor,
             playhead,
             asks: Some(asks),
             refuse: false,
+            stopping,
         }
     }
 
@@ -217,6 +248,7 @@ impl ClintServer {
             playhead: Arc::new(AtomicU64::new(0)),
             asks: None,
             refuse: true,
+            stopping: CancellationToken::new(),
         }
     }
 }
@@ -277,14 +309,15 @@ impl ClintServer {
         };
         let playhead = Duration::from_millis(self.playhead.load(Ordering::SeqCst));
         let asked = mcp_change::asked(&request, &mut lock(editor), playhead);
-        let (edit, consent) = match asked {
-            Ok(asked) => asked,
+        let consent = match asked {
+            Ok((_, consent)) => consent,
             Err(reason) => return Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         };
-        let (reply, answer) = oneshot::channel();
+        let (reply, mut answer) = oneshot::channel();
         if asks
             .send(Ask {
-                edit,
+                request,
+                playhead,
                 consent,
                 reply,
             })
@@ -292,19 +325,38 @@ impl ClintServer {
         {
             return Ok(refused_mcp());
         }
-        match answer.await {
-            Ok(Verdict::Accepted) => Ok(CallToolResult::success(vec![ContentBlock::text(
+        let verdict = tokio::select! {
+            biased;
+            verdict = &mut answer => verdict,
+            // The window no longer listens. It may still be carrying the change out.
+            () = self.stopping.cancelled() => {
+                let late = tokio::time::timeout(LAST_ANSWER, answer).await;
+                Ok(late.ok().and_then(Result::ok).unwrap_or(Verdict::Refused))
+            }
+        };
+        match verdict.unwrap_or(Verdict::Refused) {
+            Verdict::Accepted => Ok(CallToolResult::success(vec![ContentBlock::text(
                 t!("mcp_change_accepted").into_owned(),
             )])),
-            Ok(Verdict::Refused) => Ok(CallToolResult::error(vec![ContentBlock::text(
+            Verdict::Refused => Ok(CallToolResult::error(vec![ContentBlock::text(
                 t!("mcp_change_refused").into_owned(),
             )])),
-            Ok(Verdict::Failed(reason)) => {
-                Ok(CallToolResult::error(vec![ContentBlock::text(reason)]))
-            }
-            Err(_) => Ok(refused_mcp()),
+            Verdict::Failed(reason) => Ok(CallToolResult::error(vec![ContentBlock::text(reason)])),
         }
     }
+}
+
+/// How long an accepted change may still take to say how it went, once the window stops
+/// listening.
+const LAST_ANSWER: Duration = Duration::from_millis(500);
+
+/// How long the sessions then have to send their answers.
+const LAST_SENDING: Duration = Duration::from_secs(3);
+
+/// Lets the sessions send what they still owe, before the runtime ends them.
+async fn finish(mut sessions: tokio::task::JoinSet<()>) {
+    let all = async { while sessions.join_next().await.is_some() {} };
+    let _ = tokio::time::timeout(LAST_SENDING, all).await;
 }
 
 fn refused_mcp() -> CallToolResult {
@@ -323,20 +375,42 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
     json!({
         "playhead_ms": millis(playhead),
         "length_ms": millis(layout.length),
+        "aspect_ratio": layout.aspect_ratio,
         "clips": layout.clips.iter().map(|clip| {
             let (kind, source, title) = match &clip.kind {
                 ClipKind::Video { source } => ("video", Some(path_text(source)), None),
                 ClipKind::Photo { source } => ("photo", Some(path_text(source)), None),
                 ClipKind::TitleCard(card) => ("title_card", None, Some(card.text.clone())),
             };
-            json!({
+            let mut listed = json!({
                 "id": clip.id.number(),
                 "kind": kind,
                 "source": source,
                 "title": title,
                 "start_ms": millis(clip.start),
                 "length_ms": millis(clip.length),
-            })
+            });
+            if let ClipKind::TitleCard(card) = &clip.kind {
+                listed["background"] = json!(card.background);
+                listed["animation"] = json!(card.animation);
+                list_look(&mut listed, card.style, card.colours, card.font);
+            }
+            // What `set_shown_part` changes; a title card has none.
+            if clip.source().is_some() {
+                listed["part"] = json!(shares(clip.shown));
+                listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
+                // As the source is meant to be seen, before the rotation.
+                listed["picture_size"] = json!(clip.shape.map(|size| [size.width, size.height]));
+                listed["borders"] = json!(clip.borders);
+            }
+            // What `set_movement` changes, in the words it takes.
+            if matches!(clip.kind, ClipKind::Photo { .. }) {
+                listed["movement"] = match clip.movement {
+                    Some(movement) => json!(movement),
+                    None => json!("none"),
+                };
+            }
+            listed
         }).collect::<Vec<_>>(),
         "sounds": layout.sounds.iter().map(|sound| {
             json!({
@@ -348,14 +422,24 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             })
         }).collect::<Vec<_>>(),
         "texts": layout.texts.iter().map(|text| {
-            json!({
+            let mut listed = json!({
                 "id": text.id.number(),
                 "clip": text.clip.number(),
                 "words": text.text.words,
+                "animation": text.text.animation,
                 "start_ms": millis(text.start),
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
-            })
+                // Null where the style places it.
+                "position_x": text.text.position.map(|[x, _]| x),
+                "position_y": text.text.position.map(|[_, y]| y),
+                "scale": text.text.scale,
+                "opacity": text.text.opacity,
+                "fade_in_ms": millis(text.text.fade_in),
+                "fade_out_ms": millis(text.text.fade_out),
+            });
+            list_look(&mut listed, text.text.style, text.text.colours, text.text.font);
+            listed
         }).collect::<Vec<_>>(),
         "overlays": layout.overlays.iter().map(|overlay| {
             json!({
@@ -379,8 +463,27 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
     })
 }
 
+/// A shown part as the numbers an agent gives for it. The editor keeps four decimals.
+fn shares(part: ShownPart) -> [f64; 4] {
+    part.fractions()
+        .map(|share| (f64::from(share) * 10_000.0).round() / 10_000.0)
+}
+
 fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// How words look, in the terms `set_text` and `set_title_card` take. A colour is null
+/// where the style's own is shown.
+fn list_look(listed: &mut serde_json::Value, style: TextStyle, colours: Colours, font: TextFont) {
+    listed["style"] = json!(style);
+    listed["font"] = json!(font);
+    listed["text_colour"] = json!(colours.text);
+    listed["text_background"] = match colours.background {
+        None => serde_json::Value::Null,
+        Some(Background::Without) => json!("none"),
+        Some(Background::Colour(colour)) => json!(colour),
+    };
 }
 
 fn path_text(path: &Path) -> String {
@@ -421,6 +524,7 @@ fn remove_socket() {
 
 #[cfg(unix)]
 async fn serve_window(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -431,7 +535,7 @@ async fn serve_window(
     use std::os::unix::fs::PermissionsExt;
     use tokio::net::UnixListener;
 
-    let path = match socket_path() {
+    let path = match path {
         Some(path) => path,
         None => {
             let error = t!("mcp_no_socket").into_owned();
@@ -470,6 +574,7 @@ async fn serve_window(
         return Err(error);
     }
     let _ = ready.send(Ok(()));
+    let mut sessions = tokio::task::JoinSet::new();
     loop {
         if stop.load(Ordering::SeqCst) {
             break;
@@ -481,10 +586,15 @@ async fn serve_window(
                 if !same_user(&stream) {
                     continue;
                 }
-                let server = ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                let server = ClintServer::reading(
+                    editor.clone(),
+                    playhead.clone(),
+                    asks.clone(),
+                    cancel.clone(),
+                );
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
-                tokio::spawn(async move {
+                sessions.spawn(async move {
                     if let Ok(running) = server.serve_with_ct(stream, session).await {
                         let _ = running.waiting().await;
                     }
@@ -492,7 +602,10 @@ async fn serve_window(
             }
         }
     }
+    // Nobody new can come while the last answers are sent.
+    drop(listener);
     let _ = std::fs::remove_file(&path);
+    finish(sessions).await;
     Ok(())
 }
 
@@ -528,6 +641,7 @@ async fn forward(stream: tokio::net::UnixStream) -> std::io::Result<()> {
 
 #[cfg(windows)]
 async fn serve_window(
+    path: Option<PathBuf>,
     editor: SharedEditor,
     playhead: SharedPlayhead,
     asks: Sender<Ask>,
@@ -535,7 +649,7 @@ async fn serve_window(
     cancel: CancellationToken,
     ready: mpsc::Sender<Result<(), String>>,
 ) -> Result<(), String> {
-    let name = match socket_path() {
+    let name = match path {
         Some(path) => path.to_string_lossy().into_owned(),
         None => {
             let error = t!("mcp_no_pipe").into_owned();
@@ -543,6 +657,7 @@ async fn serve_window(
             return Err(error);
         }
     };
+    let mut sessions = tokio::task::JoinSet::new();
     let mut first = true;
     let mut ready = Some(ready);
     loop {
@@ -570,11 +685,15 @@ async fn serve_window(
                 if !windows_user::same_user(&server) {
                     continue;
                 }
-                let handler =
-                    ClintServer::reading(editor.clone(), playhead.clone(), asks.clone());
+                let handler = ClintServer::reading(
+                    editor.clone(),
+                    playhead.clone(),
+                    asks.clone(),
+                    cancel.clone(),
+                );
                 // A finished session must not cancel the window's listener.
                 let session = cancel.child_token();
-                tokio::spawn(async move {
+                sessions.spawn(async move {
                     if let Ok(running) = handler.serve_with_ct(server, session).await {
                         let _ = running.waiting().await;
                     }
@@ -582,6 +701,7 @@ async fn serve_window(
             }
         }
     }
+    finish(sessions).await;
     Ok(())
 }
 
@@ -751,7 +871,360 @@ mod tests {
     use super::*;
     use editor::{Edit, Item, TitleCard, Transition, TransitionKind};
 
+    fn asked_for(editor: &mut Editor, request: serde_json::Value) -> (Edit, String) {
+        let request: ChangeRequest = serde_json::from_value(request).unwrap();
+        mcp_change::asked(&request, editor, Duration::ZERO).unwrap()
+    }
+
+    /// A change that waits for the person, asked for as an agent does.
+    fn waiting(editor: &mut Editor, request: serde_json::Value) -> Ask {
+        let request: ChangeRequest = serde_json::from_value(request).unwrap();
+        let playhead = Duration::ZERO;
+        let (_, consent) = mcp_change::asked(&request, editor, playhead).unwrap();
+        let (reply, _) = oneshot::channel();
+        Ask {
+            request,
+            playhead,
+            consent,
+            reply,
+        }
+    }
+
+    fn accept(editor: &mut Editor, ask: &Ask) {
+        let edit = ask.edit(editor).unwrap();
+        editor.apply(edit).unwrap();
+    }
+
+    #[test]
+    fn an_accepted_change_leaves_what_was_changed_meanwhile() {
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let text = editor::Text {
+            words: "Hello".into(),
+            ..Default::default()
+        };
+        editor.apply(Edit::AddText { at: playhead, text }).unwrap();
+        let clip = editor.layout().clips[0].id.number();
+        let text = editor.layout().texts[0].id.number();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        let at = Duration::ZERO;
+        editor
+            .apply(Edit::AddOverlay {
+                path: picture.clone(),
+                at,
+            })
+            .unwrap();
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let photo = editor.layout().clips[1].id.number();
+        let overlay = editor.layout().overlays[0].id.number();
+
+        // Several wait at once: each names one thing.
+        let changes = [
+            json!({"kind": "set_text", "text": text, "font": "serif"}),
+            json!({"kind": "set_text", "text": text, "text_colour": [1, 2, 3]}),
+            json!({"kind": "set_title_card", "clip": clip, "font": "rounded"}),
+            json!({"kind": "set_title_card", "clip": clip, "background": [4, 5, 6]}),
+            json!({"kind": "set_overlay", "overlay": overlay, "opacity": 50}),
+            json!({"kind": "set_overlay", "overlay": overlay, "size": 0.5}),
+            json!({"kind": "set_adjustments", "clip": photo, "brightness": 10}),
+            json!({"kind": "set_adjustments", "clip": photo, "contrast": 20}),
+        ];
+        let asks: Vec<Ask> = (changes.into_iter())
+            .map(|change| waiting(&mut editor, change))
+            .collect();
+        for ask in &asks {
+            accept(&mut editor, ask);
+        }
+
+        let layout = editor.layout();
+        let text = &layout.texts[0].text;
+        assert_eq!(text.font, TextFont::Serif);
+        assert_eq!(text.colours.text, Some([1, 2, 3]));
+        let ClipKind::TitleCard(card) = &layout.clips[0].kind else {
+            panic!("no card");
+        };
+        assert_eq!(card.font, TextFont::Rounded);
+        assert_eq!(card.background, [4, 5, 6]);
+        let settings = &layout.overlays[0].settings;
+        assert_eq!((settings.opacity, settings.size), (50, 0.5));
+        let adjustments = layout.clips[1].look.adjustments;
+        assert_eq!((adjustments.brightness, adjustments.contrast), (10, 20));
+    }
+
+    #[test]
+    fn a_change_of_something_gone_meanwhile_is_refused() {
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let clip = editor.layout().clips[0].id;
+        let change = json!({"kind": "set_title_card", "clip": clip.number(), "words": "x"});
+        let ask = waiting(&mut editor, change);
+
+        editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
+
+        assert_eq!(
+            ask.edit(&mut editor).map(drop),
+            Err(t!("error_gone").into_owned())
+        );
+    }
+
+    #[test]
+    fn loudness_asked_for_keeps_the_fades() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-loud-{}.wav", std::process::id()));
+        std::fs::write(&file, crate::mcp_rules_tests::second_of_silence()).unwrap();
+        let added = editor.apply(Edit::AddSound {
+            path: file.clone(),
+            at: Duration::ZERO,
+        });
+        let Ok(Some(item @ Item::Sound(sound))) = added else {
+            panic!("no sound was added: {added:?}");
+        };
+        let levels = editor::Levels {
+            fade_in: Duration::from_secs(1),
+            ..Default::default()
+        };
+        editor.apply(Edit::SetLevels { item, levels }).unwrap();
+
+        let change = json!({
+            "kind": "set_levels", "item": "sound", "id": sound.number(), "volume": 40,
+        });
+        let ask = waiting(&mut editor, change);
+        accept(&mut editor, &ask);
+        std::fs::remove_file(file).unwrap();
+
+        let levels = editor.layout().sounds[0].levels;
+        assert_eq!((levels.volume, levels.fade_in.as_secs()), (40, 1));
+    }
+
+    /// What can be asked for is in what is read, and is named to the person.
+    #[test]
+    fn the_shown_part_of_a_clip_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let clip = editor.layout().clips[0].id;
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["clips"][0]["part"], json!([0.0, 0.0, 1.0, 1.0]));
+
+        let (edit, consent) = asked_for(
+            &mut editor,
+            json!({"kind": "set_shown_part", "clip": clip.number(), "part": [0.1, 0.2, 0.5, 0.4]}),
+        );
+
+        // Nothing happens before the person accepts.
+        assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
+        assert_eq!(
+            consent,
+            "Change the photo at 0:02.0. Crop: 50 % wide and 40 % high, \
+             10 % from the left and 20 % from the top."
+        );
+        editor.apply(edit).unwrap();
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["clips"][0]["part"], json!([0.1, 0.2, 0.5, 0.4]));
+
+        let back = json!({"kind": "set_shown_part", "clip": clip.number()});
+        let (edit, consent) = asked_for(&mut editor, back);
+        assert_eq!(
+            consent,
+            "Change the photo at 0:02.0. Crop: the whole picture."
+        );
+        editor.apply(edit).unwrap();
+        assert_eq!(editor.layout().clips[0].shown, ShownPart::WHOLE);
+    }
+
+    #[test]
+    fn the_movement_of_a_photo_is_read_and_changed_with_consent() {
+        let mut editor = Editor::new().unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let clip = editor.layout().clips[0].id;
+        let movement = |editor: &Editor| {
+            snapshot(&editor.layout(), Duration::ZERO)["clips"][0]["movement"].clone()
+        };
+        assert_eq!(movement(&editor), "none");
+
+        for name in ["zoom_in", "zoom_out", "left", "right", "none"] {
+            let before = movement(&editor);
+            let (edit, consent) = asked_for(
+                &mut editor,
+                json!({"kind": "set_movement", "clip": clip.number(), "movement": name}),
+            );
+            // Nothing happens before the person accepts.
+            assert_eq!(movement(&editor), before);
+            let said = match name {
+                "zoom_in" => "Zoom in",
+                "zoom_out" => "Zoom out",
+                "left" => "To the left",
+                "right" => "To the right",
+                _ => "None",
+            };
+            assert_eq!(
+                consent,
+                format!("Change the photo at 0:02.0. Movement: {said}.")
+            );
+            editor.apply(edit).unwrap();
+            assert_eq!(movement(&editor), name);
+        }
+    }
+
+    /// What an agent's bridge says over the socket: a greeting, then these changes, one
+    /// right after the other.
+    #[cfg(unix)]
+    fn agent(socket: &Path, changes: &[serde_json::Value]) -> std::os::unix::net::UnixStream {
+        use std::io::Write as _;
+        let greeting = json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {},
+            "clientInfo": {"name": "test", "version": "1"},
+        }});
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let mut said = format!("{greeting}\n{ready}\n");
+        for (i, change) in changes.iter().enumerate() {
+            let call = json!({"jsonrpc": "2.0", "id": i + 1, "method": "tools/call",
+                "params": {"name": "change_film", "arguments": change}});
+            said.push_str(&format!("{call}\n"));
+        }
+        let mut stream = std::os::unix::net::UnixStream::connect(socket).unwrap();
+        stream.write_all(said.as_bytes()).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+        stream
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn requests_are_asked_in_order_and_all_answered_when_the_window_stops_listening() {
+        use std::io::{BufRead as _, BufReader};
+        const MANY: usize = 30;
+        let mut editor = Editor::new().unwrap();
+        let playhead = Duration::ZERO;
+        let card = TitleCard::default();
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let clip = editor.layout().clips[0].id.number();
+        let editor = Some(Arc::new(Mutex::new(editor)));
+        let folder = std::env::temp_dir().join(format!("clint-mcp-{}", std::process::id()));
+        let socket = folder.join("mcp.sock");
+        let (server, asks) =
+            WindowMcp::listen_at(Some(socket.clone()), editor, Default::default()).unwrap();
+        let changes: Vec<_> = (0..MANY)
+            .map(|i| json!({"kind": "set_title_card", "clip": clip, "words": i.to_string()}))
+            .collect();
+        let stream = agent(&socket, &changes);
+
+        let waiting: Vec<Ask> = (0..MANY)
+            .map(|_| asks.recv_timeout(Duration::from_secs(20)).unwrap())
+            .collect();
+        let order: Vec<_> = (waiting.iter())
+            .map(|ask| ask.request.words.clone().unwrap())
+            .collect();
+        let sent: Vec<_> = (0..MANY).map(|i| i.to_string()).collect();
+        assert_eq!(order, sent);
+
+        // Half are answered as the window does it, the others it never gets to.
+        let mut waiting = waiting.into_iter();
+        for ask in waiting.by_ref().take(MANY / 2) {
+            let _ = ask.reply.send(Verdict::Refused);
+        }
+        let rest: Vec<Ask> = waiting.collect();
+        drop(server);
+        drop(rest);
+
+        let refused = t!("mcp_change_refused");
+        let answers = BufReader::new(stream)
+            .lines()
+            .map_while(Result::ok)
+            .filter(|line| line.contains(refused.as_ref()))
+            .count();
+        assert_eq!(answers, MANY);
+    }
+
     const REFERENCE: &str = "borders_black.png";
+
+    #[test]
+    fn styles_and_colours_of_texts_and_title_cards_are_listed() {
+        let mut editor = Editor::new().unwrap();
+        let card = TitleCard {
+            background: [7, 8, 9],
+            ..TitleCard::default()
+        };
+        let playhead = Duration::ZERO;
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let mut text = editor::Text {
+            words: "Hello".into(),
+            ..Default::default()
+        };
+        text.colours.text = Some([1, 2, 3]);
+        text.colours.background = Some(editor::Background::Without);
+        editor.apply(Edit::AddText { at: playhead, text }).unwrap();
+
+        let listed = snapshot(&editor.layout(), playhead);
+
+        let shown = &listed["texts"][0];
+        assert_eq!(shown["style"], "plain");
+        assert_eq!(shown["text_colour"], json!([1, 2, 3]));
+        assert_eq!(shown["text_background"], "none");
+        let card = &listed["clips"][0];
+        assert_eq!(card["style"], "plain");
+        assert_eq!(card["background"], json!([7, 8, 9]));
+        assert!(card["text_colour"].is_null());
+        assert!(card["text_background"].is_null());
+        assert_eq!(shown["font"], "neutral");
+        assert_eq!(card["font"], "neutral");
+    }
+
+    #[test]
+    fn what_decides_how_the_picture_looks_is_listed() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-listed-{}.ppm", std::process::id()));
+        let mut picture = b"P6 40 30 255 ".to_vec();
+        picture.extend([128; 40 * 30 * 3]);
+        std::fs::write(&file, picture).unwrap();
+        editor.apply(Edit::AddMedia(file.clone())).unwrap();
+        let text = editor::Text {
+            words: "Hello".into(),
+            position: Some([0.25, 0.75]),
+            scale: 2.0,
+            opacity: 60,
+            fade_in: Duration::from_millis(100),
+            fade_out: Duration::from_millis(200),
+            ..Default::default()
+        };
+        let at = Duration::ZERO;
+        editor.apply(Edit::AddText { at, text }).unwrap();
+
+        let listed = snapshot(&editor.layout(), at);
+        std::fs::remove_file(file).unwrap();
+
+        assert_eq!(listed["aspect_ratio"], "standard");
+        assert_eq!(listed["clips"][0]["picture_size"], json!([40, 30]));
+        assert_eq!(listed["clips"][0]["borders"], "blur");
+        let text = &listed["texts"][0];
+        assert_eq!(text["position_x"], 0.25);
+        assert_eq!(text["position_y"], 0.75);
+        assert_eq!(text["scale"], 2.0);
+        assert_eq!(text["opacity"], 60);
+        assert_eq!(text["fade_in_ms"], 100);
+        assert_eq!(text["fade_out_ms"], 200);
+    }
 
     #[test]
     fn overlays_and_transitions_are_listed() {

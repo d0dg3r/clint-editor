@@ -1,18 +1,20 @@
 //! A film as it is at one moment, and its pictures and sound in any order.
 //! Preview and export both read the film through here.
 
+use crate::animation::Animated;
 use crate::frame_rate::{FrameRate, SLACK};
 use crate::framing::Borders;
 use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
-use crate::media::video::Video;
+use crate::media::photos::Photos;
+use crate::media::video::{LARGEST_CROPPED_PHOTO, LARGEST_PHOTO, Video};
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
-use crate::render::{ClipPicture, Laid, Picture, Renderer, Size, Source};
-use crate::text::{Setting, TextLayer, TextStyle};
-use crate::{Levels, PictureError, SoundMix};
+use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
+use crate::text::{Colours, Setting, TextFont, TextLayer, TextStyle};
+use crate::{Levels, PictureError, ShownPart, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -30,12 +32,19 @@ const OPEN_AHEAD: Duration = Duration::from_secs(1);
 struct Shot {
     /// The source's picture, for a video or photo.
     frame: Option<(Frame, Orientation)>,
+    /// Keeps a photo on the graphics card from picture to picture.
+    uploaded: Option<Uploaded>,
+    /// The part of the turned picture that is shown, see `Source::part`.
+    part: [f32; 4],
+    /// Whether the part moves from picture to picture.
+    moving: bool,
     borders: Borders,
     look: Look,
     /// The picture of the source, which picks its grain and scratches.
     number: u64,
-    /// The title card whose words are drawn, and its background.
-    card: Option<(ClipId, [u8; 3])>,
+    /// The title card whose words are drawn, its background, and how its animation moves
+    /// the words.
+    card: Option<(ClipId, [u8; 3], Animated)>,
     hardware_decoder: Option<&'static str>,
 }
 
@@ -44,18 +53,25 @@ impl Shot {
         ClipPicture {
             background: self
                 .card
-                .map_or_else(Default::default, |(_, colour)| colour),
+                .map_or_else(Default::default, |(_, colour, _)| colour),
             source: self.frame.as_ref().map(|(frame, orientation)| Source {
                 frame,
                 orientation: *orientation,
+                part: self.part,
+                moving: self.moving,
+                uploaded: self.uploaded.as_ref(),
                 borders: self.borders,
                 look: self.look,
                 number: self.number,
             }),
-            words: self
-                .card
-                .and_then(|(id, _)| card_words.get(&id))
-                .and_then(|drawn| drawn.layer.as_ref()),
+            words: self.card.and_then(|(id, _, animated)| {
+                let layer = card_words.get(&id)?.layer.as_ref()?;
+                Some(Lettering {
+                    layer,
+                    animated,
+                    opacity: 1.0,
+                })
+            }),
         }
     }
 }
@@ -65,6 +81,8 @@ pub(crate) struct Machine {
     /// Also used for thumbnails.
     pub renderer: Arc<Renderer>,
     pub devices: Mutex<Devices>,
+    /// Photos decoded a short while ago.
+    pub photos: Arc<Photos>,
     pub decoding: Decoding,
 }
 
@@ -149,6 +167,28 @@ impl Film {
         self.project_number == other.project_number
     }
 
+    /// This film for choosing the part of a clip that is shown: the clip's whole picture,
+    /// turned and looking as in the film, with black beside it and nothing over it. Its
+    /// times are those of the film.
+    pub fn choosing_part(&self, clip: ClipId) -> Film {
+        let mut layout = (*self.layout).clone();
+        layout.clips.retain(|placed| placed.id == clip);
+        for clip in &mut layout.clips {
+            clip.shown = ShownPart::WHOLE;
+            clip.movement = None;
+            clip.borders = Borders::Black;
+            clip.transition = None;
+            // No other clip takes over in the last moment.
+            clip.length += SLACK;
+        }
+        layout.texts.clear();
+        layout.overlays.clear();
+        Film {
+            layout: Arc::new(layout),
+            ..self.clone()
+        }
+    }
+
     pub fn layout(&self) -> &Layout {
         &self.layout
     }
@@ -206,6 +246,19 @@ impl Film {
     }
 }
 
+/// How long the longer side of a photo is to be kept, so that a `share` of it still has
+/// the pixels of a whole photo, on a device that takes pictures up to `limit`.
+fn photo_within(share: f32, limit: u32) -> u32 {
+    let wanted = (LARGEST_PHOTO as f32 / share).ceil() as u32;
+    wanted.min(LARGEST_CROPPED_PHOTO.min(limit).max(LARGEST_PHOTO))
+}
+
+/// The shorter side of a clip's shown part, as a share of the picture's.
+fn shown_share(clip: &PlacedClip) -> f32 {
+    let [_, _, width, height] = clip.shown.fractions();
+    width.min(height)
+}
+
 /// The film time of the last picture of a film of this length, as the preview shows it.
 /// The export shows that moment too, at either rate.
 pub(crate) fn last_picture(length: Duration) -> Duration {
@@ -223,7 +276,7 @@ pub struct Pictures {
     size: Size,
     /// Preview copies a smaller picture; export keeps the source as it is.
     preview: bool,
-    videos: HashMap<ClipId, (PathBuf, Video)>,
+    videos: HashMap<ClipId, OfClip>,
     /// The same for the overlays that are shown or soon will be.
     overlays: HashMap<OverlayId, (PathBuf, Video)>,
     /// The words of the title cards shown last, which their next picture shows again.
@@ -232,6 +285,24 @@ pub struct Pictures {
     texts: HashMap<TextId, Drawn>,
     /// Originals that `prepare` could not open, so that it does not try them on and on.
     unopenable: HashSet<PathBuf>,
+}
+
+/// The decoder of a clip, and what goes with it.
+struct OfClip {
+    source: PathBuf,
+    video: Video,
+    /// A photo's picture on the graphics card, where it stays from picture to picture.
+    uploaded: Uploaded,
+}
+
+impl OfClip {
+    fn new(source: &Path, video: Video) -> OfClip {
+        OfClip {
+            source: source.to_owned(),
+            video,
+            uploaded: Uploaded::default(),
+        }
+    }
 }
 
 /// The picture of an overlay, and where it goes.
@@ -248,6 +319,9 @@ struct Drawn {
     style: TextStyle,
     position: Option<[f32; 2]>,
     scale: f32,
+    colours: Colours,
+    font: TextFont,
+    typed: Option<usize>,
     size: Size,
     layer: Option<TextLayer>,
 }
@@ -258,6 +332,9 @@ impl Drawn {
             && self.style == setting.style
             && self.position == setting.position
             && self.scale == setting.scale
+            && self.colours == setting.colours
+            && self.font == setting.font
+            && self.typed == setting.typed
             && self.size == size
     }
 
@@ -267,6 +344,9 @@ impl Drawn {
             style: setting.style,
             position: setting.position,
             scale: setting.scale,
+            colours: setting.colours,
+            font: setting.font,
+            typed: setting.typed,
             size,
             layer: renderer.text(setting, size),
         }
@@ -281,7 +361,7 @@ impl Pictures {
     /// Replaces the film, keeping the decoders of clips that are still in it.
     pub fn set_film(&mut self, film: Film) {
         let same_project = film.same_project(&self.film);
-        self.videos.retain(|id, (source, _)| {
+        self.videos.retain(|id, OfClip { source, .. }| {
             same_project
                 && film
                     .layout
@@ -314,10 +394,8 @@ impl Pictures {
     }
 
     fn fit_videos(&mut self) {
-        let largest = self
-            .preview
-            .then_some(self.size.width.max(self.size.height));
-        for (_, video) in self.videos.values_mut() {
+        let largest = self.largest(1.0);
+        for OfClip { video, .. } in self.videos.values_mut() {
             video.show_within(largest);
         }
         for (_, video) in self.overlays.values_mut() {
@@ -325,10 +403,15 @@ impl Pictures {
         }
     }
 
+    /// The longest side the preview copies of a source, of whose shorter side only this
+    /// share is shown: what is seen keeps as many pixels. `None` for export.
+    fn largest(&self, share: f32) -> Option<u32> {
+        let longer = self.size.width.max(self.size.height) as f32;
+        self.preview.then(|| (longer / share).ceil() as u32)
+    }
+
     fn fit(&self, video: &mut Video) {
-        if self.preview {
-            video.show_within(Some(self.size.width.max(self.size.height)));
-        }
+        video.show_within(self.largest(1.0));
     }
 
     /// Picture number `frame` of the preview. Black where there is no clip.
@@ -358,12 +441,12 @@ impl Pictures {
             && let Some(source) = clip.source()
             && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Some(mut video) = self.open_ahead(source)
+            && let Some(mut video) = self.open_ahead(source, self.kept(&clip))
         {
-            self.fit(&mut video);
+            video.show_within(self.largest(shown_share(&clip)));
             // Reading the first picture now also warms up the decoder.
             video.frame_at(clip.content.start);
-            self.videos.insert(clip.id, (source.to_owned(), video));
+            self.videos.insert(clip.id, OfClip::new(source, video));
         }
         let layout = self.film.layout.clone();
         for overlay in &layout.overlays {
@@ -371,7 +454,7 @@ impl Pictures {
                 && overlay.start <= time + OPEN_AHEAD
                 && !self.film.missing.contains(&overlay.source)
                 && !self.overlays.contains_key(&overlay.id)
-                && let Some(mut video) = self.open_ahead(&overlay.source)
+                && let Some(mut video) = self.open_ahead(&overlay.source, LARGEST_PHOTO)
             {
                 self.fit(&mut video);
                 video.frame_at(Duration::ZERO);
@@ -382,11 +465,11 @@ impl Pictures {
     }
 
     /// Opens a video before it is needed, once: a failure shows where it is needed.
-    fn open_ahead(&mut self, source: &Path) -> Option<Video> {
+    fn open_ahead(&mut self, source: &Path, within: u32) -> Option<Video> {
         if self.unopenable.contains(source) {
             return None;
         }
-        let video = self.open(source).ok();
+        let video = self.open_within(source, within).ok();
         if video.is_none() {
             self.unopenable.insert(source.to_owned());
         }
@@ -450,12 +533,10 @@ impl Pictures {
     }
 
     /// Draws the words of a title card, unless they are drawn already.
-    fn draw_card(&mut self, id: ClipId, card: &TitleCard) {
+    fn draw_card(&mut self, id: ClipId, card: &TitleCard, typed: Option<usize>) {
         let setting = Setting {
-            words: &card.text,
-            style: card.style,
-            position: None,
-            scale: 1.0,
+            typed,
+            ..card.setting()
         };
         let size = self.size;
         if !self
@@ -469,8 +550,9 @@ impl Pictures {
         }
     }
 
-    /// Draws the texts shown at a film time, and says how opaque each is, from back to front.
-    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32)> {
+    /// Draws the texts shown at a film time, and says how opaque each is and how its
+    /// animation moves it, from back to front.
+    fn draw_texts(&mut self, time: Duration) -> Vec<(TextId, f32, Animated)> {
         let layout = self.film.layout.clone();
         let size = self.size;
         let mut shown = Vec::new();
@@ -479,7 +561,11 @@ impl Pictures {
             if opacity <= 0.0 {
                 continue;
             }
-            let setting = text.text.setting();
+            let animated = text.animated_at(time);
+            let setting = Setting {
+                typed: animated.typed,
+                ..text.text.setting()
+            };
             if !self
                 .texts
                 .get(&text.id)
@@ -489,20 +575,32 @@ impl Pictures {
                 self.texts
                     .insert(text.id, Drawn::new(renderer, &setting, size));
             }
-            shown.push((text.id, opacity));
+            shown.push((text.id, opacity, animated));
         }
         self.texts
-            .retain(|id, _| shown.iter().any(|(shown, _)| shown == id));
+            .retain(|id, _| shown.iter().any(|(shown, ..)| shown == id));
         shown
     }
 
     fn open(&self, source: &Path) -> Result<Video, PictureError> {
+        self.open_within(source, LARGEST_PHOTO)
+    }
+
+    /// How long a photo shown as `clip` is to be kept.
+    fn kept(&self, clip: &PlacedClip) -> u32 {
+        let limit = self.film.machine.renderer.largest_picture();
+        photo_within(shown_share(clip), limit)
+    }
+
+    /// Opens a source, keeping a photo up to `within` on its longer side.
+    fn open_within(&self, source: &Path, within: u32) -> Result<Video, PictureError> {
         let machine = &self.film.machine;
         let mut devices = machine
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Video::open(source, machine.decoding, &mut devices).map_err(|_| {
+        let photos = Some(&machine.photos);
+        Video::open_within(source, machine.decoding, &mut devices, within, photos).map_err(|_| {
             PictureError::CannotDecode {
                 path: source.to_owned(),
             }
@@ -535,7 +633,7 @@ impl Pictures {
             [before.as_ref(), Some(&shot)]
                 .into_iter()
                 .flatten()
-                .any(|shot| shot.card.is_some_and(|(card, _)| card == *id))
+                .any(|shot| shot.card.is_some_and(|(card, ..)| card == *id))
         });
         // Past the end of the film there is nothing to lay or write on.
         let overlays = match index {
@@ -555,9 +653,13 @@ impl Pictures {
             Some(_) => self.draw_texts(time + SLACK),
             None => Vec::new(),
         };
-        let texts = texts.iter().filter_map(|(id, opacity)| {
-            let layer = self.texts.get(id)?.layer.as_ref()?;
-            Some((layer, *opacity))
+        let texts = texts.iter().filter_map(|&(id, opacity, animated)| {
+            let layer = self.texts.get(&id)?.layer.as_ref()?;
+            Some(Lettering {
+                layer,
+                animated,
+                opacity,
+            })
         });
         let renderer = &self.film.machine.renderer;
         let own = shot.clip_picture(&self.card_words);
@@ -578,8 +680,14 @@ impl Pictures {
                 )
             }
             _ => renderer.compose(own, &laid, &texts, self.size),
+        };
+        if picture.is_err() {
+            // What is on the card may be what is wrong, or what fills it.
+            for clip in self.videos.values_mut() {
+                clip.uploaded = Uploaded::default();
+            }
         }
-        .map_err(PictureError::Render)?;
+        let picture = picture.map_err(PictureError::Render)?;
         Ok(Picture {
             hardware_decoder: shot.hardware_decoder,
             ..picture
@@ -600,12 +708,19 @@ impl Pictures {
                         path: source.clone(),
                     });
                 }
-                if !self.videos.contains_key(&clip.id) {
-                    let mut video = self.open(source)?;
-                    self.fit(&mut video);
-                    self.videos.insert(clip.id, (source.clone(), video));
+                let within = self.kept(clip);
+                // A photo kept too small for the part that is now shown is read anew.
+                let held = self.videos.get(&clip.id);
+                if held.is_none_or(|held| held.video.holds_less_than(within)) {
+                    let video = self.open_within(source, within)?;
+                    self.videos.insert(clip.id, OfClip::new(source, video));
                 }
-                let (_, video) = self.videos.get_mut(&clip.id).expect("just inserted");
+                let largest = self.largest(shown_share(clip));
+                let OfClip {
+                    video, uploaded, ..
+                } = self.videos.get_mut(&clip.id).expect("just inserted");
+                video.show_within(largest);
+                let uploaded = video.is_photo().then(|| uploaded.clone());
                 let point = clip.content_at(time);
                 let frame = if key_frame {
                     // A key picture from before the clip's content would show what is
@@ -630,6 +745,9 @@ impl Pictures {
                 Ok(Shot {
                     hardware_decoder,
                     frame: Some((frame, orientation)),
+                    uploaded,
+                    part: clip.seen_at(time),
+                    moving: clip.movement.is_some(),
                     borders: clip.borders,
                     look: clip.look,
                     // Grain belongs to the content, so that trimming leaves it as it was.
@@ -638,9 +756,10 @@ impl Pictures {
                 })
             }
             ClipKind::TitleCard(card) => {
-                self.draw_card(clip.id, card);
+                let animated = clip.words_animated_at(card, time);
+                self.draw_card(clip.id, card, animated.typed);
                 Ok(Shot {
-                    card: Some((clip.id, card.background)),
+                    card: Some((clip.id, card.background, animated)),
                     ..Shot::default()
                 })
             }

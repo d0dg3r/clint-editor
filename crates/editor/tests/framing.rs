@@ -470,9 +470,12 @@ fn a_title_card_selects_no_ratio_and_has_neither_borders_nor_rotation() {
     let edit = Edit::InsertTitleCard {
         playhead: Duration::ZERO,
         card: TitleCard {
+            font: Default::default(),
             text: "Summer".into(),
             style: TextStyle::Plain,
             background: BLUE,
+            colours: Default::default(),
+            animation: Default::default(),
         },
     };
     let Ok(Some(Item::Clip(card))) = editor.apply(edit) else {

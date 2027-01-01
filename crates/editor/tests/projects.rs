@@ -278,7 +278,7 @@ fn the_project_is_readable_json_that_only_refers_to_the_originals() {
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
 
     assert!(text.lines().count() > 5, "{text}");
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
     assert_eq!(json["main_track"][0]["source"], red.to_str().unwrap());
     assert!(text.len() < 1000);
     assert_eq!(std::fs::read(&red).unwrap(), original);
@@ -339,7 +339,7 @@ fn a_save_that_does_not_work_leaves_the_previous_version() {
 fn a_project_from_a_newer_version_is_refused_and_stays_unchanged() {
     let dir = common::folder("newer");
     let newer = dir.join("newer.clint");
-    let contents = r#"{ "version": 5, "tracks": { "something": "new" } }"#;
+    let contents = r#"{ "version": 6, "tracks": { "something": "new" } }"#;
     std::fs::write(&newer, contents).unwrap();
     let red = dir.join("red.mp4");
     clip_video(&red, common::RED);
@@ -374,7 +374,7 @@ fn an_unnamed_project_from_a_newer_version_is_not_written_over() {
     let [unnamed] = files_in(&data).try_into().unwrap();
     let contents = std::fs::read_to_string(&unnamed)
         .unwrap()
-        .replace("\"version\": 4", "\"version\": 7");
+        .replace("\"version\": 5", "\"version\": 7");
     std::fs::write(&unnamed, &contents).unwrap();
 
     let mut editor = Editor::new().unwrap();

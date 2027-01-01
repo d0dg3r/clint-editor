@@ -4,7 +4,7 @@
 use super::Scale;
 use crate::view::preview::render_image;
 use crate::view::{MainView, lock};
-use editor::{ClipKind, Look, PlacedClip, Size, Thumbnails, TitleCard};
+use editor::{ClipKind, Look, PlacedClip, ShownPart, Size, Thumbnails, TitleCard};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -30,6 +30,7 @@ struct Key {
     millis: u64,
     /// Quarter turns of the clip.
     rotation: u8,
+    shown: ShownPart,
     size: (u32, u32),
     look: Look,
 }
@@ -83,6 +84,7 @@ impl Cache {
         window: &Window,
     ) -> Vec<Div> {
         let (kind, rotation, look) = (&clip.kind, clip.rotation, clip.look);
+        let shown = clip.shown;
         let subject = match kind {
             ClipKind::TitleCard(card) => Subject::Card(card.clone()),
             _ => match kind.source() {
@@ -106,6 +108,7 @@ impl Cache {
                     subject: subject.clone(),
                     millis: if still { 0 } else { time / STEP * STEP },
                     rotation,
+                    shown,
                     size: (pixels(tile), pixels(height)),
                     look,
                 };
@@ -131,10 +134,15 @@ impl Cache {
                 other.subject == key.subject && other.rotation == key.rotation && picture.is_some()
             })
             // Better the right look than the right moment, and better the right effect than
-            // none, as when a slider has just been moved.
+            // none, as when a slider has just been moved. Another shown part is better than
+            // nothing, while a frame is dragged.
             .min_by_key(|(other, _)| {
                 let look = (other.look != key.look, other.look.effect != key.look.effect);
-                (look, other.millis.abs_diff(key.millis))
+                (
+                    other.shown != key.shown,
+                    look,
+                    other.millis.abs_diff(key.millis),
+                )
             })
             .map(|(other, picture)| (other.clone(), picture.clone()));
         if !self.missing.contains(&key) {
@@ -176,7 +184,7 @@ impl Cache {
             let time = Duration::from_millis(key.millis);
             let picture = match &key.subject {
                 Subject::Source(source) => {
-                    lock(&maker).picture(source, time, key.rotation, key.look, size)
+                    lock(&maker).picture(source, time, key.rotation, key.shown, key.look, size)
                 }
                 Subject::Card(card) => lock(&maker).title_card(card, size),
             };

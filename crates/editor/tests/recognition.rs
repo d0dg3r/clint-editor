@@ -6,7 +6,9 @@
 mod common;
 
 use common::{ms, started, two_cards};
-use editor::{Edit, Editor, Item, RecognitionError, SoundId, Text};
+use editor::{
+    Background, Colours, Edit, Editor, Item, RecognitionError, SoundId, Text, TextFont, TextStyle,
+};
 use std::path::{Path, PathBuf};
 
 fn tone(path: PathBuf, seconds: u32) -> PathBuf {
@@ -67,6 +69,7 @@ fn recognised_stretches_become_texts_as_long_as_the_stretch() {
     assert_eq!(layout.texts[0].text.words, "Hello");
     assert_eq!(layout.texts[0].start, ms(4000));
     assert_eq!(layout.texts[0].text.length, ms(800));
+    assert_eq!(layout.texts[0].text.animation, editor::Animation::None);
     assert_eq!(layout.texts[0].clip, second);
     assert_eq!(layout.texts[1].text.words, "there");
     assert_eq!(layout.texts[1].start, ms(4800));
@@ -262,7 +265,7 @@ fn saving_and_opening_keeps_the_texts_of_a_comment() {
     editor.save_as(&project).unwrap();
     let json: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&project).unwrap()).unwrap();
-    assert_eq!(json["version"], 4);
+    assert_eq!(json["version"], 5);
 
     let mut reopened = Editor::new().unwrap();
     reopened.open(&project).unwrap();
@@ -690,4 +693,42 @@ fn after_a_failed_first_run_recognition_can_run_again() {
     assert_eq!(editor.layout().texts.len(), 2);
     assert_eq!(editor.layout().texts[0].text.words, "Hello");
     assert_eq!(editor.recognition_problem(), None);
+}
+
+#[test]
+fn recognition_again_keeps_the_look_the_texts_of_the_comment_share() {
+    let dir = common::folder("recognition_again_look");
+    let (mut editor, _, _) = two_cards();
+    with_whisper(&mut editor, &dir);
+    let sound = recorded(&mut editor, &tone(dir.join("spoken.wav"), 2), 4000);
+    let colours = Colours {
+        text: Some([250, 220, 0]),
+        background: Some(Background::Without),
+    };
+    let texts = editor.layout().texts;
+    for (placed, style) in texts.iter().zip([TextStyle::Big, TextStyle::Plain]) {
+        let text = Text {
+            style,
+            colours,
+            font: TextFont::Serif,
+            ..placed.text.clone()
+        };
+        editor
+            .apply(Edit::SetText {
+                text: placed.id,
+                to: text,
+            })
+            .unwrap();
+    }
+
+    editor.apply(Edit::RecogniseComment { sound }).unwrap();
+
+    let texts = editor.layout().texts;
+    assert_eq!(texts.len(), 2);
+    for placed in texts {
+        assert_eq!(placed.text.colours, colours);
+        assert_eq!(placed.text.font, TextFont::Serif);
+        // The two had different styles.
+        assert_eq!(placed.text.style, Text::default().style);
+    }
 }

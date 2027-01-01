@@ -40,6 +40,14 @@ _Avoid_: Scene, element
 A clip that shows only text on a background.
 _Avoid_: Title, text clip
 
+**Shown part**:
+The rectangle of a video's or photo's picture that the film shows, the whole picture unless the user chooses one with "Crop" ("Ausschnitt"). It turns with the clip.
+_Avoid_: Zoom, region, crop (for the part itself; empty borders set to "Fill" ("Zuschneiden") are how a picture fills the film, `crop` over MCP)
+
+**Movement**:
+How a photo moves slowly while it is shown: it zooms in or out, or the view goes to the left or to the right. It stays within the shown part. A photo without one stands still. The parts of a split photo go on with the one movement, so that splitting does not change the film. German: "Bewegung".
+_Avoid_: Animation, Ken Burns effect, pan and zoom
+
 **Transition**:
 The change from one clip to the next, during which both overlap. It shortens the film by its own duration.
 _Avoid_: Crossfade (as the general term)
@@ -55,6 +63,10 @@ _Avoid_: Caption, subtitle
 **Sound**:
 An audio recording in the film, such as music, a noise or a voice-over. It starts at a fixed film time unless it is pinned to a clip. Several may overlap. A spoken comment for the film is a sound and is pinned to its anchor clip.
 _Avoid_: Music (as the general term), soundtrack, audio clip
+
+**Animation**:
+How a text, or the words of a title card, appear: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set. The parts of a split title card go on with the one animation, which appears at the start of the first and leaves at the end of the last.
+_Avoid_: Effect (which changes the picture of a clip), motion
 
 **Anchor clip**:
 The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.

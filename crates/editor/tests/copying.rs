@@ -771,9 +771,13 @@ fn a_change_that_cannot_be_carried_out_is_found_out_without_changing_anything() 
         at: length + ms(1000),
     };
 
-    assert_eq!(editor.check(&behind), Err(EditError::NoClip));
+    assert_eq!(editor.try_out(&behind), Err(EditError::NoClip));
 
-    assert_eq!(editor.check(&Edit::Delete(vec![Item::Clip(first)])), Ok(()));
+    assert!(
+        editor
+            .try_out(&Edit::Delete(vec![Item::Clip(first)]))
+            .is_ok()
+    );
     assert_eq!(order(&editor).len(), 2, "trying changed the film");
     assert_eq!(steps(&mut editor), before, "trying left a step");
     paste(&mut editor, 0);

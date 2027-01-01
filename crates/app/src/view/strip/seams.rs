@@ -2,8 +2,8 @@
 //! choice of the transition there. Above the clips, so that it covers no trim handle.
 
 use super::Scale;
+use crate::messages::transition_name;
 use crate::view::MainView;
-use crate::view::transition::kind_name;
 use editor::Item;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -27,7 +27,7 @@ impl MainView {
             let at = pair[1].start + half;
             let item = Item::Transition(id);
             let tooltip = match transition {
-                Some(t) => format!("{}: {}", t!("transition"), kind_name(t.kind)),
+                Some(t) => format!("{}: {}", t!("transition"), transition_name(t.kind)),
                 None => t!("transition").into_owned(),
             };
             let button = Button::new(("seam", id.number()))

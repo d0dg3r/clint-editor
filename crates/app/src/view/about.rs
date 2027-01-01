@@ -12,9 +12,14 @@ use rust_i18n::t;
 pub const VERSION: &str = env!("CLINT_PACKAGE_VERSION");
 
 /// What the app is made of and under which licence. Names and licences are not translated.
-const PARTS: [(&str, &str); 7] = [
+const PARTS: [(&str, &str); 12] = [
     ("FFmpeg", "LGPL 3.0"),
     ("Noto Sans", "SIL Open Font License 1.1"),
+    ("Noto Serif", "SIL Open Font License 1.1"),
+    ("Caveat", "SIL Open Font License 1.1"),
+    ("Anton", "SIL Open Font License 1.1"),
+    ("Nunito", "SIL Open Font License 1.1"),
+    ("Courier Prime", "SIL Open Font License 1.1"),
     ("Lucide Icons", "ISC, MIT"),
     ("GPUI, GPUI Component, GPUI Kit", "Apache 2.0"),
     ("wgpu", "MIT / Apache 2.0"),
@@ -24,6 +29,9 @@ const PARTS: [(&str, &str); 7] = [
 /// The licences of the other Rust libraries the app links.
 const OTHER_LICENCES: &str = "MIT, Apache 2.0, BSD, ISC, Zlib, MPL 2.0, Unicode 3.0, 0BSD, \
     CC0, bzip2";
+
+/// The licence of the fonts, with their copyright lines.
+const FONT_LICENCE: &str = include_str!("../../../editor/fonts/OFL.txt");
 
 pub fn open(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |frame, window, cx| {
@@ -61,7 +69,8 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .child(heading(t!("about_licences").into_owned()))
             .children(parts)
             .child(t!("about_ffmpeg").into_owned())
-            .child(t!("about_others", licences = OTHER_LICENCES).into_owned());
+            .child(t!("about_others", licences = OTHER_LICENCES).into_owned())
+            .child(div().text_xs().text_color(muted).child(FONT_LICENCE));
         let report = Button::new("report-fault")
             .label(t!("report_open").into_owned())
             .on_click(|_, window, cx| {

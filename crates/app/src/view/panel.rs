@@ -23,6 +23,7 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
+        self.sync_colours(window, cx);
         let (title, sections) = match self.selection.single() {
             Some(item) => self.panel_contents(item, window, cx)?,
             None if self.selection.is_empty() => return None,
@@ -65,9 +66,11 @@ impl MainView {
                 )
                 .child(section.body)
         });
+        // Each selection has its own place to scroll to, so that it starts at its heading.
+        let shown = SharedString::from(format!("panel {:?}", self.selection.single()));
         Some(
             div()
-                .id("panel")
+                .id(shown)
                 .w(px(280.))
                 .flex_none()
                 .min_h_0()
@@ -127,6 +130,9 @@ impl MainView {
                 let title = clip_name(&clip);
                 let mut sections = vec![length];
                 sections.extend(self.framing_sections(&clip, cx));
+                if matches!(clip.kind, ClipKind::Photo { .. }) {
+                    sections.push(self.movement_section(&clip, cx));
+                }
                 if matches!(clip.kind, ClipKind::Video { .. }) {
                     sections.push(self.speed_section(&clip, cx));
                     sections.extend(self.level_sections(clip.levels));

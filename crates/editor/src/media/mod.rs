@@ -5,6 +5,7 @@ pub mod decoder;
 pub mod frame;
 mod heif;
 pub mod libraries;
+pub mod photos;
 mod shrink;
 pub mod tempo;
 pub mod video;

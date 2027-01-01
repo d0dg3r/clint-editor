@@ -80,7 +80,7 @@ impl Transport {
             .icon(icon)
             .tooltip(hint.into_owned())
             .disabled(length.is_zero() || recording)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_play(cx)));
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_play(window, cx)));
         let to_start = Button::new("to-start")
             .ghost()
             .icon(IconName::SkipBack)

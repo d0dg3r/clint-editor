@@ -309,6 +309,7 @@ fn texts_and_their_anchors_survive_saving() {
     card(&mut editor, 0);
     let second = card(&mut editor, 3000);
     let written = Text {
+        font: Default::default(),
         words: "Grüße\naus Zürich".into(),
         style: TextStyle::LowerThird,
         position: Some([0.25, 0.75]),
@@ -317,6 +318,8 @@ fn texts_and_their_anchors_survive_saving() {
         opacity: 80,
         fade_in: ms(300),
         fade_out: ms(400),
+        animation: editor::Animation::Rise,
+        colours: Default::default(),
     };
     let edit = Edit::AddText {
         at: ms(4000),

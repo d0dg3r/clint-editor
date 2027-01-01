@@ -4,8 +4,8 @@ use common::sound::{peak, tone_video, zero_crossing_pitch};
 
 use common::{BLUE, RED};
 use editor::{
-    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Edit, Editor, Effect, ExportError, Film,
-    Item, PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard,
+    Adjustments, AspectRatio, Borders, CHANNELS, Codec, Colours, Edit, Editor, Effect, ExportError,
+    Film, Item, PictureError, Place, Preset, SAMPLE_RATE, Size, Speed, Text, TextStyle, TitleCard,
     Transition, TransitionKind,
 };
 use std::path::Path;
@@ -506,9 +506,12 @@ fn a_title_card_is_exported_as_previewed_and_is_silent() {
         .apply(Edit::InsertTitleCard {
             playhead: Duration::ZERO,
             card: TitleCard {
+                font: Default::default(),
                 text: "Grüße".into(),
                 style: TextStyle::Big,
                 background: common::BLUE,
+                colours: Default::default(),
+                animation: Default::default(),
             },
         })
         .unwrap();
@@ -963,4 +966,56 @@ fn what_a_crashed_export_left_beside_the_target_is_removed_by_the_next() {
 
     assert!(!abandoned.exists());
     assert!(running.join("sound.raw").exists());
+}
+
+#[test]
+fn chosen_colours_are_the_same_in_the_export_as_in_the_preview() {
+    let dir = common::folder("export_colours");
+    let chosen = Colours {
+        text: Some([230, 40, 40]),
+        background: Some(editor::Background::Colour([240, 220, 40])),
+    };
+    let mut editor = Editor::new().unwrap();
+    let playhead = Duration::ZERO;
+    let card = TitleCard {
+        font: Default::default(),
+        text: "HHHH".into(),
+        style: TextStyle::Big,
+        background: [0x1f, 0x5c, 0x63],
+        colours: chosen,
+        animation: Default::default(),
+    };
+    editor
+        .apply(Edit::InsertTitleCard { playhead, card })
+        .unwrap();
+    let text = Text {
+        words: "HHHH".into(),
+        position: Some([0.5, 0.2]),
+        colours: chosen,
+        animation: Default::default(),
+        ..Text::default()
+    };
+    editor.apply(Edit::AddText { at: playhead, text }).unwrap();
+    let target = dir.join("film.mp4");
+
+    export(&editor, &target);
+
+    let preview = editor.picture_at(Duration::ZERO, FULL_HD).unwrap();
+    let exported = decoded(&target, 0);
+    let (mut boxes, mut total) = (0, 0u64);
+    for y in 0..FULL_HD.height {
+        for x in 0..FULL_HD.width {
+            let seen = common::colour_at(&preview, x, y);
+            let at = ((y * FULL_HD.width + x) * 3) as usize;
+            let written = &exported[at..at + 3];
+            total += (0..3)
+                .map(|i| u64::from(seen[i].abs_diff(written[i])))
+                .sum::<u64>();
+            boxes += u32::from(written[0] > 220 && written[1] > 200 && written[2] < 70);
+        }
+    }
+    let mean = total as f64 / f64::from(FULL_HD.width * FULL_HD.height * 3);
+    assert!(mean < 3.0, "the pictures differ by {mean:.2}");
+    // Both boxes are there.
+    assert!(boxes > 20_000, "{boxes}");
 }

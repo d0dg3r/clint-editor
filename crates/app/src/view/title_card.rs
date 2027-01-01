@@ -2,47 +2,16 @@
 
 use super::MainView;
 use super::chooser;
+use super::colours::{CARDS, Part};
 use super::edit_menu::edit_menu;
 use super::panel::Section;
-use crate::messages;
-use editor::{ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
-use gpui_kit::component::ActiveTheme as _;
+use super::text::animation_name;
+use super::transition::AROUND;
+use crate::messages::{self, style_name};
+use editor::{Animation, ClipId, ClipKind, Edit, PlacedClip, TextStyle, TitleCard};
 use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::*;
 use rust_i18n::t;
-
-/// The colours offered for the background; a new card has the first.
-const BACKGROUNDS: [[u8; 3]; 6] = [
-    [0x1f, 0x5c, 0x63],
-    [0x8a, 0x3b, 0x2e],
-    [0x2f, 0x3e, 0x5c],
-    [0x5b, 0x6b, 0x3a],
-    [0xc7, 0x9a, 0x3b],
-    [0x16, 0x1a, 0x1d],
-];
-/// What the background colour at this place is called.
-fn colour_name(index: usize) -> String {
-    let names = [
-        t!("colour_teal"),
-        t!("colour_red"),
-        t!("colour_blue"),
-        t!("colour_green"),
-        t!("colour_yellow"),
-        t!("colour_black"),
-    ];
-    names[index].clone().into_owned()
-}
-
-pub(super) fn style_name(style: TextStyle) -> String {
-    match style {
-        TextStyle::Plain => t!("style_plain"),
-        TextStyle::Box => t!("style_box"),
-        TextStyle::LowerThird => t!("style_lower_third"),
-        TextStyle::Big => t!("style_big"),
-    }
-    .into_owned()
-}
 
 /// The controls of the panel that keep a state of their own.
 pub struct TitleCardControls {
@@ -81,7 +50,10 @@ impl MainView {
             card: TitleCard {
                 text: t!("new_title").into_owned(),
                 style: TextStyle::Plain,
-                background: BACKGROUNDS[0],
+                background: CARDS[0],
+                colours: Default::default(),
+                font: Default::default(),
+                animation: Default::default(),
             },
         };
         match self.edit(window, cx, |editor| editor.apply(edit)) {
@@ -102,7 +74,7 @@ impl MainView {
         }
     }
 
-    fn change_card(
+    pub(super) fn change_card(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -131,6 +103,20 @@ impl MainView {
         self.end_adjusting(window, cx);
         self.change_card(window, cx, change);
         self.end_adjusting(window, cx);
+    }
+
+    /// Plays how the words of the selected card appear, from shortly before it to shortly
+    /// after.
+    fn play_card_animation(&mut self, cx: &mut Context<Self>) {
+        let Some((start, appeared)) = self
+            .selected_card()
+            .filter(|(_, card)| card.animation != Animation::None)
+            .map(|(clip, _)| (clip.start, clip.words_appeared()))
+        else {
+            return;
+        };
+        let from = start.saturating_sub(AROUND);
+        self.play_once(from, start + appeared + AROUND, cx);
     }
 
     /// Brings the text field up to date with the selected card. Call before each drawing of
@@ -162,33 +148,22 @@ impl MainView {
         let styles = TextStyle::ALL.into_iter().enumerate().map(|(i, style)| {
             let button = chooser(("style", i), card.style == style).label(style_name(style));
             button.on_click(cx.listener(move |this, _, window, cx| {
-                this.click_card(window, cx, |card| card.style = style);
+                this.click_card(window, cx, |card| card.restyle(style));
             }))
         });
         let styles = div().flex().flex_wrap().gap_2().children(styles);
-        let line = cx.theme().border;
-        let ring = cx.theme().primary;
-        let swatches = BACKGROUNDS.into_iter().enumerate().map(|(i, colour)| {
-            let [r, g, b] = colour;
-            let fill = rgb(u32::from_be_bytes([0, r, g, b]));
-            div()
-                .id(("background", i))
-                .size(px(32.))
-                .rounded_md()
-                .bg(fill)
-                .border_3()
-                .border_color(if card.background == colour {
-                    ring
-                } else {
-                    line
-                })
-                .cursor_pointer()
-                .tooltip(move |window, cx| Tooltip::new(colour_name(i)).build(window, cx))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.click_card(window, cx, |card| card.background = colour);
-                }))
-        });
-        let swatches = div().flex().flex_wrap().gap_2().children(swatches);
+        let animations = Animation::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(i, animation)| {
+                chooser(("card-animation", i), card.animation == animation)
+                    .label(animation_name(animation))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.click_card(window, cx, |card| card.animation = animation);
+                        this.play_card_animation(cx);
+                    }))
+            });
+        let animations = div().flex().flex_wrap().gap_2().children(animations);
         let section = |title: String, body: AnyElement| Section { title, body };
         vec![
             section(
@@ -198,7 +173,20 @@ impl MainView {
                     .into_any_element(),
             ),
             section(t!("style").into_owned(), styles.into_any_element()),
-            section(t!("background").into_owned(), swatches.into_any_element()),
+            section(t!("font").into_owned(), self.font_choice(card.font, cx)),
+            section(t!("animation").into_owned(), animations.into_any_element()),
+            section(
+                t!("text_colour").into_owned(),
+                self.colour_choice(Part::Words, cx),
+            ),
+            section(
+                t!("text_background").into_owned(),
+                self.colour_choice(Part::Behind, cx),
+            ),
+            section(
+                t!("background").into_owned(),
+                self.colour_choice(Part::Card, cx),
+            ),
         ]
     }
 }
