@@ -457,3 +457,42 @@ fn the_export_moves_as_the_preview_does_at_30_and_60() {
         assert!(ends.is_sorted_by(|a, b| a < b), "{ends:?}");
     }
 }
+
+#[test]
+fn splitting_a_moving_photo_does_not_change_the_film() {
+    for (i, which) in Movement::ALL.into_iter().enumerate() {
+        let (mut editor, clip) = film_of(&format!("movement_split_{i}"), "framed.png", framed);
+        movement(&mut editor, clip, Some(which));
+        let times = [0, 700, 1300, 1966, 2000, 2600, 3000, 3500, 3966].map(ms);
+        let shown = |editor: &mut Editor| times.map(|time| picture(editor, time).bgra);
+        let whole = shown(&mut editor);
+
+        editor.apply(Edit::Split { at: ms(2000) }).unwrap();
+        editor.apply(Edit::Split { at: ms(3000) }).unwrap();
+
+        assert!(shown(&mut editor) == whole, "{which:?}");
+
+        let project = common::folder("movement_split_saved").join("film.clint");
+        editor.save_as(&project).unwrap();
+        let mut opened = Editor::new().unwrap();
+        opened.open(&project).unwrap();
+        assert!(shown(&mut opened) == whole, "{which:?} opened again");
+
+        // A copy of a half moves as that half does.
+        let half = opened.layout().clips[1].id;
+        assert!(opened.copy(&[Item::Clip(half)]));
+        opened.apply(Edit::Paste { at: ms(4000) }).unwrap();
+        opened.apply(Edit::Duplicate { clips: vec![half] }).unwrap();
+        let of_half = picture(&mut opened, ms(2600)).bgra;
+        for (index, start) in [(2, 3000), (4, 5000)] {
+            assert_eq!(opened.layout().clips[index].start, ms(start));
+            let copy = picture(&mut opened, ms(start + 600)).bgra;
+            assert!(copy == of_half, "{which:?} copy at {start}");
+        }
+
+        // Choosing a movement again starts it anew.
+        movement(&mut opened, half, Some(which));
+        let again = picture(&mut opened, ms(2000)).bgra;
+        assert!(again == whole[0], "{which:?} chosen again");
+    }
+}

@@ -57,3 +57,31 @@ impl Movement {
         .map(|share| share as f32)
     }
 }
+
+/// The stretch of a movement that a clip goes through, in billionths of it: all of it,
+/// unless the clip is a part of a photo that was split, which goes on where the part
+/// before it ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) struct Stretch([u32; 2]);
+
+impl Stretch {
+    const WHOLE: u32 = 1_000_000_000;
+
+    /// The progress of the movement, from 0 to 1, when this share of the clip is over.
+    pub(crate) fn progress(self, over: f64) -> f64 {
+        let [from, to] = self.0.map(|at| f64::from(at) / f64::from(Self::WHOLE));
+        from + over * (to - from)
+    }
+
+    /// The stretches of the two parts of a clip that is cut when `over` of it has gone by.
+    pub(crate) fn cut(self, over: f64) -> [Stretch; 2] {
+        let at = (self.progress(over) * f64::from(Self::WHOLE)).round() as u32;
+        [Stretch([self.0[0], at]), Stretch([at, self.0[1]])]
+    }
+}
+
+impl Default for Stretch {
+    fn default() -> Stretch {
+        Stretch([0, Self::WHOLE])
+    }
+}

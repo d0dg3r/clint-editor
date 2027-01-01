@@ -4,7 +4,7 @@ use crate::anchor::{Anchor, Split};
 use crate::animation::{Animated, Animation};
 use crate::framing::fills;
 use crate::look::Look;
-use crate::movement::Movement;
+use crate::movement::{Movement, Stretch};
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::shown_part::ShownPart;
 use crate::sounds::{self, Levels, PlacedSound, Sound};
@@ -81,6 +81,9 @@ struct Clip {
     /// Only a photo moves.
     #[serde(default, skip_serializing_if = "is_default")]
     movement: Option<Movement>,
+    /// How much of the movement this clip goes through.
+    #[serde(default, skip_serializing_if = "is_default")]
+    movement_stretch: Stretch,
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
     #[serde(default)]
@@ -334,6 +337,7 @@ pub struct PlacedClip {
     pub shown: ShownPart,
     /// How a photo moves while it is shown.
     pub movement: Option<Movement>,
+    pub(crate) movement_stretch: Stretch,
     pub look: Look,
     /// How fast a video plays.
     pub speed: Speed,
@@ -365,7 +369,8 @@ impl PlacedClip {
             return part;
         };
         let into = time.saturating_sub(self.start).min(self.length);
-        movement.seen(part, into.as_secs_f64() / self.length.as_secs_f64())
+        let over = into.as_secs_f64() / self.length.as_secs_f64();
+        movement.seen(part, self.movement_stretch.progress(over))
     }
 
     /// How much content goes by in a length of film time.
@@ -523,6 +528,7 @@ impl Project {
             rotation: 0,
             shown: ShownPart::default(),
             movement: None,
+            movement_stretch: Stretch::default(),
             levels: Levels::default(),
             look: Look::default(),
             speed: Speed::default(),
@@ -691,6 +697,11 @@ impl Project {
             at: point,
             from_zero: first.is_still(),
         };
+        if first.movement.is_some() {
+            // The two move on as the one did.
+            let over = point.as_secs_f64() / first.length.as_secs_f64();
+            [first.movement_stretch, second.movement_stretch] = first.movement_stretch.cut(over);
+        }
         if first.is_still() {
             first.length = point;
             second.length -= point;
@@ -1076,7 +1087,10 @@ impl Project {
     pub(crate) fn set_movement(&mut self, id: ClipId, movement: Option<Movement>) -> Option<()> {
         let index = self.index_of(id)?;
         let clip = &mut self.main_track[index];
-        matches!(clip.kind, ClipKind::Photo { .. }).then(|| clip.movement = movement)
+        matches!(clip.kind, ClipKind::Photo { .. }).then(|| {
+            clip.movement = movement;
+            clip.movement_stretch = Stretch::default();
+        })
     }
 
     /// How a clip looks, to change it. `None` if there is no such clip.
@@ -1134,6 +1148,7 @@ impl Project {
                 rotation: clip.rotation % 4,
                 shown: clip.shown.checked(),
                 movement: clip.movement,
+                movement_stretch: clip.movement_stretch,
                 levels: clip.levels.within(length),
                 look: clip.look,
                 speed: clip.speed,
