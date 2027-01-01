@@ -176,8 +176,9 @@ impl Render for ExportBar {
                         .on_click(cx.listener(|this, _, _, cx| cx.reveal_path(&this.target))),
                 )
                 .child(close),
+            // A long message breaks into lines and leaves the button in sight.
             State::Failed(message) => bar
-                .child(div().flex_1().child(message.clone()))
+                .child(div().flex_1().min_w_0().child(message.clone()))
                 .child(close),
         }
     }
