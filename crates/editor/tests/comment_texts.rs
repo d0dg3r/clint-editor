@@ -450,3 +450,25 @@ fn a_cut_comment_of_an_older_project_takes_its_texts_over() {
 
     assert_texts(&film, &[("one", 1000), ("two", 4000), ("three", 7000)]);
 }
+
+#[test]
+fn a_text_dragged_late_stays_in_a_shorter_film_while_its_words_are_heard() {
+    let mut film = film("comment_texts_dragged_late");
+    let text = film.editor.layout().texts[0].id;
+    let to = ms(8500);
+    film.apply(Edit::MoveText { text, to });
+
+    // The film ends at 7000 now; the first words are still said at 1000.
+    let clip = film.cards[2];
+    let length = ms(1000);
+    film.apply(Edit::SetLength { clip, length });
+
+    let layout = film.editor.layout();
+    let shown = layout.text(text).expect("the text is gone");
+    assert!(shown.start < layout.length && shown.start >= ms(6900));
+
+    // It goes back where it was put.
+    let length = ms(3000);
+    film.apply(Edit::SetLength { clip, length });
+    assert_eq!(film.editor.layout().text(text).unwrap().start, to);
+}

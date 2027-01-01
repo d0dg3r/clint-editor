@@ -1348,7 +1348,7 @@ fn a_last_word_without_an_end_still_ends() {
 
     assert_shown(
         &editor,
-        &[("Good morning.", 3000, 4450), ("Welcome", 6000, 7200)],
+        &[("Good morning.", 3000, 4450), ("Welcome", 6000, 7000)],
     );
 }
 
@@ -1365,4 +1365,87 @@ fn the_program_is_asked_for_the_times_of_the_words() {
         args.contains("-dtw base ") && args.contains(" -nfa"),
         "{args}"
     );
+}
+
+const BOTH_REMARKS: &[(&str, u64, u64)] = &[("Good morning.", 3000, 4450), ("Welcome", 6000, 6950)];
+
+#[test]
+fn an_end_put_in_the_pause_behind_its_segment_does_not_take_the_word_along() {
+    let editor = recognised(
+        "clip_speech_times_pause",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 360), ("morning.", 580)]),
+            segment_ending((4600, 8000), &[("Welcome", 695)]),
+        ]),
+    );
+
+    assert_shown(&editor, BOTH_REMARKS);
+}
+
+#[test]
+fn an_end_far_behind_its_segment_is_none() {
+    let editor = recognised(
+        "clip_speech_times_behind",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 360), ("morning.", 690)]),
+            segment_ending((4600, 8000), &[("Welcome", 695)]),
+        ]),
+    );
+
+    assert_shown(&editor, BOTH_REMARKS);
+}
+
+#[test]
+fn an_end_long_before_its_segment_takes_none_from_the_word_before() {
+    let editor = recognised(
+        "clip_speech_times_before",
+        serde_json::json!([
+            segment_ending((0, 4600), &[("Good", 360), ("morning.", 445)]),
+            segment_ending((5800, 8000), &[("Welcome", 440), ("back", 695)]),
+        ]),
+    );
+
+    assert_shown(
+        &editor,
+        &[("Good morning.", 3000, 4450), ("Welcome back", 6000, 6950)],
+    );
+}
+
+#[test]
+fn digital_silence_is_not_taken_for_the_quiet_of_the_recording() {
+    let dir = common::folder("clip_speech_times_digital");
+    // Two seconds of nothing at all, six of a quiet room, then a remark.
+    let sound = format!(
+        "aevalsrc='if(between(t,8,9.5),{SYLLABLES},gte(t,2)*0.004*(random(0)-0.5))':d=10:s=48000"
+    );
+    let (mut editor, clip) = with_clip(&dir, video_with(dir.join("room.mp4"), 10, &sound));
+    says(
+        &dir,
+        serde_json::json!([segment_ending((0, 10_000), &[("Hello", 950)])]),
+    );
+
+    recognise(&mut editor, clip);
+
+    assert_shown(&editor, &[("Hello", 8000, 9500)]);
+}
+
+/// A program from before it could say where a word ends answers with its usage and says
+/// that all went well.
+#[test]
+fn an_older_program_still_recognises() {
+    let dir = common::folder("clip_speech_old_program");
+    let (mut editor, clip) = with_clip(&dir, two_remarks(&dir));
+    editor.use_whisper(stand_in("whisper-old.sh"));
+    says(
+        &dir,
+        serde_json::json!([
+            segment(&[("Good", 3000, 4500)]),
+            segment(&[("Welcome", 6000, 7000)]),
+        ]),
+    );
+
+    recognise(&mut editor, clip);
+
+    assert_eq!(editor.recognition_problem(), None);
+    assert_eq!(editor.layout().texts.len(), 2);
 }

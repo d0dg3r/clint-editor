@@ -81,7 +81,7 @@ A setting of a video or sound, off, light or strong: steady noise such as wind, 
 _Avoid_: Denoise, noise gate, filter
 
 **Anchor clip**:
-The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it.
+The clip that an overlay, a text or a pinned sound belongs to. They are attached to a point in its content, move with it and are deleted with it. A text taken from a spoken comment has none of its own: it belongs to the comment.
 _Avoid_: Parent clip
 
 **Log**:

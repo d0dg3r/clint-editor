@@ -1333,6 +1333,88 @@ mod tests {
 
     const REFERENCE: &str = "borders_black.png";
 
+    #[cfg(unix)]
+    #[test]
+    fn a_text_of_a_comment_is_said_to_go_with_it() {
+        let dir = std::env::temp_dir().join(format!("clint-mcp-comment-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let model = dir.join("ggml-base.bin");
+        std::fs::write(&model, b"stand-in model").unwrap();
+        // Two seconds of a tone that comes and goes like syllables.
+        let samples: Vec<u8> = (0..32_000)
+            .flat_map(|at| {
+                let time = f64::from(at) / 16_000.0;
+                let loud = 0.55 + 0.45 * (time * 25.0).sin();
+                let value = (time * 3000.0).sin() * loud * 16_000.0;
+                (value as i16).to_le_bytes()
+            })
+            .collect();
+        let bytes = samples.len() as u32;
+        let mut wav = b"RIFF".to_vec();
+        for field in [
+            &(bytes + 36).to_le_bytes()[..],
+            b"WAVEfmt ",
+            &16_u32.to_le_bytes(),
+            &[1, 0, 1, 0],
+            &16_000_u32.to_le_bytes(),
+            &32_000_u32.to_le_bytes(),
+            &[2, 0, 16, 0],
+            b"data",
+            &bytes.to_le_bytes(),
+            &samples,
+        ] {
+            wav.extend_from_slice(field);
+        }
+        let spoken = dir.join("spoken.wav");
+        std::fs::write(&spoken, wav).unwrap();
+        let mut editor = Editor::new().unwrap();
+        let card = TitleCard::default();
+        let playhead = Duration::ZERO;
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let stand_in = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../editor/tests/media/whisper-stretches.sh"
+        );
+        editor.use_whisper(stand_in);
+        editor.use_whisper_model(model);
+        let edit = Edit::AddComment {
+            path: spoken,
+            at: playhead,
+        };
+        let Some(Item::Sound(sound)) = editor.apply(edit).unwrap() else {
+            panic!("no comment was added");
+        };
+        editor.apply(Edit::RecogniseComment { sound }).unwrap();
+        let typed = editor::Text {
+            words: "Typed".into(),
+            ..Default::default()
+        };
+        editor
+            .apply(Edit::AddText {
+                at: playhead,
+                text: typed,
+            })
+            .unwrap();
+
+        let listed = snapshot(&editor.layout(), playhead);
+
+        let with: Vec<(&str, bool)> = (listed["texts"].as_array().unwrap().iter())
+            .map(|text| {
+                let words = text["words"].as_str().unwrap();
+                (words, text["with_comment"].as_bool().unwrap())
+            })
+            .collect();
+        assert!(with.contains(&("Typed", false)), "{with:?}");
+        assert!(
+            with.iter().filter(|(_, with)| *with).count() >= 1,
+            "{with:?}"
+        );
+        assert!(read_project_description().contains("with_comment"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn styles_and_colours_of_texts_and_title_cards_are_listed() {
         let mut editor = Editor::new().unwrap();

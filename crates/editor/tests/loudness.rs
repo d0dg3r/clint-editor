@@ -574,6 +574,31 @@ fn a_very_quiet_recording_says_that_it_stays_quieter() {
     assert_eq!(said, [(true, false), (false, false)]);
 }
 
+/// Below -50 LUFS nothing is raised at all, and it has to be said the more.
+#[test]
+fn a_recording_too_quiet_to_be_raised_says_so_unless_it_is_only_noise() {
+    let dir = common::folder("loudness_below_the_floor");
+    let recordings = [
+        ("speech", speech(0.0015)),
+        ("noise", "0.0008*(2*random(0)-1)".to_owned()),
+        ("silence", "0".to_owned()),
+    ];
+    let mut editor = Editor::new().unwrap();
+    for (name, expression) in recordings {
+        let video = video_file(&dir.join(format!("{name}.mov")), 10, &expression);
+        editor.apply(Edit::AddMedia(video)).unwrap();
+    }
+    let before = heard(&editor);
+    even_all(&mut editor);
+
+    assert!(heard(&editor) == before, "something was changed");
+    let layout = editor.layout();
+    let said: Vec<bool> = (layout.clips.iter())
+        .map(|clip| editor.loudness().too_quiet(&layout, Item::Clip(clip.id)))
+        .collect();
+    assert_eq!(said, [true, false, false]);
+}
+
 #[test]
 fn a_short_recording_does_not_wait_for_a_long_one() {
     let dir = common::folder("loudness_turns");

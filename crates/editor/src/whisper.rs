@@ -411,6 +411,7 @@ fn words_of(segment: &WhisperSegment) -> Vec<(Word, Said)> {
                 first: tokens.and_then(|tokens| tokens[0].ends()),
                 end: tokens.and_then(|tokens| tokens[said(tokens)].ends()),
                 guess: end,
+                segment: Duration::from_millis(from)..Duration::from_millis(to),
             };
             let word = Word {
                 words: (*word).to_owned(),
@@ -711,19 +712,44 @@ fn run_whisper(
     let json = Temporary::new("json");
     let prefix = json.0.with_extension("");
     progress(SpeechProgress::Listening(0.0));
-    let mut child = command(program)
-        .args(["-m"])
-        .arg(model)
-        .args(["-f"])
-        .arg(sound)
-        .args(["-l", "auto", "-ojf", "-of"])
-        .arg(&prefix)
-        // Where each word ends, which the attention it takes by default cannot tell.
-        .args(["-dtw", "base", "-nfa", "-np", "-pp"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| RecognitionError::NoProgram)?;
+    // Where each word ends, which the attention it takes by default cannot tell. A program
+    // that cannot say it, being older, is asked again without.
+    let mut status = None;
+    for ends in [&["-dtw", "base", "-nfa"][..], &[]] {
+        let child = command(program)
+            .args(["-m"])
+            .arg(model)
+            .args(["-f"])
+            .arg(sound)
+            .args(["-l", "auto", "-ojf", "-of"])
+            .arg(&prefix)
+            .args(ends)
+            .args(["-np", "-pp"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|_| RecognitionError::NoProgram)?;
+        status = Some(listen(child, cancel, progress)?);
+        if json.0.is_file() {
+            break;
+        }
+    }
+    if !status.is_some_and(|status| status.success()) {
+        return Err(RecognitionError::Failed);
+    }
+    let bytes = fs::read(&json.0).map_err(|_| RecognitionError::Failed)?;
+    // A token may hold half a letter, which is not text by itself.
+    let file: WhisperFile = serde_json::from_str(&String::from_utf8_lossy(&bytes))
+        .map_err(|_| RecognitionError::Failed)?;
+    Ok(file.transcription)
+}
+
+/// Waits for a running Whisper and passes on how far it says it is.
+fn listen(
+    mut child: Child,
+    cancel: &AtomicBool,
+    progress: &mut impl FnMut(SpeechProgress),
+) -> Result<ExitStatus, RecognitionError> {
     let percent = Arc::new(AtomicU32::new(0));
     if let Some(said) = child.stderr.take() {
         let percent = percent.clone();
@@ -744,16 +770,10 @@ fn run_whisper(
             progress(SpeechProgress::Listening(done as f32 / 100.0));
         }
     });
-    match status {
-        Ok(status) if status.success() => {}
-        Err(None) => return Err(RecognitionError::Cancelled),
-        _ => return Err(RecognitionError::Failed),
-    }
-    let bytes = fs::read(&json.0).map_err(|_| RecognitionError::Failed)?;
-    // A token may hold half a letter, which is not text by itself.
-    let file: WhisperFile = serde_json::from_str(&String::from_utf8_lossy(&bytes))
-        .map_err(|_| RecognitionError::Failed)?;
-    Ok(file.transcription)
+    status.map_err(|stopped| match stopped {
+        None => RecognitionError::Cancelled,
+        Some(_) => RecognitionError::Failed,
+    })
 }
 
 /// The share in "whisper_print_progress_callback: progress =  40%".

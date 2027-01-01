@@ -254,11 +254,16 @@ impl StoredText {
                 cut_off(&mut text, recording.content.start.saturating_sub(at))?;
                 let heard = heard_at(recording, at);
                 let moved = Duration::from_micros(moved_us.unsigned_abs());
-                let start = if moved_us < 0 {
+                let mut start = if moved_us < 0 {
                     heard.saturating_sub(moved)
                 } else {
                     heard + moved
                 };
+                // One put behind the end of a film that got shorter stays while its words
+                // are heard.
+                if start >= layout.length && heard < layout.length {
+                    start = last_picture(layout.length);
+                }
                 // Past the end of the film the words are not heard.
                 let shown = layout.clip_at(start)?.id;
                 Some((recording.clip.unwrap_or(shown), start, text))

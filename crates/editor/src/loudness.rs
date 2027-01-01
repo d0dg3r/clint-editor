@@ -117,14 +117,20 @@ impl Profile {
         // The two gates of BS.1770: silence is left out, then what is far below the rest.
         energies.retain(|&e| e > energy(-70.0));
         let mean = |energies: &[f64]| energies.iter().sum::<f64>() / energies.len() as f64;
+        // Too quiet to be raised at all, which is said; of what is silent or only steady
+        // noise there is nothing to say.
+        let too_quiet = || Gain {
+            too_quiet: !self.is_steady(heard.clone()),
+            ..AS_RECORDED
+        };
         if energies.is_empty() {
-            return AS_RECORDED;
+            return too_quiet();
         }
         let gate = energy(loudness(mean(&energies)) - 10.0);
         energies.retain(|&e| e > gate);
         let integrated = loudness(mean(&energies));
         if integrated.is_nan() || integrated < FLOOR {
-            return AS_RECORDED;
+            return too_quiet();
         }
         let wanted = TARGET - integrated;
         let mut gain = wanted.min(MOST);
