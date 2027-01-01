@@ -548,6 +548,33 @@ fn a_clip_held_back_by_a_loud_moment_says_so() {
 }
 
 #[test]
+fn a_very_quiet_recording_says_that_it_stays_quieter() {
+    let dir = common::folder("loudness_too_quiet");
+    let quiet = video_file(&dir.join("quiet.mov"), 10, &speech(0.008));
+    let plain = video_file(&dir.join("plain.mov"), 10, &speech(0.04));
+    let mut editor = Editor::new().unwrap();
+    editor.apply(Edit::AddMedia(quiet)).unwrap();
+    editor.apply(Edit::AddMedia(plain)).unwrap();
+    even_all(&mut editor);
+    let mix = heard(&editor);
+
+    // Raised by 20 dB, the quiet one is still clearly below the other.
+    let (low, high) = (measured(&mix, 0, 10).0, measured(&mix, 10, 20).0);
+    assert!(high - low > 2.0, "{low} and {high} LUFS");
+    let said: Vec<(bool, bool)> = (editor.layout().clips.iter())
+        .map(|clip| {
+            let (layout, item) = (editor.layout(), Item::Clip(clip.id));
+            let loudness = editor.loudness();
+            (
+                loudness.too_quiet(&layout, item),
+                loudness.held_back(&layout, item),
+            )
+        })
+        .collect();
+    assert_eq!(said, [(true, false), (false, false)]);
+}
+
+#[test]
 fn a_short_recording_does_not_wait_for_a_long_one() {
     let dir = common::folder("loudness_turns");
     let long = dir.join("long.flac");

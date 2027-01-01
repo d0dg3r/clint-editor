@@ -202,9 +202,17 @@ impl MainView {
             let measuring = self.measuring.as_ref();
             measuring.is_some_and(|measuring| measuring.held_back(&self.layout, item))
         };
+        let too_quiet = || {
+            let measuring = self.measuring.as_ref();
+            measuring.is_some_and(|measuring| measuring.too_quiet(&self.layout, item))
+        };
         let hint = match measuring {
             true => t!("even_measuring"),
             false if levels.even && held_back() => t!("even_held_back"),
+            false if levels.even && too_quiet() => match levels.volume < LOUDEST {
+                true => t!("even_too_quiet_raise"),
+                false => t!("even_too_quiet"),
+            },
             false => t!("even_hint"),
         };
         let switch = Switch::new("even-loudness")

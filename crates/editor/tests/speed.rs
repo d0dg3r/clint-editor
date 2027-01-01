@@ -312,3 +312,122 @@ fn a_pinned_sound_stays_on_its_picture_and_sounds_as_long_as_before() {
     let placed = editor.layout().sounds[0].clone();
     assert_eq!((placed.start, placed.length), (ms(1000), ms(1000)));
 }
+
+/// What a split of a changed clip must not be heard in: something like speech, with a pitch
+/// that moves and syllables; something like music; and a steady tone.
+const SIGNALS: [(&str, &str); 3] = [
+    (
+        "speech",
+        "0.25*(sin(2*PI*(130*t+3*sin(2*PI*0.9*t)))\
+         +0.6*sin(4*PI*(130*t+3*sin(2*PI*0.9*t)))\
+         +0.4*sin(10*PI*(130*t+3*sin(2*PI*0.9*t))))*pow(sin(2*PI*1.7*t)\\,2)\
+         +0.01*(random(0)-0.5)",
+    ),
+    (
+        "music",
+        "0.15*(sin(2*PI*220*t)+sin(2*PI*277.18*t)+sin(2*PI*329.63*t))\
+         +0.2*sin(2*PI*880*t)*exp(-4*mod(t\\,0.5))",
+    ),
+    ("tone", "0.5*sin(2*PI*440*t)"),
+];
+
+const CHANGED: [Speed; 4] = [
+    Speed::Half,
+    Speed::OneAndHalf,
+    Speed::Double,
+    Speed::Quadruple,
+];
+
+/// A video of 24 seconds of one of the signals.
+fn signal(dir: &Path, name: &str, expression: &str) -> (Editor, ClipId) {
+    let file = common::sound::video_file(&dir.join(format!("{name}.mov")), 24, expression);
+    let mut editor = Editor::new().unwrap();
+    let clip = added(&mut editor, Edit::AddMedia(file));
+    (editor, clip)
+}
+
+/// How loud the loudest difference is, in dB below full scale.
+fn difference(a: &[f32], b: &[f32]) -> f32 {
+    assert_eq!(a.len(), b.len());
+    let most = a
+        .iter()
+        .zip(b)
+        .fold(0.0f32, |most, (a, b)| most.max((a - b).abs()));
+    20.0 * most.max(1e-9).log10()
+}
+
+#[test]
+fn a_split_and_a_trim_of_a_changed_clip_are_not_heard() {
+    let dir = common::folder("speed_sound_split");
+    for (name, expression) in SIGNALS {
+        let (mut editor, clip) = signal(&dir, name, expression);
+        for speed in CHANGED {
+            set_speed(&mut editor, clip, speed);
+            let whole = heard(&editor);
+            let length = editor.layout().length;
+
+            // Many places, from the last to the first, so that each splits the first clip.
+            for part in (1..12u32).rev() {
+                let at = length * part / 12 + ms(u64::from(part) * 7 % 100);
+                editor.apply(Edit::Split { at }).unwrap();
+            }
+            let split = heard(&editor);
+            let worst = difference(&whole, &split);
+            assert!(worst < -60.0, "{name} {speed:?}: split, {worst} dB");
+            // Also where reading begins at a part.
+            let film = editor.film();
+            for clip in &editor.layout().clips[1..] {
+                let at = (clip.start.as_nanos() * SECOND as u128 / 1_000_000_000) as usize + 240;
+                let mut piece = vec![0.0; 4800 * CHANNELS];
+                film.sound().read(at as u64, &mut piece).unwrap();
+                let piece: Vec<f32> = piece.into_iter().step_by(CHANNELS).collect();
+                let worst = difference(&whole[at..at + 4800], &piece);
+                assert!(worst < -60.0, "{name} {speed:?}: from a part, {worst} dB");
+            }
+
+            // A part from which the start is trimmed sounds as it did there.
+            let part = editor.layout().clips[5].clone();
+            let (edge, to) = (Edge::Start, part.content.start + ms(100));
+            editor
+                .apply(Edit::Trim {
+                    clip: part.id,
+                    edge,
+                    to,
+                })
+                .unwrap();
+            let trimmed = heard(&editor);
+            let lost = whole.len() - trimmed.len();
+            let sample =
+                |time: Duration| (time.as_nanos() * SECOND as u128 / 1_000_000_000) as usize;
+            let after = sample(part.start) + 2;
+            let worst = difference(&whole[after + lost..], &trimmed[after..]);
+            assert!(worst < -60.0, "{name} {speed:?}: trimmed, {worst} dB");
+
+            while editor.undo() && editor.layout().clips.len() > 1 {}
+            set_speed(&mut editor, clip, speed);
+        }
+    }
+}
+
+#[test]
+fn a_jump_into_a_changed_clip_sounds_as_playing_through() {
+    let dir = common::folder("speed_sound_jump");
+    for (name, expression) in SIGNALS {
+        let (mut editor, clip) = signal(&dir, name, expression);
+        for speed in CHANGED {
+            set_speed(&mut editor, clip, speed);
+            let whole = heard(&editor);
+            let film = editor.film();
+            let mut mix = film.sound();
+            // Forward and back, over short and long ways.
+            for part in [5, 2, 11, 7, 8, 1, 10, 0] {
+                let at = (whole.len() * part / 12 + part * 331).min(whole.len() - 4800);
+                let mut piece = vec![0.0; 4800 * CHANNELS];
+                mix.read(at as u64, &mut piece).unwrap();
+                let piece: Vec<f32> = piece.into_iter().step_by(CHANNELS).collect();
+                let worst = difference(&whole[at..at + 4800], &piece);
+                assert!(worst < -60.0, "{name} {speed:?}: at {at}, {worst} dB");
+            }
+        }
+    }
+}
