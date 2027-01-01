@@ -770,8 +770,8 @@ mcp_want_trim_end:
   en: "Change the end of %{what}."
   de: "%{what} am Ende ändern."
 mcp_want_split:
-  en: "Split %{what} at %{time}."
-  de: "%{what} bei %{time} teilen."
+  en: "Split %{what}."
+  de: "%{what} teilen."
 mcp_want_duplicate:
   en: "Duplicate %{what} with everything attached to it."
   de: "%{what} mit allem duplizieren, was daran hängt."

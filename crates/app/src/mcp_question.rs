@@ -130,12 +130,9 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
             )
         }
         Edit::Split { at } => {
-            let what = before.clip_at(*at).map(|clip| clip_at(before, clip.id));
-            t!(
-                "mcp_want_split",
-                what = what.unwrap_or_default(),
-                time = clock(*at)
-            )
+            // The clip goes by the time of the cut, which is one it is shown at.
+            let what = before.clip_at(*at).map(|clip| named_at(clip, *at));
+            t!("mcp_want_split", what = what.unwrap_or_default())
         }
         Edit::Duplicate { clips } => match named_once(clips) {
             1 => t!("mcp_want_duplicate", what = clip_at(before, clips[0])),
@@ -324,13 +321,19 @@ fn middle(layout: &Layout, clip: ClipId) -> String {
 }
 
 fn clip_at(layout: &Layout, id: ClipId) -> String {
-    let time = middle(layout, id);
-    match layout.clip(id).map(|clip: &PlacedClip| &clip.kind) {
-        Some(ClipKind::Photo { .. }) => t!("mcp_the_photo", time = time),
-        Some(ClipKind::TitleCard(card)) => {
+    let middle = |clip: &PlacedClip| named_at(clip, clip.start + clip.length / 2);
+    layout.clip(id).map_or_else(String::new, middle)
+}
+
+/// A clip by its kind and a time at which it is shown.
+fn named_at(clip: &PlacedClip, time: Duration) -> String {
+    let time = clock(time);
+    match &clip.kind {
+        ClipKind::Photo { .. } => t!("mcp_the_photo", time = time),
+        ClipKind::TitleCard(card) => {
             t!("mcp_the_title_card", words = card.text.clone(), time = time)
         }
-        _ => t!("mcp_the_video", time = time),
+        ClipKind::Video { .. } => t!("mcp_the_video", time = time),
     }
     .into_owned()
 }

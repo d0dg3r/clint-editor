@@ -5,7 +5,7 @@
 
 use crate::mcp_change::ChangeRequest;
 use editor::{
-    Adjustments, ClipKind, Edge, Edit, Editor, LOUDEST, Layout, OVERLAY_SIZE, PlacedClip,
+    Adjustments, ClipKind, Edge, Edit, Editor, LOUDEST, Layout, OVERLAY_SIZE, Outcome, PlacedClip,
     SHOWN_LENGTH, TEXT_SCALE, TRANSITION_LENGTH,
 };
 use rust_i18n::t;
@@ -287,8 +287,13 @@ pub fn lands_where_asked(
     };
     let before = editor.layout();
     let mut tried = |time| {
-        let after = editor.try_out(&at_time(edit, time)).ok()?;
-        landed(edit, &before, after.layout()?)
+        let after = match editor.try_out(&at_time(edit, time)).ok()? {
+            Outcome::Changes(after) => *after,
+            // Also a time that only leads to where the thing already is.
+            Outcome::Nothing => before.clone(),
+            Outcome::Unknown => return None,
+        };
+        landed(edit, &before, &after)
     };
     // What cannot be done at all is refused by the caller, with the reason.
     let Some(got) = tried(asked) else {

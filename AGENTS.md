@@ -52,7 +52,7 @@ Needed on the machine: Rust (version in `rust-toolchain.toml`) and libclang. On 
 - A photo's `Movement` is a function of film time alone (`PlacedClip::seen_at`), so preview, seeking and export agree at every rate. Its rectangle stays in floating point: rounded, the picture jitters. The planes of a photo are uploaded to the graphics card once and drawn again for every picture.
 - A failing graphics card must give an error, never a panic; `Editor::inject_graphics_fault` makes it fail for a test.
 - Graphics drivers (wgpu, FFmpeg hardware devices) crash or deadlock when initialised from two threads: hold `drivers::lock()` while creating or dropping one.
-- `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English (`tests/strings.rs` checks it); editor errors become sentences in `messages.rs`.
+- `crates/app`: the GPUI window, view state only. Every string goes into `locales/app.yml` in German and English (`tests/strings.rs` checks it); editor errors become sentences in `messages.rs`. What an agent may ask for is decided for every kind of change in `mcp_allowed.rs` (the right kind of thing, the range of each value) and `Editor::try_out` (what would fail or change nothing); the question the person reads is made in `mcp_question.rs`. A new kind or field goes into these.
 - `xtask`: the FFmpeg pin.
 
 ## Adding to the editor

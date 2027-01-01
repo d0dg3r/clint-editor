@@ -219,3 +219,20 @@ fn the_question_says_where_and_what() {
         assert_eq!(asked(&mut editor, request), Ok(question.into()));
     }
 }
+
+#[test]
+fn a_time_past_what_there_is_is_refused_though_nothing_would_change() {
+    let (mut editor, ..) = film();
+    let file = std::env::temp_dir().join(format!("clint-past-{}.wav", std::process::id()));
+    std::fs::write(&file, second_of_silence()).unwrap();
+    let at = Duration::from_secs(1);
+    let path = file.clone();
+    editor.apply(Edit::AddSound { path, at }).unwrap();
+    let sound = editor.layout().sounds[0].id.number();
+
+    let request = json!({"kind": "trim_sound", "sound": sound, "edge": "end", "to_ms": 99_000});
+    let said = asked(&mut editor, request);
+    std::fs::remove_file(file).unwrap();
+
+    assert_eq!(said, Err("`to_ms` must be from 200 to 1000.".into()));
+}
