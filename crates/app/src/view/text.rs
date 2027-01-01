@@ -210,15 +210,15 @@ impl MainView {
         }
     }
 
-    /// Moves the playhead into the selected text if it is elsewhere, so that what is being
-    /// changed is seen.
+    /// Moves the playhead into the selected text if it is elsewhere, or where it is still
+    /// appearing, so that what is being changed is seen.
     pub(super) fn show_selected_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = self.selected_text() else {
             return;
         };
-        if self.playhead < text.start || self.playhead >= text.end() {
-            // Where it has appeared completely.
-            let shown = text.start + text.appeared();
+        // Where it has appeared completely.
+        let shown = text.start + text.appeared();
+        if self.playhead < shown || self.playhead >= text.end() {
             self.set_playhead(shown, window, cx);
         }
     }

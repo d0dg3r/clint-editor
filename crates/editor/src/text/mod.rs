@@ -14,6 +14,7 @@ pub use font::TextFont;
 pub use sample::{FontSample, FontSamples};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -86,6 +87,9 @@ pub(crate) struct Setting<'a> {
     pub scale: f32,
     pub colours: Colours,
     pub font: TextFont,
+    /// How many characters, as people see them, are written so far; `None` for all. The
+    /// words lie where they will, and a box behind them is there whole.
+    pub typed: Option<usize>,
 }
 
 struct Arranged {
@@ -107,25 +111,6 @@ pub(crate) struct TextLayer {
     pub(crate) size: Size,
     /// Rows from top to bottom; red, green, blue, alpha, the colours multiplied by alpha.
     pub(crate) rgba: Vec<u8>,
-    /// Where the characters lie, line by line, for text that is written one by one.
-    pub(crate) lines: Vec<Line>,
-    /// The box behind the words, which is there before they are: left, top, width and
-    /// height in the layer's pixels, and its colour, multiplied by its opacity.
-    pub(crate) behind: Option<([f32; 4], [f32; 4])>,
-}
-
-/// One line of a layer.
-pub(crate) struct Line {
-    /// The rows of the layer it takes up, in pixels.
-    pub(crate) top: f32,
-    pub(crate) bottom: f32,
-    /// How many characters come before it.
-    pub(crate) first: usize,
-    /// For each of its characters, how far from the line's start the line is written with
-    /// it, as a position across the layer in pixels.
-    pub(crate) ends: Vec<f32>,
-    /// Written from the right.
-    pub(crate) rtl: bool,
 }
 
 /// How many characters, as people see them, a text has to be written with.
@@ -259,8 +244,37 @@ impl Faces {
     }
 
     /// Adds how much the letters of a line cover, its left end on the baseline at `origin`.
-    fn ink(&mut self, run: &LayoutRun<'_>, origin: (f32, f32), cover: &mut Cover) {
+    /// Of a line that is being written only its first `written` characters, as people see
+    /// them, are added.
+    fn ink(
+        &mut self,
+        run: &LayoutRun<'_>,
+        origin: (f32, f32),
+        cover: &mut Cover,
+        written: Option<usize>,
+    ) {
+        let starts: Vec<usize> = run.text.grapheme_indices(true).map(|(at, _)| at).collect();
+        // The character a byte of the paragraph belongs to.
+        let character = |byte| starts.partition_point(|&start| start <= byte).max(1) - 1;
         for glyph in run.glyphs {
+            let mut columns = i32::MIN..i32::MAX;
+            if let Some(written) = written {
+                // A ligature is several characters in one shape, each with its share.
+                let first = character(glyph.start);
+                let count = character(glyph.end - 1) + 1 - first;
+                let shown = written.saturating_sub(first);
+                if shown == 0 {
+                    continue;
+                }
+                if shown < count {
+                    let share = glyph.w * shown as f32 / count as f32;
+                    if glyph.level.is_rtl() {
+                        columns.start = (origin.0 + glyph.x + glyph.w - share).round() as i32;
+                    } else {
+                        columns.end = (origin.0 + glyph.x + share).round() as i32;
+                    }
+                }
+            }
             let placed = glyph.physical(origin, 1.0);
             let Some(image) = self.glyphs.get_image(&mut self.fonts, placed.cache_key) else {
                 continue;
@@ -274,6 +288,7 @@ impl Faces {
                 image.placement.width,
                 placed.x + image.placement.left,
                 placed.y - image.placement.top,
+                columns,
             );
         }
     }
@@ -390,13 +405,22 @@ impl Typesetter {
         };
 
         let mut words_cover = Cover::new(size);
+        // How many characters the paragraphs before each one have.
+        let mut before = vec![0];
+        for line in &buffer.lines {
+            let characters = line.text().graphemes(true).count();
+            before.push(before[before.len() - 1] + characters);
+        }
         for run in buffer.layout_runs() {
             let aligned = match look.place {
                 Place::Middle => (width - run.line_w) / 2.0,
                 Place::LowerLeft { .. } => padding[0],
             };
             let origin = (margin + aligned, margin + padding[1] + run.line_y);
-            faces.ink(&run, origin, &mut words_cover);
+            let written = setting
+                .typed
+                .map(|typed| typed.saturating_sub(before[run.line_i]));
+            faces.ink(&run, origin, &mut words_cover, written);
         }
 
         let behind = match look.box_behind {
@@ -408,28 +432,18 @@ impl Typesetter {
             None => {
                 let reach = (0.06 * font_size).round() as i32;
                 let mut shadow = Cover::new(size);
-                shadow.add(&words_cover.alpha, size.width, 0, reach / 2);
+                let all = i32::MIN..i32::MAX;
+                shadow.add(&words_cover.alpha, size.width, 0, reach / 2, all);
                 shadow.blur(reach as usize);
                 (shadow, [0, 0, 0], 0.75)
             }
         };
         let rgba = blend((&words_cover, look.colour), behind);
-        let lines = lines(&buffer, &look.place, width, padding, margin);
-        let behind = look.box_behind.map(|[r, g, b, a]| {
-            let opacity = f32::from(a) / 255.0;
-            let colour = [r, g, b].map(|v| f32::from(v) / 255.0 * opacity);
-            (
-                [margin, margin, width, height],
-                [colour[0], colour[1], colour[2], opacity],
-            )
-        });
         Some(TextLayer {
             left: (left - margin) as i32,
             top: (top - margin) as i32,
             size,
             rgba,
-            lines,
-            behind,
         })
     }
 
@@ -454,65 +468,6 @@ impl Typesetter {
     }
 }
 
-/// Where the characters of each laid out line lie in the layer.
-fn lines(buffer: &Buffer, place: &Place, width: f32, padding: [f32; 2], margin: f32) -> Vec<Line> {
-    // Characters of the paragraphs before each one.
-    let mut before = vec![0];
-    for line in &buffer.lines {
-        let characters = line.text().graphemes(true).count();
-        before.push(before[before.len() - 1] + characters);
-    }
-    buffer
-        .layout_runs()
-        .map(|run| {
-            let aligned = match place {
-                Place::Middle => (width - run.line_w) / 2.0,
-                Place::LowerLeft { .. } => padding[0],
-            };
-            let starts: Vec<usize> = run.text.grapheme_indices(true).map(|(at, _)| at).collect();
-            // The character a byte of the paragraph belongs to.
-            let character = |byte| starts.partition_point(|&start| start <= byte).max(1) - 1;
-            let from = run.glyphs.iter().map(|g| character(g.start)).min();
-            let to = run.glyphs.iter().map(|g| character(g.end - 1) + 1).max();
-            let (from, to) = (from.unwrap_or(0), to.unwrap_or(0));
-            let start = if run.rtl { f32::MAX } else { f32::MIN };
-            let mut ends = vec![start; to - from];
-            for glyph in run.glyphs {
-                // A ligature is several characters in one shape, each with its share.
-                let first = character(glyph.start);
-                let count = character(glyph.end - 1) + 1 - first;
-                for i in 0..count {
-                    let share = glyph.w / count as f32;
-                    let end = &mut ends[first - from + i];
-                    *end = if run.rtl {
-                        end.min(glyph.x + glyph.w - share * (i + 1) as f32)
-                    } else {
-                        end.max(glyph.x + share * (i + 1) as f32)
-                    };
-                }
-            }
-            // With each character the line is written at least as far as before.
-            let mut reached = if run.rtl { f32::MAX } else { f32::MIN };
-            for end in &mut ends {
-                reached = if run.rtl {
-                    reached.min(*end)
-                } else {
-                    reached.max(*end)
-                };
-                *end = margin + aligned + reached;
-            }
-            let top = margin + padding[1] + run.line_top;
-            Line {
-                top,
-                bottom: top + run.line_height,
-                first: before[run.line_i] + from,
-                ends,
-                rtl: run.rtl,
-            }
-        })
-        .collect()
-}
-
 /// How much of each pixel something covers.
 struct Cover {
     width: usize,
@@ -530,8 +485,9 @@ impl Cover {
         }
     }
 
-    /// Lays another cover of `width` over this one, its corner at `left`, `top`.
-    fn add(&mut self, other: &[u8], width: u32, left: i32, top: i32) {
+    /// Lays another cover of `width` over this one, its corner at `left`, `top`, as far as
+    /// it lies in `columns` of this one.
+    fn add(&mut self, other: &[u8], width: u32, left: i32, top: i32, columns: Range<i32>) {
         for (row, line) in other.chunks(width.max(1) as usize).enumerate() {
             let y = top + row as i32;
             if y < 0 || y as usize >= self.height {
@@ -539,7 +495,7 @@ impl Cover {
             }
             for (column, &value) in line.iter().enumerate() {
                 let x = left + column as i32;
-                if x >= 0 && (x as usize) < self.width {
+                if x >= 0 && (x as usize) < self.width && columns.contains(&x) {
                     let under = &mut self.alpha[y as usize * self.width + x as usize];
                     let gap = u32::from(255 - value) * u32::from(255 - *under);
                     *under = 255 - ((gap + 127) / 255) as u8;

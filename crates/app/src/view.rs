@@ -400,7 +400,7 @@ impl MainView {
     fn preview_held(&mut self) {
         let text = self
             .selected_text()
-            .map(|text| (text.start..text.end(), text.appeared()));
+            .map(|text| (text.start + text.appeared()..text.end(), Duration::ZERO));
         let overlay = self.selected_overlay().map(|overlay| {
             let fade = overlay.settings.fade_in;
             let half = overlay.settings.length / 2;

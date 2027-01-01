@@ -4,14 +4,6 @@ struct Over {
     // Position and size as fractions of the film picture.
     rect: vec4f,
     opacity: f32,
-    // Text being written, as fractions of the layer: it is there above `top`, and above
-    // `bottom` on one side of `cut`. Elsewhere there is only the box behind it.
-    top: f32,
-    bottom: f32,
-    cut: f32,
-    behind: vec4f,
-    behind_colour: vec4f,
-    from_right: u32,
 }
 
 @group(0) @binding(0) var<uniform> over: Over;
@@ -32,12 +24,5 @@ fn corner(@builtin(vertex_index) index: u32) -> Corner {
 
 @fragment
 fn colour(in: Corner) -> @location(0) vec4f {
-    var here = textureSample(picture, samp, in.uv);
-    let on_side = (in.uv.x < over.cut) != (over.from_right != 0u);
-    if in.uv.y >= over.top && !(in.uv.y < over.bottom && on_side) {
-        let at = in.uv - over.behind.xy;
-        let inside = all(at >= vec2f(0.0)) && all(at < over.behind.zw);
-        here = select(vec4f(0.0), over.behind_colour, inside);
-    }
-    return here * over.opacity;
+    return textureSample(picture, samp, in.uv) * over.opacity;
 }

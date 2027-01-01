@@ -142,15 +142,7 @@ pub struct Renderer {
 struct Over {
     rect: [f32; 4],
     opacity: f32,
-    /// The layer is written down to `top` of its height, and on to `bottom` as far as
-    /// `cut` of its width: left of it, or with `from_right` right of it. What is not yet
-    /// written shows `behind_colour` within `behind`, and nothing elsewhere.
-    top: f32,
-    bottom: f32,
-    cut: f32,
-    behind: [f32; 4],
-    behind_colour: [f32; 4],
-    from_right: u32,
+    /// The size of the whole is a multiple of 16 bytes.
     pad: [u32; 3],
 }
 
@@ -634,8 +626,6 @@ impl Gpu {
         // About its middle, and from below.
         let grown = (animated.scale - 1.0) / 2.0;
         let below = animated.below * width.min(height);
-        let written = written(text, animated.typed);
-        let (behind, behind_colour) = text.behind.unwrap_or_default();
         let uniform = Over {
             rect: [
                 (text.left as f32 - grown * own_width) / width,
@@ -644,17 +634,6 @@ impl Gpu {
                 own_height * animated.scale / height,
             ],
             opacity: opacity * animated.opacity,
-            top: written.top / own_height,
-            bottom: written.bottom / own_height,
-            cut: written.cut / own_width,
-            behind: [
-                behind[0] / own_width,
-                behind[1] / own_height,
-                behind[2] / own_width,
-                behind[3] / own_height,
-            ],
-            behind_colour,
-            from_right: written.from_right.into(),
             pad: [0; 3],
         };
         let uniform = gpu.uniform(bytemuck::bytes_of(&uniform));
@@ -727,54 +706,6 @@ impl Gpu {
             size,
         );
         texture.create_view(&Default::default())
-    }
-}
-
-/// How far a layer is written: everything above `top`, and down to `bottom` on one side
-/// of `cut`, in the layer's pixels.
-struct Written {
-    top: f32,
-    bottom: f32,
-    cut: f32,
-    from_right: bool,
-}
-
-/// How far `layer` is written with its first `typed` characters.
-fn written(layer: &TextLayer, typed: Option<usize>) -> Written {
-    let whole = Written {
-        top: f32::MAX,
-        bottom: f32::MAX,
-        cut: 0.0,
-        from_right: false,
-    };
-    let Some(typed) = typed else {
-        return whole;
-    };
-    // The first line that is not finished.
-    let Some((index, line)) = layer
-        .lines
-        .iter()
-        .enumerate()
-        .find(|(_, line)| typed < line.first + line.ends.len())
-    else {
-        return whole;
-    };
-    let count = typed.saturating_sub(line.first);
-    let cut = match count.checked_sub(1) {
-        Some(last) => line.ends[last],
-        None if line.rtl => f32::MAX,
-        None => f32::MIN,
-    };
-    Written {
-        // The first and last lines reach to the edges, with what sticks out of them.
-        top: if index == 0 { 0.0 } else { line.top },
-        bottom: if index + 1 == layer.lines.len() {
-            f32::MAX
-        } else {
-            line.bottom
-        },
-        cut,
-        from_right: line.rtl,
     }
 }
 

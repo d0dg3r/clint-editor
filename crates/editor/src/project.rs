@@ -182,6 +182,7 @@ impl TitleCard {
             scale: 1.0,
             colours: self.colours,
             font: self.font,
+            typed: None,
         }
     }
 

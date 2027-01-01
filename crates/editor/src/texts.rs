@@ -72,6 +72,7 @@ impl Text {
             scale: self.scale,
             colours: self.colours,
             font: self.font,
+            typed: None,
         }
     }
 
@@ -160,9 +161,9 @@ impl PlacedText {
     /// How long after its start it is seen whole: faded in, and done with its animation.
     pub fn appeared(&self) -> Duration {
         let text = &self.text;
-        let animated = text
-            .animation
-            .appearing(characters(&text.words), text.length);
+        let animated =
+            text.animation
+                .appearing(characters(&text.words), text.length, text.fade_out);
         text.fade_in.min(text.length / 2).max(animated)
     }
 
@@ -170,7 +171,9 @@ impl PlacedText {
     pub(crate) fn animated_at(&self, time: Duration) -> Animated {
         let into = time.saturating_sub(self.start);
         let characters = characters(&self.text.words);
-        self.text.animation.at(characters, into, self.text.length)
+        self.text
+            .animation
+            .at(characters, into, self.text.length, self.text.fade_out)
     }
 
     /// How opaque it is at a film time, from 0 to 1. 0 outside of it.

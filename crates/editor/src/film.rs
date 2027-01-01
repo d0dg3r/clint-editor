@@ -306,6 +306,7 @@ struct Drawn {
     scale: f32,
     colours: Colours,
     font: TextFont,
+    typed: Option<usize>,
     size: Size,
     layer: Option<TextLayer>,
 }
@@ -318,6 +319,7 @@ impl Drawn {
             && self.scale == setting.scale
             && self.colours == setting.colours
             && self.font == setting.font
+            && self.typed == setting.typed
             && self.size == size
     }
 
@@ -329,6 +331,7 @@ impl Drawn {
             scale: setting.scale,
             colours: setting.colours,
             font: setting.font,
+            typed: setting.typed,
             size,
             layer: renderer.text(setting, size),
         }
@@ -540,7 +543,11 @@ impl Pictures {
             if opacity <= 0.0 {
                 continue;
             }
-            let setting = text.text.setting();
+            let animated = text.animated_at(time);
+            let setting = Setting {
+                typed: animated.typed,
+                ..text.text.setting()
+            };
             if !self
                 .texts
                 .get(&text.id)
@@ -550,7 +557,7 @@ impl Pictures {
                 self.texts
                     .insert(text.id, Drawn::new(renderer, &setting, size));
             }
-            shown.push((text.id, opacity, text.animated_at(time)));
+            shown.push((text.id, opacity, animated));
         }
         self.texts
             .retain(|id, _| shown.iter().any(|(shown, ..)| shown == id));

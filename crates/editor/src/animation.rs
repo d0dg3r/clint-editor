@@ -57,10 +57,16 @@ impl Animated {
 }
 
 impl Animation {
-    /// How long a text of `characters` that is shown for `length` takes to appear. A short
-    /// text appears faster, so that it is whole for a third of its time or more.
-    pub(crate) fn appearing(self, characters: usize, length: Duration) -> Duration {
-        match self {
+    /// How long a text of `characters` that is shown for `length` and fades out over
+    /// `fade_out` takes to appear. A short text appears faster, and so does one that fades
+    /// out long, so that it stays whole and opaque for a fair part of its time.
+    pub(crate) fn appearing(
+        self,
+        characters: usize,
+        length: Duration,
+        fade_out: Duration,
+    ) -> Duration {
+        let appearing = match self {
             Animation::None => Duration::ZERO,
             Animation::Rise => RISE.min(length / 3),
             Animation::Pop => POP.min(length / 3),
@@ -68,12 +74,26 @@ impl Animation {
                 let characters = u32::try_from(characters).unwrap_or(u32::MAX);
                 KEY.saturating_mul(characters).min(length / 2)
             }
+        };
+        // Of the time before it starts to fade out, a third of all, or half of that time
+        // if it is short, is kept for the whole text.
+        let opaque = length.saturating_sub(fade_out);
+        match opaque.is_zero() {
+            // It is never opaque, however fast it appears.
+            true => appearing,
+            false => appearing.min(opaque - (length / 3).min(opaque / 2)),
         }
     }
 
-    /// The state `into` a text of `characters` that is shown for `length`.
-    pub(crate) fn at(self, characters: usize, into: Duration, length: Duration) -> Animated {
-        let appearing = self.appearing(characters, length);
+    /// The state `into` a text, see `appearing`.
+    pub(crate) fn at(
+        self,
+        characters: usize,
+        into: Duration,
+        length: Duration,
+        fade_out: Duration,
+    ) -> Animated {
+        let appearing = self.appearing(characters, length, fade_out);
         // Rise and pop leave the way they came, in reverse.
         let from_an_end = match self {
             Animation::Typewriter => into,

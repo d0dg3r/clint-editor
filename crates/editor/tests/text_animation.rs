@@ -5,8 +5,8 @@ mod common;
 
 use common::{assert_matches_reference, colour_at, ms};
 use editor::{
-    Animation, AspectRatio, Background, Colours, Edit, Editor, FrameRate, Item, Picture, Preset,
-    Size, Text, TextId, TextStyle, TitleCard,
+    Animation, AspectRatio, Background, Colours, Edit, Editor, Film, FrameRate, Item, Picture,
+    Preset, Size, Text, TextFont, TextId, TextStyle, TitleCard,
 };
 use std::collections::HashSet;
 use std::path::Path;
@@ -241,11 +241,19 @@ fn every_style_is_typed_in_its_place_and_takes_every_animation() {
         let empty = at(&mut typed, 0, PREVIEW);
         let half = at(&mut typed, 600, PREVIEW);
 
-        // Every pixel is as in the finished text, or as before the first letter.
+        // Every pixel is as in the finished text, or as before the first letter. Without a
+        // box the words cast a shadow, which lacks what the letters still to come add.
+        let boxed = match colours.background {
+            Some(Background::Without) => false,
+            Some(Background::Colour(_)) => true,
+            None => style.own_colours().1.is_some(),
+        };
+        let shade = if boxed { 0 } else { 20 };
+        let near = |a: &[u8], b: &[u8]| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= shade);
         let odd = (half.bgra.chunks(4))
             .zip(empty.bgra.chunks(4))
             .zip(settled.bgra.chunks(4))
-            .filter(|((half, empty), settled)| half != empty && half != settled)
+            .filter(|((half, empty), settled)| !near(half, empty) && !near(half, settled))
             .count();
         assert_eq!(odd, 0, "{style:?} {colours:?}");
         assert!(half.bgra != empty.bgra && half.bgra != settled.bgra);
@@ -409,4 +417,66 @@ fn a_text_of_an_older_project_has_no_animation() {
     opened.open(&project).unwrap();
 
     assert_eq!(opened.layout().texts[0].text.animation, Animation::None);
+}
+
+/// How many of the 60 pictures of a text of two seconds show it whole and opaque.
+fn whole_pictures(animated: Text) -> usize {
+    let still = Text {
+        animation: Animation::None,
+        fade_out: ms(0),
+        ..animated.clone()
+    };
+    let (mut still, _) = film(still);
+    let whole = at(&mut still, 1000, PREVIEW).bgra;
+    let (mut editor, _) = film(animated);
+    (0..60)
+        .filter(|&frame| {
+            let time = Film::frame_time(frame);
+            editor.picture_at(time, PREVIEW).unwrap().bgra == whole
+        })
+        .count()
+}
+
+#[test]
+fn a_text_stays_readable_for_a_while_when_it_also_fades_out() {
+    for animation in [Animation::Rise, Animation::Typewriter, Animation::Pop] {
+        let text = Text {
+            length: ms(2000),
+            fade_out: ms(1000),
+            ..text("A sentence of thirty-nine characters ok", animation)
+        };
+
+        let whole = whole_pictures(text);
+
+        assert!(whole >= 14, "{animation:?}: whole in {whole} of 60");
+    }
+}
+
+#[test]
+fn the_typewriter_shows_nothing_of_a_line_before_it_writes_it() {
+    // Accents of the second line reach high, some stacked on one another. It is shorter
+    // than the first, which therefore lies at the same place above both.
+    let lines = ["aon anon", "ÄÖÜ ẪỆỔẤ"];
+    let words = lines.map(|second| format!("Sommerferien\n{second}"));
+    for font in TextFont::ALL {
+        for style in [TextStyle::Plain, TextStyle::Big] {
+            let mut pictures = words.iter().map(|words| {
+                let text = Text {
+                    font,
+                    style,
+                    ..text(words, Animation::Typewriter)
+                };
+                let (mut editor, _) = film(text);
+                // The first line is just written.
+                at(&mut editor, 12 * 70 + 10, PREVIEW)
+            });
+            let (plain, accented) = (pictures.next().unwrap(), pictures.next().unwrap());
+
+            let differing = (plain.bgra.iter().zip(&accented.bgra))
+                .filter(|(a, b)| a != b)
+                .count();
+
+            assert_eq!(differing, 0, "{font:?} {style:?}");
+        }
+    }
 }

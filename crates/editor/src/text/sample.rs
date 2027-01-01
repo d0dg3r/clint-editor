@@ -40,7 +40,7 @@ impl FontSamples {
         let mut cover = Cover::new(size);
         self.0
             .faces(font)
-            .ink(&run, (margin, run.line_y), &mut cover);
+            .ink(&run, (margin, run.line_y), &mut cover, None);
         Some(FontSample {
             width: size.width,
             height,
