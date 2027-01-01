@@ -767,7 +767,7 @@ impl Project {
         for anchor in self.anchors_mut() {
             anchor.follow(&split);
         }
-        self.split_speech(shown.id, id);
+        self.split_speech(&split);
         Some(id)
     }
 
@@ -1219,14 +1219,12 @@ impl Project {
             layout.length = start + length;
             start = layout.length - transition.map_or(Duration::ZERO, |t| t.length);
         }
-        layout.texts = texts::place(&self.texts, &layout);
         layout.sounds = sounds::place(&self.sounds, &layout);
+        // Older files say that of a comment only in its texts, shown or not.
         for sound in &mut layout.sounds {
-            sound.comment |= layout
-                .texts
-                .iter()
-                .any(|text| text.from_sound == Some(sound.id));
+            sound.comment |= self.is_comment(sound.id);
         }
+        layout.texts = texts::place(&self.texts, &layout);
         layout.overlays = overlays::place(&self.overlays, &layout);
         layout
     }

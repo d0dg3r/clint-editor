@@ -61,6 +61,11 @@ impl Anchor {
         self.clip
     }
 
+    /// The point in the clip's content.
+    pub(crate) fn point(&self) -> Duration {
+        self.point
+    }
+
     /// The same point in a copy of the clip.
     pub(crate) fn in_copy(self, copy: ClipId) -> Anchor {
         Anchor { clip: copy, ..self }
@@ -85,10 +90,18 @@ impl Anchor {
             split.content.start
         };
         if starts_at >= split.at {
-            self.clip = split.second;
-            if split.from_zero {
-                self.point = self.point.saturating_sub(split.at);
-            }
+            self.hand_to_second(split);
+        }
+    }
+
+    /// Lets an anchor in the first part of a split clip belong to the second one.
+    pub(crate) fn hand_to_second(&mut self, split: &Split) {
+        if self.clip != split.first {
+            return;
+        }
+        self.clip = split.second;
+        if split.from_zero {
+            self.point = self.point.saturating_sub(split.at);
         }
     }
 }

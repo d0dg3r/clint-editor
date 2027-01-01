@@ -6,9 +6,10 @@
 use crate::media::audio::{Audio, CHANNELS, SAMPLE_RATE};
 use crate::speech_look::SpeechLook;
 use crate::text::Typesetter;
-use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text};
+use crate::{ClipId, ClipKind, EditError, Editor, SILENT, SoundId, Text, TextId};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -241,8 +242,14 @@ impl Editor {
         });
         let film = layout.aspect_ratio.size(1080);
         let mut typesetter = Typesetter::new();
+        // Only those that are shown are replaced; words that are trimmed away stay.
+        let replaced: HashSet<TextId> = old.clone().map(|placed| placed.id).collect();
         let old: Vec<SpeechLook> = old
-            .map(|placed| SpeechLook::of(&placed.text, &mut typesetter, film))
+            .map(|placed| {
+                // The fades as they were set, not as a short text cuts them.
+                let stored = self.project.text(placed.id).unwrap_or(&placed.text);
+                SpeechLook::of(stored, &mut typesetter, film)
+            })
             .collect();
         let look = self.project.speech_look.kept(&old);
 
@@ -251,14 +258,11 @@ impl Editor {
             SpeechSource::Comment(id) => {
                 let clip = self.clip_of_comment(id);
                 let start = layout.sound(id).map(|sound| sound.start);
-                self.project.delete_texts_from(id);
                 (clip, start)
             }
-            SpeechSource::Clip(id) => {
-                self.project.delete_speech_of_clip(id);
-                (Some(id), None)
-            }
+            SpeechSource::Clip(id) => (Some(id), None),
         };
+        self.project.delete_texts(&replaced);
         let Some(placed) = clip.and_then(|id| layout.clip(id)) else {
             return Ok(());
         };
@@ -286,8 +290,9 @@ impl Editor {
                         let mut text = text_of(words, length);
                         look.place(&mut text, &mut typesetter, film, None);
                         let at = start + (from - content.start);
-                        self.project
-                            .add_text_on_clip(placed.id, at, text, Some(sound));
+                        let said = (said.start + said.end) / 2;
+                        let of = (sound, said);
+                        self.project.add_speech_of_comment(placed.id, at, text, of);
                     }
                     (SpeechSource::Clip(id), _) => {
                         let mut text = text_of(words, placed.film_length(length));

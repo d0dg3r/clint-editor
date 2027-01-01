@@ -912,3 +912,169 @@ fn the_look_for_speech_is_saved_with_its_project_and_stays_with_it() {
         assert_eq!(look_of(&placed.text), look_of(&Text::default()));
     }
 }
+
+// --- Words that are trimmed away ------------------------------------------------------
+
+/// A clip of ten seconds with a word every two seconds from 0.5 s on, recognised.
+fn five_words(dir: &Path) -> (Editor, ClipId) {
+    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let (mut editor, clip) = with_clip(dir, path);
+    says(
+        dir,
+        serde_json::json!([
+            segment(&[("one", 500, 900)]),
+            segment(&[("two", 2500, 2900)]),
+            segment(&[("three", 4500, 4900)]),
+            segment(&[("four", 6500, 6900)]),
+            segment(&[("five", 8500, 8900)]),
+        ]),
+    );
+    recognise(&mut editor, clip);
+    (editor, clip)
+}
+
+fn starts(editor: &Editor) -> Vec<(String, Duration)> {
+    (editor.layout().texts.iter())
+        .map(|text| (text.text.words.clone(), text.start))
+        .collect()
+}
+
+fn at(words: &[(&str, u64)]) -> Vec<(String, Duration)> {
+    let placed = |&(word, start): &(&str, u64)| (word.to_owned(), ms(start));
+    words.iter().map(placed).collect()
+}
+
+const ALL_FIVE: [(&str, u64); 5] = [
+    ("one", 500),
+    ("two", 2500),
+    ("three", 4500),
+    ("four", 6500),
+    ("five", 8500),
+];
+
+#[test]
+fn words_that_are_trimmed_away_are_not_shown_until_they_are_trimmed_back() {
+    let dir = common::folder("clip_speech_hidden");
+    let (mut editor, clip) = five_words(&dir);
+
+    trim(&mut editor, clip, 4000, 10_000);
+    assert_eq!(
+        starts(&editor),
+        at(&[("three", 500), ("four", 2500), ("five", 4500)])
+    );
+    trim(&mut editor, clip, 0, 6000);
+    assert_eq!(
+        starts(&editor),
+        at(&[("one", 500), ("two", 2500), ("three", 4500)])
+    );
+    trim(&mut editor, clip, 0, 10_000);
+    assert_eq!(starts(&editor), at(&ALL_FIVE));
+}
+
+#[test]
+fn a_word_cut_into_is_shown_for_what_is_left_of_it() {
+    let dir = common::folder("clip_speech_cut_into");
+    let (mut editor, clip) = five_words(&dir);
+
+    // "one" lasts from 0.5 to 0.9 s.
+    trim(&mut editor, clip, 600, 10_000);
+    let one = editor.layout().texts[0].clone();
+    assert_eq!((one.start, one.text.length), (ms(0), ms(300)));
+    // Another colour does not make it shorter for good.
+    let to = Text {
+        colours: Colours {
+            text: Some([250, 220, 0]),
+            background: None,
+        },
+        ..one.text
+    };
+    editor.apply(Edit::SetText { text: one.id, to }).unwrap();
+    trim(&mut editor, clip, 0, 10_000);
+
+    let one = &editor.layout().texts[0];
+    assert_eq!((one.start, one.text.length), (ms(500), ms(400)));
+}
+
+#[test]
+fn after_a_split_the_trimmed_words_are_with_the_half_they_are_said_in() {
+    let dir = common::folder("clip_speech_split_trimmed");
+    let (mut editor, clip) = five_words(&dir);
+    trim(&mut editor, clip, 0, 5000);
+
+    editor.apply(Edit::Split { at: ms(2000) }).unwrap();
+    let second = editor.layout().clips[1].id;
+    let to = ms(10_000);
+    let edge = Edge::End;
+    editor
+        .apply(Edit::Trim {
+            clip: second,
+            edge,
+            to,
+        })
+        .unwrap();
+
+    assert_eq!(starts(&editor), at(&ALL_FIVE));
+    let texts = editor.layout().texts;
+    assert_eq!(texts[0].from_clip, Some(clip));
+    for text in &texts[1..] {
+        assert_eq!((text.clip, text.from_clip), (second, Some(second)));
+    }
+}
+
+#[test]
+fn recognising_a_trimmed_clip_again_leaves_the_words_outside_it() {
+    let dir = common::folder("clip_speech_again_trimmed");
+    let (mut editor, clip) = five_words(&dir);
+    trim(&mut editor, clip, 4000, 10_000);
+    says(&dir, serde_json::json!([segment(&[("new", 500, 900)])]));
+
+    recognise(&mut editor, clip);
+
+    assert_eq!(words(&editor), ["new"]);
+    trim(&mut editor, clip, 0, 10_000);
+    assert_eq!(words(&editor), ["one", "two", "new"]);
+}
+
+/// Two words of a comment of two seconds, from `at` in a clip of ten.
+fn comment_of_two_words(dir: &Path, at: u64) -> (Editor, ClipId, editor::SoundId) {
+    let path = video_with(dir.join("ten.mp4"), 10, "sine=frequency=500:duration=10");
+    let (mut editor, clip) = with_clip(dir, path);
+    says(
+        dir,
+        serde_json::json!([segment(&[("one", 0, 400)]), segment(&[("two", 1500, 1900)]),]),
+    );
+    spoken_comment(&mut editor, dir, at);
+    let sound = editor.layout().sounds[0].id;
+    (editor, clip, sound)
+}
+
+#[test]
+fn a_comments_words_on_trimmed_pictures_are_not_shown() {
+    let dir = common::folder("clip_speech_comment_clip_trimmed");
+    let (mut editor, clip, _) = comment_of_two_words(&dir, 2000);
+
+    trim(&mut editor, clip, 3000, 10_000);
+    assert_eq!(starts(&editor), at(&[("two", 500)]));
+    trim(&mut editor, clip, 0, 3000);
+    assert_eq!(starts(&editor), at(&[("one", 2000)]));
+    trim(&mut editor, clip, 0, 10_000);
+    assert_eq!(starts(&editor), at(&[("one", 2000), ("two", 3500)]));
+}
+
+#[test]
+fn a_comments_words_that_are_trimmed_off_the_recording_are_not_shown() {
+    let dir = common::folder("clip_speech_comment_sound_trimmed");
+    let (mut editor, _, sound) = comment_of_two_words(&dir, 2000);
+
+    let trim_sound = |editor: &mut Editor, edge, to| {
+        let to = ms(to);
+        editor.apply(Edit::TrimSound { sound, edge, to }).unwrap();
+    };
+    trim_sound(&mut editor, Edge::Start, 1000);
+    assert_eq!(starts(&editor), at(&[("two", 3500)]));
+    trim_sound(&mut editor, Edge::Start, 0);
+    trim_sound(&mut editor, Edge::End, 1000);
+    assert_eq!(starts(&editor), at(&[("one", 2000)]));
+    trim_sound(&mut editor, Edge::End, 2000);
+    assert_eq!(starts(&editor), at(&[("one", 2000), ("two", 3500)]));
+}

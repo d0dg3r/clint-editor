@@ -1,14 +1,15 @@
 //! Texts: words over the picture that belong to a point in a clip. Pure data and rules,
 //! like the rest of the project model.
 
-use crate::anchor::{Anchor, lanes, with_copies};
+use crate::anchor::{Anchor, Split, lanes, with_copies};
 use crate::animation::{Animated, Animation};
 use crate::project::{
-    ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
+    ClipId, Layout, PlacedClip, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
 use crate::speed::Speed;
 use crate::text::{Colours, Setting, TextFont, TextStyle, characters};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
 
@@ -115,6 +116,9 @@ pub(crate) struct StoredText {
     /// fields above do not.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     speech: bool,
+    /// For the words of a comment: where the middle of them lies in its recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    said_us: Option<u64>,
 }
 
 impl StoredText {
@@ -158,7 +162,39 @@ impl StoredText {
             from_sound,
             from_clip,
             speech: self.is_speech(),
+            said_us: self.said_us,
         }
+    }
+
+    /// What is seen of it: where it starts in film time, and as what. `None` without its
+    /// clip, and for words from speech that are trimmed away: they come back when the
+    /// clip or the recording is trimmed out again. A typed text is always there (ADR 0001).
+    fn shown<'a>(&self, layout: &'a Layout) -> Option<(&'a PlacedClip, Duration, Text)> {
+        let (clip, start) = self.anchor.place(layout)?;
+        let mut text = self.text.clone().within();
+        if !self.is_speech() {
+            return Some((clip, start, text));
+        }
+        let point = self.anchor.point();
+        if point >= clip.content.end {
+            return None;
+        }
+        // What of it was said before the part that is used is cut off; where that is
+        // most of it, nothing is left to read.
+        let cut = clip.film_length(clip.content.start.saturating_sub(point));
+        if !cut.is_zero() && cut >= text.length / 2 {
+            return None;
+        }
+        text.length -= cut;
+        text.fade_in = text.fade_in.min(text.length);
+        text.fade_out = text.fade_out.min(text.length);
+        let recording = self.from_sound.and_then(|sound| layout.sound(sound));
+        if let (Some(recording), Some(said)) = (recording, self.said_us)
+            && !recording.content.contains(&Duration::from_micros(said))
+        {
+            return None;
+        }
+        Some((clip, start, text))
     }
 }
 
@@ -237,13 +273,13 @@ pub(crate) fn place(texts: &[StoredText], layout: &Layout) -> Vec<PlacedText> {
     let mut placed: Vec<PlacedText> = texts
         .iter()
         .filter_map(|stored| {
-            let (clip, start) = stored.anchor.place(layout)?;
+            let (clip, start, text) = stored.shown(layout)?;
             Some(PlacedText {
                 id: stored.id,
                 clip: clip.id,
                 start,
                 lane: 0,
-                text: stored.text.clone().within(),
+                text,
                 from_sound: stored.from_sound,
                 from_clip: stored.from_clip,
                 from_speech: stored.is_speech(),
@@ -269,17 +305,19 @@ impl Project {
             from_sound: None,
             from_clip: None,
             speech: false,
+            said_us: None,
         });
         Some(id)
     }
 
-    /// A text that stays on `clip`, starting at film time `at` as far as that clip shows it.
-    pub(crate) fn add_text_on_clip(
+    /// A text of a comment's speech that stays on `clip`, starting at film time `at` as far
+    /// as that clip shows it. `said` is where its words are in the recording.
+    pub(crate) fn add_speech_of_comment(
         &mut self,
         clip: ClipId,
         at: Duration,
         text: Text,
-        from_sound: Option<SoundId>,
+        (sound, said): (SoundId, Duration),
     ) -> Option<TextId> {
         let anchor = Anchor::on_clip(&self.layout(), clip, at)?;
         let id = TextId(self.new_number());
@@ -287,9 +325,10 @@ impl Project {
             id,
             anchor,
             text: text.within(),
-            from_sound,
+            from_sound: Some(sound),
             from_clip: None,
-            speech: from_sound.is_some(),
+            speech: true,
+            said_us: Some(said.as_micros() as u64),
         });
         Some(id)
     }
@@ -304,6 +343,7 @@ impl Project {
             from_sound: None,
             from_clip: Some(clip),
             speech: true,
+            said_us: None,
         });
     }
 
@@ -329,13 +369,35 @@ impl Project {
         self.texts = texts;
     }
 
+    /// A text as it is kept, whatever is seen of it.
+    pub(crate) fn text(&self, id: TextId) -> Option<&Text> {
+        let stored = self.texts.iter().find(|text| text.id == id);
+        stored.map(|stored| &stored.text)
+    }
+
     fn text_mut(&mut self, id: TextId) -> Option<&mut StoredText> {
         self.texts.iter_mut().find(|text| text.id == id)
     }
 
     /// `None` if there is no such text.
     pub(crate) fn set_text(&mut self, id: TextId, to: Text) -> Option<()> {
-        self.text_mut(id)?.text = to.within();
+        // What is shown of words that are cut into is shorter than what is kept. Handed
+        // back unchanged, that must not make them shorter for good.
+        let shown = self.layout().text(id).map(|placed| placed.text.clone());
+        let stored = self.text_mut(id)?;
+        let mut to = to;
+        if let Some(shown) = shown
+            && to.length == shown.length
+        {
+            to.length = stored.text.length;
+            if to.fade_in == shown.fade_in {
+                to.fade_in = stored.text.fade_in;
+            }
+            if to.fade_out == shown.fade_out {
+                to.fade_out = stored.text.fade_out;
+            }
+        }
+        stored.text = to.within();
         Some(())
     }
 
@@ -363,11 +425,15 @@ impl Project {
         }
     }
 
-    /// After a split, the words that went to the second part are of its speech.
-    pub(crate) fn split_speech(&mut self, first: ClipId, second: ClipId) {
+    /// After a split, the words that went to the second part are of its speech. Words that
+    /// are trimmed away behind the part that is used are said in the second part too.
+    pub(crate) fn split_speech(&mut self, split: &Split) {
         for text in &mut self.texts {
-            if text.from_clip == Some(first) && text.anchor.clip() == second {
-                text.from_clip = Some(second);
+            if text.is_speech() && text.anchor.point() >= split.content.end {
+                text.anchor.hand_to_second(split);
+            }
+            if text.from_clip == Some(split.first) && text.anchor.clip() == split.second {
+                text.from_clip = Some(split.second);
             }
         }
     }
@@ -383,13 +449,7 @@ impl Project {
         }
     }
 
-    /// Takes away every text that came from this clip's speech, wherever it was moved.
-    pub(crate) fn delete_speech_of_clip(&mut self, clip: ClipId) {
-        self.texts.retain(|text| text.from_clip != Some(clip));
-    }
-
-    /// Takes away every text that came from this comment sound.
-    pub(crate) fn delete_texts_from(&mut self, sound: SoundId) {
-        self.texts.retain(|text| text.from_sound != Some(sound));
+    pub(crate) fn delete_texts(&mut self, ids: &HashSet<TextId>) {
+        self.texts.retain(|text| !ids.contains(&text.id));
     }
 }
