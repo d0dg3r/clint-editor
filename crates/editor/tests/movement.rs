@@ -31,9 +31,9 @@ fn film_of(test: &str, name: &str, pixel: impl Fn(u32, u32) -> [u8; 3]) -> (Edit
 
 /// Green with a red frame of a twentieth of each side.
 fn framed(x: u32, y: u32) -> [u8; 3] {
-    match x < 96 || x >= 1824 || y < 54 || y >= 1026 {
-        true => RED,
-        false => GREEN,
+    match (96..1824).contains(&x) && (54..1026).contains(&y) {
+        true => GREEN,
+        false => RED,
     }
 }
 
