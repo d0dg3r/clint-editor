@@ -4,7 +4,7 @@
 //! person accepts it in the window.
 
 use crate::mcp_change::{self, ChangeRequest};
-use editor::{ClipKind, Edit, Editor, Layout, ShownPart};
+use editor::{Background, ClipKind, Colours, Edit, Editor, Layout, ShownPart, TextStyle};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -329,17 +329,24 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 ClipKind::Photo { source } => ("photo", Some(path_text(source)), None),
                 ClipKind::TitleCard(card) => ("title_card", None, Some(card.text.clone())),
             };
-            json!({
+            let mut listed = json!({
                 "id": clip.id.number(),
                 "kind": kind,
                 "source": source,
                 "title": title,
                 "start_ms": millis(clip.start),
                 "length_ms": millis(clip.length),
-                // What `set_shown_part` changes; a title card has none.
-                "part": clip.source().map(|_| shares(clip.shown)),
-                "rotation_degrees": clip.source().map(|_| u32::from(clip.rotation) * 90),
-            })
+            });
+            if let ClipKind::TitleCard(card) = &clip.kind {
+                listed["background"] = json!(card.background);
+                list_look(&mut listed, card.style, card.colours);
+            }
+            // What `set_shown_part` changes; a title card has none.
+            if clip.source().is_some() {
+                listed["part"] = json!(shares(clip.shown));
+                listed["rotation_degrees"] = json!(u32::from(clip.rotation) * 90);
+            }
+            listed
         }).collect::<Vec<_>>(),
         "sounds": layout.sounds.iter().map(|sound| {
             json!({
@@ -351,14 +358,16 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             })
         }).collect::<Vec<_>>(),
         "texts": layout.texts.iter().map(|text| {
-            json!({
+            let mut listed = json!({
                 "id": text.id.number(),
                 "clip": text.clip.number(),
                 "words": text.text.words,
                 "start_ms": millis(text.start),
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
-            })
+            });
+            list_look(&mut listed, text.text.style, text.text.colours);
+            listed
         }).collect::<Vec<_>>(),
         "overlays": layout.overlays.iter().map(|overlay| {
             json!({
@@ -390,6 +399,18 @@ fn shares(part: ShownPart) -> [f64; 4] {
 
 fn millis(time: Duration) -> u64 {
     u64::try_from(time.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// How words look, in the terms `set_text` and `set_title_card` take. A colour is null
+/// where the style's own is shown.
+fn list_look(listed: &mut serde_json::Value, style: TextStyle, colours: Colours) {
+    listed["style"] = json!(style);
+    listed["text_colour"] = json!(colours.text);
+    listed["text_background"] = match colours.background {
+        None => serde_json::Value::Null,
+        Some(Background::Without) => json!("none"),
+        Some(Background::Colour(colour)) => json!(colour),
+    };
 }
 
 fn path_text(path: &Path) -> String {
@@ -797,6 +818,38 @@ mod tests {
     }
 
     const REFERENCE: &str = "borders_black.png";
+
+    #[test]
+    fn styles_and_colours_of_texts_and_title_cards_are_listed() {
+        let mut editor = Editor::new().unwrap();
+        let card = TitleCard {
+            background: [7, 8, 9],
+            ..TitleCard::default()
+        };
+        let playhead = Duration::ZERO;
+        editor
+            .apply(Edit::InsertTitleCard { playhead, card })
+            .unwrap();
+        let mut text = editor::Text {
+            words: "Hello".into(),
+            ..Default::default()
+        };
+        text.colours.text = Some([1, 2, 3]);
+        text.colours.background = Some(editor::Background::Without);
+        editor.apply(Edit::AddText { at: playhead, text }).unwrap();
+
+        let listed = snapshot(&editor.layout(), playhead);
+
+        let shown = &listed["texts"][0];
+        assert_eq!(shown["style"], "plain");
+        assert_eq!(shown["text_colour"], json!([1, 2, 3]));
+        assert_eq!(shown["text_background"], "none");
+        let card = &listed["clips"][0];
+        assert_eq!(card["style"], "plain");
+        assert_eq!(card["background"], json!([7, 8, 9]));
+        assert!(card["text_colour"].is_null());
+        assert!(card["text_background"].is_null());
+    }
 
     #[test]
     fn overlays_and_transitions_are_listed() {

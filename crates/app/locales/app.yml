@@ -631,6 +631,12 @@ mcp_want_title_card:
 mcp_want_set_title_card:
   en: "Change a title card to \"%{words}\"."
   de: "Eine Titelkarte in «%{words}» ändern."
+mcp_want_colour_title_card:
+  en: "Give the title card \"%{words}\" other colours."
+  de: "Der Titelkarte «%{words}» andere Farben geben."
+mcp_want_colour_text:
+  en: "Give the text \"%{words}\" other colours."
+  de: "Dem Text «%{words}» andere Farben geben."
 mcp_want_add_text:
   en: "Add the text \"%{words}\" at %{time}."
   de: "Den Text «%{words}» bei %{time} hinzufügen."
@@ -802,6 +808,9 @@ mcp_cannot_name_user:
 mcp_change_missing:
   en: "Missing %{name}."
   de: "%{name} fehlt."
+mcp_unknown_background:
+  en: A text background is a colour or `none`.
+  de: Ein Texthintergrund ist eine Farbe oder `none`.
 mcp_unknown_style:
   en: That text style is not offered.
   de: Dieser Textstil wird nicht angeboten.
@@ -904,6 +913,36 @@ play_keys:
 pause_keys:
   en: Pause (Space)
   de: Pause (Leertaste)
+text_colour:
+  en: Text colour
+  de: Textfarbe
+text_background:
+  en: Text background
+  de: Texthintergrund
+other_colour:
+  en: Other colour
+  de: Andere Farbe
+hue:
+  en: Hue
+  de: Farbton
+colour_none:
+  en: None
+  de: Keine
+colour_white:
+  en: White
+  de: Weiß
+colour_sun:
+  en: Yellow
+  de: Gelb
+colour_coral:
+  en: Red
+  de: Rot
+colour_sky:
+  en: Light blue
+  de: Hellblau
+colour_lime:
+  en: Light green
+  de: Hellgrün
 colour_teal:
   en: Teal
   de: Petrol

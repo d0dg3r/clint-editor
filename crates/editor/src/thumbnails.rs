@@ -35,6 +35,7 @@ impl Thumbnails {
             style: card.style,
             position: None,
             scale: 1.0,
+            colours: card.colours,
         };
         let words = self.renderer.text(&setting, size);
         let picture = ClipPicture {

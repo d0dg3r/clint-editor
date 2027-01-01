@@ -64,7 +64,7 @@ pub use saver::{SaveState, SaveStatus};
 pub use shown_part::ShownPart;
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
-pub use text::TextStyle;
+pub use text::{Background, Colours, TextStyle};
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};
@@ -123,11 +123,11 @@ pub enum Edit {
     /// Puts a title card behind the clip shown at the playhead, at the end if there is
     /// none. It is shown for three seconds.
     InsertTitleCard { playhead: Duration, card: TitleCard },
-    /// Gives a title card other words, another style or background.
+    /// Gives a title card other words, another style, background or colours.
     SetTitleCard { clip: ClipId, card: TitleCard },
     /// Writes a text over the picture from a film time on. It belongs to the clip there.
     AddText { at: Duration, text: Text },
-    /// Gives a text other words, another look, place or length.
+    /// Gives a text other words, another look or colours, place or length.
     SetText { text: TextId, to: Text },
     /// Lets a text start at another film time. It belongs to the clip there afterwards.
     MoveText { text: TextId, to: Duration },
