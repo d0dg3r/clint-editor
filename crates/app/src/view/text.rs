@@ -237,6 +237,10 @@ impl MainView {
                 body: styles.into_any_element(),
             },
             Section {
+                title: t!("font").into_owned(),
+                body: self.font_choice(text.font, cx),
+            },
+            Section {
                 title: t!("text_colour").into_owned(),
                 body: self.colour_choice(Part::Words, cx),
             },

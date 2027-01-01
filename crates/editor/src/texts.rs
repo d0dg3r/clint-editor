@@ -5,7 +5,7 @@ use crate::anchor::{Anchor, lanes, with_copies};
 use crate::project::{
     ClipId, Layout, Project, SHOWN_LENGTH, SoundId, TextId, microsecond, microseconds,
 };
-use crate::text::{Colours, Setting, TextStyle};
+use crate::text::{Colours, Setting, TextFont, TextStyle};
 use serde::{Deserialize, Serialize};
 use std::ops::{Range, RangeInclusive};
 use std::time::Duration;
@@ -24,6 +24,7 @@ pub struct Text {
     pub words: String,
     pub style: TextStyle,
     pub colours: Colours,
+    pub font: TextFont,
     /// Where the middle of the text lies, as fractions of the picture's width and height.
     /// `None` for the place the style gives it.
     pub position: Option<[f32; 2]>,
@@ -47,6 +48,7 @@ impl Default for Text {
             words: String::new(),
             style: TextStyle::default(),
             colours: Colours::default(),
+            font: TextFont::default(),
             position: None,
             scale: 1.0,
             length: LENGTH,
@@ -65,6 +67,7 @@ impl Text {
             position: self.position,
             scale: self.scale,
             colours: self.colours,
+            font: self.font,
         }
     }
 

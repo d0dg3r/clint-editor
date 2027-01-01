@@ -7,6 +7,7 @@ mod close;
 mod colours;
 mod crash;
 mod edit_menu;
+mod fonts;
 mod framing;
 mod handles;
 pub mod keys;
@@ -110,6 +111,7 @@ pub struct MainView {
     look: look::LookPanel,
     title_card: title_card::TitleCardControls,
     colours: colours::ColourControls,
+    fonts: fonts::FontControls,
     texts: text::TextControls,
     overlays: overlay::OverlayControls,
     handles: handles::Handles,
@@ -296,6 +298,7 @@ impl MainView {
             look,
             title_card: title_card::TitleCardControls::new(window, cx),
             colours: colours::ColourControls::new(window, cx),
+            fonts: Default::default(),
             texts: text::TextControls::new(window, cx),
             overlays: overlay::OverlayControls::new(window, cx),
             handles: handles::Handles::default(),

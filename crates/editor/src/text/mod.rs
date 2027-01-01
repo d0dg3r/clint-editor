@@ -5,11 +5,17 @@
 //! Rust, so a film looks the same everywhere. All sizes are relative to the film's picture.
 
 use crate::render::Size;
+
+mod font;
+mod sample;
 use cosmic_text::{
-    Attrs, Buffer, Family, FontSystem, Metrics, Shaping, SwashCache, SwashContent, Weight, Wrap,
-    fontdb,
+    Attrs, Buffer, Family, FontSystem, LayoutRun, Metrics, Shaping, SwashCache, SwashContent,
+    Weight, Wrap, fontdb,
 };
+pub use font::TextFont;
+pub use sample::{FontSample, FontSamples};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// How a text looks.
@@ -77,6 +83,7 @@ pub(crate) struct Setting<'a> {
     /// The size as a multiple of the style's.
     pub scale: f32,
     pub colours: Colours,
+    pub font: TextFont,
 }
 
 struct Arranged {
@@ -187,32 +194,71 @@ fn look(style: TextStyle) -> Look {
     }
 }
 
-const FAMILY: &str = "Noto Sans";
-
-/// The fonts that come with the app, see `fonts/OFL.txt`. Armenian and Georgian letters are
-/// in files of their own and are found there.
-const FONTS: [&[u8]; 3] = [
+/// The fonts of `TextFont::Neutral`, see `fonts/OFL.txt`. Armenian and Georgian letters are
+/// in files of their own and are found there. Every other font has these behind it, for
+/// the letters it does not have.
+const NEUTRAL: [&[u8]; 3] = [
     include_bytes!("../../fonts/NotoSans-SemiBold.ttf"),
     include_bytes!("../../fonts/NotoSansArmenian-SemiBold.ttf"),
     include_bytes!("../../fonts/NotoSansGeorgian-SemiBold.ttf"),
 ];
 
-pub(crate) struct Typesetter {
+/// What one font is set with. Each has its own, so that no letter is looked for in another
+/// chosen font.
+struct Faces {
     fonts: FontSystem,
     glyphs: SwashCache,
 }
 
-impl Typesetter {
-    pub(crate) fn new() -> Typesetter {
+impl Faces {
+    fn new(font: TextFont) -> Faces {
         let mut database = fontdb::Database::new();
-        for font in FONTS {
-            database.load_font_source(fontdb::Source::Binary(Arc::new(font)));
+        for file in NEUTRAL.into_iter().chain(font.face().file) {
+            database.load_font_source(fontdb::Source::Binary(Arc::new(file)));
         }
-        Typesetter {
+        Faces {
             // A fixed language: the system's would choose other shapes for some letters.
             fonts: FontSystem::new_with_locale_and_db("en-US".into(), database),
             glyphs: SwashCache::new(),
         }
+    }
+}
+
+impl Faces {
+    /// Adds how much the letters of a line cover, its left end on the baseline at `origin`.
+    fn ink(&mut self, run: &LayoutRun<'_>, origin: (f32, f32), cover: &mut Cover) {
+        for glyph in run.glyphs {
+            let placed = glyph.physical(origin, 1.0);
+            let Some(image) = self.glyphs.get_image(&mut self.fonts, placed.cache_key) else {
+                continue;
+            };
+            // The fonts shipped have no coloured glyphs.
+            if image.content != SwashContent::Mask {
+                continue;
+            }
+            cover.add(
+                &image.data,
+                image.placement.width,
+                placed.x + image.placement.left,
+                placed.y - image.placement.top,
+            );
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Typesetter {
+    /// Made when a font is first used.
+    faces: HashMap<TextFont, Faces>,
+}
+
+impl Typesetter {
+    pub(crate) fn new() -> Typesetter {
+        Typesetter::default()
+    }
+
+    fn faces(&mut self, font: TextFont) -> &mut Faces {
+        self.faces.entry(font).or_insert_with(|| Faces::new(font))
     }
 
     /// Where on a picture of the size `film` the words or their box lie.
@@ -223,11 +269,12 @@ impl Typesetter {
         let words = setting.words.replace("\r\n", "\n").replace('\t', "    ");
         let look = look(setting.style).coloured(setting.colours);
         let (film_width, film_height) = (film.width as f32, film.height as f32);
-        let mut font_size = look.size * setting.scale * film_width.min(film_height);
+        let size = look.size * setting.font.face().size;
+        let mut font_size = size * setting.scale * film_width.min(film_height);
         let (buffer, block, padding) = loop {
             let padding = look.padding.map(|em| (em * font_size).round());
             let widest = (look.width * film_width - 2.0 * padding[0]).max(1.0);
-            let buffer = self.lay_out(&words, font_size, look.line_height, widest);
+            let buffer = self.lay_out(setting.font, &words, font_size, look.line_height, widest);
             let mut block = [0.0_f32, 0.0];
             for run in buffer.layout_runs() {
                 block[0] = block[0].max(run.line_w);
@@ -301,6 +348,7 @@ impl Typesetter {
             width,
             height,
         } = self.arrange(setting, film)?;
+        let faces = self.faces(setting.font);
         // Room around it for the shadow and for letters that reach out of their line.
         let margin = (0.3 * font_size).ceil();
         let size = Size {
@@ -315,22 +363,7 @@ impl Typesetter {
                 Place::LowerLeft { .. } => padding[0],
             };
             let origin = (margin + aligned, margin + padding[1] + run.line_y);
-            for glyph in run.glyphs {
-                let placed = glyph.physical(origin, 1.0);
-                let Some(image) = self.glyphs.get_image(&mut self.fonts, placed.cache_key) else {
-                    continue;
-                };
-                // The fonts shipped have no coloured glyphs.
-                if image.content != SwashContent::Mask {
-                    continue;
-                }
-                words_cover.add(
-                    &image.data,
-                    image.placement.width,
-                    placed.x + image.placement.left,
-                    placed.y - image.placement.top,
-                );
-            }
+            faces.ink(&run, origin, &mut words_cover);
         }
 
         let behind = match look.box_behind {
@@ -356,16 +389,23 @@ impl Typesetter {
         })
     }
 
-    fn lay_out(&mut self, words: &str, size: f32, line_height: f32, width: f32) -> Buffer {
+    fn lay_out(
+        &mut self,
+        font: TextFont,
+        words: &str,
+        size: f32,
+        line_height: f32,
+        width: f32,
+    ) -> Buffer {
         let mut buffer = Buffer::new_empty(Metrics::new(size, (line_height * size).round()));
         // A word longer than a line is broken.
         buffer.set_wrap(Wrap::WordOrGlyph);
         buffer.set_size(Some(width), None);
         let attributes = Attrs::new()
-            .family(Family::Name(FAMILY))
-            .weight(Weight::SEMIBOLD);
+            .family(Family::Name(font.face().family))
+            .weight(Weight(font.face().weight));
         buffer.set_text(words, &attributes, Shaping::Advanced, None);
-        buffer.shape_until_scroll(&mut self.fonts, false);
+        buffer.shape_until_scroll(&mut self.faces(font).fonts, false);
         buffer
     }
 }

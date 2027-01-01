@@ -43,7 +43,7 @@ ASSETS = (
         "Apache-2.0 OR MIT, and others",
         ["packaging/licenses/rust-std.txt", "packaging/licenses/Apache-2.0.txt"],
     ),
-    ("Noto Sans fonts", "OFL-1.1", ["crates/editor/fonts/OFL.txt"]),
+    ("Fonts Noto Sans, Noto Serif, Caveat, Anton, Nunito and Courier Prime", "OFL-1.1", ["crates/editor/fonts/OFL.txt"]),
 )
 
 # This crate's files have only the notice of the icons in it, so it gets the text of its license too.

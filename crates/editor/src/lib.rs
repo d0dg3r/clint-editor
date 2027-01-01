@@ -62,7 +62,7 @@ pub use run::{LastRun, begin_run, end_run, run_settled};
 pub use saver::{SaveState, SaveStatus};
 pub use sounds::{LOUDEST, Levels, PlacedSound};
 pub use speed::Speed;
-pub use text::{Background, Colours, TextStyle};
+pub use text::{Background, Colours, FontSample, FontSamples, TextFont, TextStyle};
 pub use texts::{PlacedText, TEXT_SCALE, Text};
 pub use thumbnails::Thumbnails;
 pub use transition::{TRANSITION_LENGTH, Transition, TransitionKind};

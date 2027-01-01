@@ -60,6 +60,7 @@ impl MainView {
                 style: TextStyle::Plain,
                 background: CARDS[0],
                 colours: Default::default(),
+                font: Default::default(),
             },
         };
         match self.edit(window, cx, |editor| editor.apply(edit)) {
@@ -153,6 +154,7 @@ impl MainView {
                     .into_any_element(),
             ),
             section(t!("style").into_owned(), styles.into_any_element()),
+            section(t!("font").into_owned(), self.font_choice(card.font, cx)),
             section(
                 t!("text_colour").into_owned(),
                 self.colour_choice(Part::Words, cx),

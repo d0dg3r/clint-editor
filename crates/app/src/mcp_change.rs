@@ -6,7 +6,7 @@ use crate::messages;
 use crate::transport::clock;
 use editor::{
     AspectRatio, Background, Borders, ClipId, Colours, Corner, Edge, Edit, Editor, Effect, Item,
-    Layout, Levels, OverlayId, Place, SoundId, Speed, Text, TextId, TextStyle, TitleCard,
+    Layout, Levels, OverlayId, Place, SoundId, Speed, Text, TextFont, TextId, TextStyle, TitleCard,
     Transition, TransitionKind,
 };
 use rmcp::schemars::JsonSchema;
@@ -55,6 +55,9 @@ pub struct ChangeRequest {
     pub borders: Option<String>,
     pub transition: Option<String>,
     pub style: Option<String>,
+    /// The font of a text or title card: `neutral`, `serif`, `handwriting`, `display`,
+    /// `rounded` or `typewriter`. A `style` keeps the chosen font.
+    pub font: Option<String>,
     /// Red, green, blue behind the words of a title card.
     pub background: Option<[u8; 3]>,
     /// Red, green, blue of the words of a text or title card. A `style` in the same
@@ -155,6 +158,7 @@ pub fn edit_of(
                 ..Text::default()
             };
             colour(request, &mut text.colours)?;
+            font(request, &mut text.font)?;
             Ok(Edit::AddText {
                 at: at(request)?,
                 text,
@@ -170,6 +174,7 @@ pub fn edit_of(
                 to.restyle(text_style(request.style.as_deref())?);
             }
             colour(request, &mut to.colours)?;
+            font(request, &mut to.font)?;
             if let Some(length) = request.length_ms {
                 to.length = millis(length);
             }
@@ -483,31 +488,48 @@ fn consent_of(request: &ChangeRequest, edit: &Edit, layout: &Layout, playhead: D
             .into_owned();
         }
     }
-    if let Some(sentence) = colour_consent(edit, layout) {
+    if let Some(sentence) = look_consent(edit, layout) {
         return sentence;
     }
     describe(edit, layout)
 }
 
-/// The consent for a change that gives words other colours: it says that it does.
-fn colour_consent(edit: &Edit, layout: &Layout) -> Option<String> {
+/// The consent for a change that gives words other colours or another font: it says that
+/// it does.
+fn look_consent(edit: &Edit, layout: &Layout) -> Option<String> {
     let sentence = match edit {
         Edit::SetText { text, to } => {
             let now = &layout.text(*text)?.text;
-            (now.colours != to.colours && now.words == to.words)
-                .then(|| t!("mcp_want_colour_text", words = to.words.clone()))
+            if now.words != to.words {
+                return None;
+            }
+            let words = to.words.clone();
+            match (now.font != to.font, now.colours != to.colours) {
+                (true, true) => t!("mcp_want_font_and_colour_text", words = words),
+                (true, false) => t!("mcp_want_font_text", words = words),
+                (false, true) => t!("mcp_want_colour_text", words = words),
+                (false, false) => return None,
+            }
         }
         Edit::SetTitleCard { clip, card } => {
             let editor::ClipKind::TitleCard(now) = &layout.clip(*clip)?.kind else {
                 return None;
             };
+            if now.text != card.text {
+                return None;
+            }
+            let words = card.text.clone();
             let coloured = now.colours != card.colours || now.background != card.background;
-            (coloured && now.text == card.text)
-                .then(|| t!("mcp_want_colour_title_card", words = card.text.clone()))
+            match (now.font != card.font, coloured) {
+                (true, true) => t!("mcp_want_font_and_colour_title_card", words = words),
+                (true, false) => t!("mcp_want_font_title_card", words = words),
+                (false, true) => t!("mcp_want_colour_title_card", words = words),
+                (false, false) => return None,
+            }
         }
-        _ => None,
+        _ => return None,
     };
-    sentence.map(|sentence| sentence.into_owned())
+    Some(sentence.into_owned())
 }
 
 /// The consent for moving clips: it names where they go, `to` other clips being in front of
@@ -699,7 +721,17 @@ fn title_card(request: &ChangeRequest, mut card: TitleCard) -> Result<TitleCard,
         card.background = background;
     }
     colour(request, &mut card.colours)?;
+    font(request, &mut card.font)?;
     Ok(card)
+}
+
+/// Takes over the font that the request names.
+fn font(request: &ChangeRequest, font: &mut TextFont) -> Result<(), String> {
+    if let Some(name) = &request.font {
+        *font = serde_json::from_value(name.as_str().into())
+            .map_err(|_| t!("mcp_unknown_font").into_owned())?;
+    }
+    Ok(())
 }
 
 /// Takes over the colours of the words that the request names.
@@ -984,6 +1016,60 @@ mod tests {
 
         let change = request(serde_json::json!({
             "kind": "add_text", "at_ms": 0, "words": "x", "text_background": "pink",
+        }));
+        assert!(asked(&change, &mut editor, Duration::ZERO).is_err());
+    }
+
+    #[test]
+    fn a_font_is_asked_for_on_a_text_and_on_a_title_card() {
+        let mut editor = film();
+        let layout = editor.layout();
+        let text = layout.texts[0].id.number();
+        let clip = layout.clips[0].id.number();
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": text, "font": "handwriting",
+        }));
+        let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        assert_eq!(
+            consent,
+            t!("mcp_want_font_text", words = "Hello").into_owned()
+        );
+        editor.apply(edit).unwrap();
+        assert_eq!(editor.layout().texts[0].text.font, TextFont::Handwriting);
+
+        let change = request(serde_json::json!({
+            "kind": "set_text", "text": text, "font": "serif", "text_colour": [1, 2, 3],
+        }));
+        let (_, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        assert_eq!(
+            consent,
+            t!("mcp_want_font_and_colour_text", words = "Hello").into_owned()
+        );
+
+        let change = request(serde_json::json!({
+            "kind": "set_title_card", "clip": clip, "font": "typewriter",
+        }));
+        let (edit, consent) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        assert_eq!(
+            consent,
+            t!("mcp_want_font_title_card", words = "").into_owned()
+        );
+        let Edit::SetTitleCard { card, .. } = edit else {
+            panic!("not a change of the card");
+        };
+        assert_eq!(card.font, TextFont::Typewriter);
+
+        let change = request(serde_json::json!({
+            "kind": "add_text", "at_ms": 0, "words": "x", "font": "rounded",
+        }));
+        let (edit, _) = asked(&change, &mut editor, Duration::ZERO).unwrap();
+        let Edit::AddText { text, .. } = edit else {
+            panic!("not a new text");
+        };
+        assert_eq!(text.font, TextFont::Rounded);
+
+        let change = request(serde_json::json!({
+            "kind": "add_text", "at_ms": 0, "words": "x", "font": "comic",
         }));
         assert!(asked(&change, &mut editor, Duration::ZERO).is_err());
     }

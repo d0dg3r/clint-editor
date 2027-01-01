@@ -895,6 +895,42 @@ play_keys:
 pause_keys:
   en: Pause (Space)
   de: Pause (Leertaste)
+font:
+  en: Font
+  de: Schrift
+font_neutral:
+  en: Neutral
+  de: Neutral
+font_serif:
+  en: Serif
+  de: Serife
+font_handwriting:
+  en: Handwriting
+  de: Handschrift
+font_display:
+  en: Poster
+  de: Plakat
+font_rounded:
+  en: Rounded
+  de: Rund
+font_typewriter:
+  en: Typewriter
+  de: Schreibmaschine
+mcp_want_font_title_card:
+  en: "Give the title card \"%{words}\" another font."
+  de: "Der Titelkarte «%{words}» eine andere Schrift geben."
+mcp_want_font_text:
+  en: "Give the text \"%{words}\" another font."
+  de: "Dem Text «%{words}» eine andere Schrift geben."
+mcp_want_font_and_colour_title_card:
+  en: "Give the title card \"%{words}\" another font and other colours."
+  de: "Der Titelkarte «%{words}» eine andere Schrift und andere Farben geben."
+mcp_want_font_and_colour_text:
+  en: "Give the text \"%{words}\" another font and other colours."
+  de: "Dem Text «%{words}» eine andere Schrift und andere Farben geben."
+mcp_unknown_font:
+  en: That font is not offered.
+  de: Diese Schrift wird nicht angeboten.
 text_colour:
   en: Text colour
   de: Textfarbe

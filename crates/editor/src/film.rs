@@ -11,7 +11,7 @@ use crate::media::video::Video;
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
 use crate::render::{ClipPicture, Laid, Picture, Renderer, Size, Source};
-use crate::text::{Colours, Setting, TextLayer, TextStyle};
+use crate::text::{Colours, Setting, TextFont, TextLayer, TextStyle};
 use crate::{Levels, PictureError, SoundMix};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -249,6 +249,7 @@ struct Drawn {
     position: Option<[f32; 2]>,
     scale: f32,
     colours: Colours,
+    font: TextFont,
     size: Size,
     layer: Option<TextLayer>,
 }
@@ -260,6 +261,7 @@ impl Drawn {
             && self.position == setting.position
             && self.scale == setting.scale
             && self.colours == setting.colours
+            && self.font == setting.font
             && self.size == size
     }
 
@@ -270,6 +272,7 @@ impl Drawn {
             position: setting.position,
             scale: setting.scale,
             colours: setting.colours,
+            font: setting.font,
             size,
             layer: renderer.text(setting, size),
         }
@@ -460,6 +463,7 @@ impl Pictures {
             position: None,
             scale: 1.0,
             colours: card.colours,
+            font: card.font,
         };
         let size = self.size;
         if !self

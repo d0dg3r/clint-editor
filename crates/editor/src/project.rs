@@ -6,7 +6,7 @@ use crate::look::Look;
 use crate::overlays::{self, PlacedOverlay, StoredOverlay};
 use crate::sounds::{self, Levels, PlacedSound, Sound};
 use crate::speed::Speed;
-use crate::text::{Colours, TextStyle};
+use crate::text::{Colours, TextFont, TextStyle};
 use crate::texts::{self, PlacedText, StoredText};
 use crate::transition::{TRANSITION_LENGTH, Transition, TransitionKind};
 use crate::{AspectRatio, Borders, EditError, FrameRate, Size};
@@ -161,6 +161,8 @@ pub struct TitleCard {
     /// Of the words, and of a box behind them.
     #[serde(default)]
     pub colours: Colours,
+    #[serde(default)]
+    pub font: TextFont,
 }
 
 impl TitleCard {

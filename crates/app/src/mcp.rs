@@ -4,7 +4,7 @@
 //! person accepts it in the window.
 
 use crate::mcp_change::{self, ChangeRequest};
-use editor::{Background, ClipKind, Colours, Edit, Editor, Layout, TextStyle};
+use editor::{Background, ClipKind, Colours, Edit, Editor, Layout, TextFont, TextStyle};
 use rmcp::{
     ErrorData, ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
@@ -339,7 +339,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             });
             if let ClipKind::TitleCard(card) = &clip.kind {
                 listed["background"] = json!(card.background);
-                list_look(&mut listed, card.style, card.colours);
+                list_look(&mut listed, card.style, card.colours, card.font);
             }
             listed
         }).collect::<Vec<_>>(),
@@ -361,7 +361,7 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
                 "length_ms": millis(text.text.length),
                 "from_sound": text.from_sound.map(|sound| sound.number()),
             });
-            list_look(&mut listed, text.text.style, text.text.colours);
+            list_look(&mut listed, text.text.style, text.text.colours, text.text.font);
             listed
         }).collect::<Vec<_>>(),
         "overlays": layout.overlays.iter().map(|overlay| {
@@ -392,8 +392,9 @@ fn millis(time: Duration) -> u64 {
 
 /// How words look, in the terms `set_text` and `set_title_card` take. A colour is null
 /// where the style's own is shown.
-fn list_look(listed: &mut serde_json::Value, style: TextStyle, colours: Colours) {
+fn list_look(listed: &mut serde_json::Value, style: TextStyle, colours: Colours, font: TextFont) {
     listed["style"] = json!(style);
+    listed["font"] = json!(font);
     listed["text_colour"] = json!(colours.text);
     listed["text_background"] = match colours.background {
         None => serde_json::Value::Null,
@@ -802,6 +803,8 @@ mod tests {
         assert_eq!(card["background"], json!([7, 8, 9]));
         assert!(card["text_colour"].is_null());
         assert!(card["text_background"].is_null());
+        assert_eq!(shown["font"], "neutral");
+        assert_eq!(card["font"], "neutral");
     }
 
     #[test]
