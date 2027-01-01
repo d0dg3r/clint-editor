@@ -227,6 +227,11 @@ impl Editor {
         let (_, content) = (self.used_part(heard.of))
             .filter(|(source, _)| same_project && *source == heard.source)
             .ok_or(EditError::Gone)?;
+        let used = |word: &&Word| content.contains(&((word.from + word.to) / 2));
+        // Trimmed away as a whole meanwhile: the texts there are stay.
+        if !heard.stretches.is_empty() && !heard.stretches.iter().flatten().any(|w| used(&w)) {
+            return Err(EditError::Gone);
+        }
         let layout = self.layout();
         let old = layout.texts.iter().filter(|text| match heard.of {
             SpeechSource::Comment(id) => text.from_sound == Some(id),
@@ -259,11 +264,8 @@ impl Editor {
             ..look.clone()
         };
         for stretch in &heard.stretches {
-            let used: Vec<Word> = (stretch.iter())
-                .filter(|word| content.contains(&((word.from + word.to) / 2)))
-                .cloned()
-                .collect();
-            let pieces = divide(used, |words| {
+            let said: Vec<Word> = stretch.iter().filter(used).cloned().collect();
+            let pieces = divide(said, |words| {
                 let text = text_of(words.to_owned(), Duration::ZERO);
                 typesetter.lines(&text.setting(), film) <= 2
             });

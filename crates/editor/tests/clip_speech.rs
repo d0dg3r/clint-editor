@@ -574,6 +574,13 @@ fn a_job_listens_apart_from_the_editor_and_writes_into_the_film_as_it_is_then() 
     assert_eq!(words(&editor), ["two"]);
     assert_eq!(editor.layout().texts[0].start, ms(2000));
 
+    // Nothing of what was heard is left in the used part: the texts stay.
+    trim(&mut editor, clip, 2000, 3500);
+    let before = editor.layout();
+    let none = editor.apply(Edit::WriteSpeech(Box::new(heard.clone())));
+    assert_eq!(none, Err(editor::EditError::Gone));
+    assert_eq!(editor.layout(), before);
+
     editor.apply(Edit::Delete(vec![Item::Clip(clip)])).unwrap();
     let late = editor.apply(Edit::WriteSpeech(Box::new(heard)));
     assert_eq!(late, Err(editor::EditError::Gone));
