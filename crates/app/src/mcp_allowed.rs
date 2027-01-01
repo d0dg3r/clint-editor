@@ -83,6 +83,15 @@ pub fn right_kind(request: &ChangeRequest, layout: &Layout) -> Result<(), String
         "set_levels" if !matches!(request.item.as_deref(), Some("clip" | "sound")) => {
             refused(t!("mcp_levels_of"))
         }
+        // Only music gives way to speech.
+        "set_levels"
+            if request.quieter_during_speech.is_some()
+                && (request.item.as_deref() == Some("clip")
+                    || (layout.sounds.iter())
+                        .any(|sound| Some(sound.id.number()) == request.id && sound.comment)) =>
+        {
+            refused(t!("mcp_quieter_only_music"))
+        }
         "set_transition" | "set_transition_kind"
             if clip.is_some_and(|clip| layout.longest_transition(clip.id).is_none())
                 && !matches!(request.transition.as_deref(), None | Some("" | "none")) =>

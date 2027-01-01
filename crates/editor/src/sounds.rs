@@ -30,6 +30,10 @@ pub struct Levels {
     /// Brought to the same loudness as everything else that is, before `volume` applies.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub even: bool,
+    /// Lowered while a clip, an overlay or a comment is heard speaking over it. Only a
+    /// sound that is not a comment has this.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub quieter_during_speech: bool,
 }
 
 impl Default for Levels {
@@ -39,6 +43,7 @@ impl Default for Levels {
             fade_in: Duration::ZERO,
             fade_out: Duration::ZERO,
             even: false,
+            quieter_during_speech: false,
         }
     }
 }
@@ -56,6 +61,7 @@ impl Levels {
             fade_in: whole(self.fade_in),
             fade_out: whole(self.fade_out),
             even: self.even,
+            quieter_during_speech: self.quieter_during_speech,
         }
     }
 }
@@ -311,12 +317,20 @@ impl Project {
             Item::Clip(id) => {
                 let layout = self.layout();
                 let length = layout.clips.iter().find(|clip| clip.id == id)?.length;
+                // Only music gives way to speech.
+                let levels = Levels {
+                    quieter_during_speech: false,
+                    ..levels
+                };
                 *self.clip_levels_mut(id)? = levels.within(length);
             }
             Item::Sound(id) => {
+                // A comment is speech itself.
+                let comment = self.is_comment(id);
                 let sound = self.sound_mut(id)?;
                 let content = sound.content();
                 sound.levels = levels.within(content.end - content.start);
+                sound.levels.quieter_during_speech &= !comment;
             }
             // A text has nothing to be heard; an overlay's volume is one of its settings.
             Item::Text(_) | Item::Overlay(_) | Item::Transition(_) => return None,

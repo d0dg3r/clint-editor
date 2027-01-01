@@ -46,6 +46,11 @@ impl Speed {
         played * u64::from(self.halves()) / 2
     }
 
+    /// The sample as played at which a sample of the content is heard.
+    pub(crate) fn played_samples(self, content: u64) -> u64 {
+        content * 2 / u64::from(self.halves())
+    }
+
     /// The content that goes by in a length of film time.
     pub(crate) fn content_length(self, film: Duration) -> Duration {
         film * self.halves() / 2

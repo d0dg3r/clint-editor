@@ -23,6 +23,7 @@ mod playback;
 mod project;
 mod project_file;
 mod quality;
+mod quieter;
 mod recent;
 mod recordings;
 mod render;
@@ -415,6 +416,7 @@ impl Editor {
             layout: Arc::default(),
             missing: Arc::default(),
             gains: Arc::default(),
+            lowering: Arc::default(),
             project_number: 0,
             machine: machine.clone(),
         };
@@ -1057,9 +1059,11 @@ impl Editor {
             layout: Arc::new(layout),
             missing: Arc::new(missing),
             gains: Arc::new(gains),
+            lowering: Default::default(),
             project_number: self.project_number,
             machine: self.machine.clone(),
         }
+        .lowered()
     }
 
     /// The film as it is now with a cut wherever it has a transition: what the preview

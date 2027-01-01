@@ -416,14 +416,20 @@ fn snapshot(layout: &Layout, playhead: Duration) -> serde_json::Value {
             listed
         }).collect::<Vec<_>>(),
         "sounds": layout.sounds.iter().map(|sound| {
-            json!({
+            let mut listed = json!({
                 "id": sound.id.number(),
                 "source": path_text(&sound.source),
                 "clip": sound.clip.map(|clip| clip.number()),
+                "comment": sound.comment,
                 "even_loudness": sound.levels.even,
                 "start_ms": millis(sound.start),
                 "length_ms": millis(sound.length),
-            })
+            });
+            // A comment is speech itself and has no such switch.
+            if !sound.comment {
+                listed["quieter_during_speech"] = json!(sound.levels.quieter_during_speech);
+            }
+            listed
         }).collect::<Vec<_>>(),
         "texts": layout.texts.iter().map(|text| {
             let mut listed = json!({
@@ -1041,6 +1047,72 @@ mod tests {
         let listed = snapshot(&editor.layout(), Duration::ZERO);
         assert_eq!(listed["sounds"][0]["even_loudness"], json!(true));
         assert_eq!(editor.layout().sounds[0].levels.volume, 100);
+    }
+
+    #[test]
+    fn quieter_during_speech_is_read_and_changed_with_consent_for_music_only() {
+        let mut editor = Editor::new().unwrap();
+        let file = std::env::temp_dir().join(format!("clint-quiet-{}.wav", std::process::id()));
+        // A comment must not be silent: a tone in place of the silence.
+        let mut wav = crate::mcp_rules_tests::second_of_silence();
+        for (index, sample) in wav[44..].chunks_mut(2).enumerate() {
+            let level: i16 = if index / 10 % 2 == 0 { 8000 } else { -8000 };
+            sample.copy_from_slice(&level.to_le_bytes());
+        }
+        std::fs::write(&file, wav).unwrap();
+        let picture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../editor/tests/reference")
+            .join(REFERENCE);
+        editor.apply(Edit::AddMedia(picture)).unwrap();
+        let added = [
+            Edit::AddSound {
+                path: file.clone(),
+                at: Duration::ZERO,
+            },
+            Edit::AddComment {
+                path: file.clone(),
+                at: Duration::ZERO,
+            },
+        ]
+        .map(|edit| match editor.apply(edit) {
+            Ok(Some(Item::Sound(sound))) => sound,
+            added => panic!("no sound was added: {added:?}"),
+        });
+        let [music, comment] = added.map(|sound| sound.number());
+
+        let listed = snapshot(&editor.layout(), Duration::ZERO);
+        assert_eq!(listed["sounds"][0]["quieter_during_speech"], json!(false));
+        assert_eq!(listed["sounds"][1]["comment"], json!(true));
+        assert!(listed["sounds"][1]["quieter_during_speech"].is_null());
+
+        let change = json!({
+            "kind": "set_levels", "item": "sound", "id": music, "quieter_during_speech": true,
+        });
+        let ask = waiting(&mut editor, change);
+        assert!(
+            ask.consent.ends_with("Quieter during speech: on."),
+            "{}",
+            ask.consent
+        );
+        assert!(!editor.layout().sounds[0].levels.quieter_during_speech);
+        accept(&mut editor, &ask);
+        std::fs::remove_file(file).unwrap();
+        assert!(editor.layout().sounds[0].levels.quieter_during_speech);
+        assert_eq!(editor.layout().sounds[0].levels.volume, 100);
+
+        let clip = editor.layout().clips[0].id.number();
+        for (item, id) in [("sound", comment), ("clip", clip)] {
+            let change = json!({
+                "kind": "set_levels", "item": item, "id": id, "quieter_during_speech": true,
+            });
+            let request = serde_json::from_value(change).unwrap();
+            let said = crate::mcp_change::asked(&request, &mut editor, Duration::ZERO);
+            let said = said.map(drop).unwrap_err();
+            assert!(
+                said.contains("not a comment") || said.contains("video"),
+                "{said}"
+            );
+        }
     }
 
     #[test]

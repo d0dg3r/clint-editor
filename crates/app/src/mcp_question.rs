@@ -189,6 +189,13 @@ pub fn question(edit: &Edit, before: &Layout, after: Option<&Layout>) -> String 
                 };
                 changes.push(value(t!("even_loudness"), said));
             }
+            if now.quieter_during_speech != levels.quieter_during_speech {
+                let said = match levels.quieter_during_speech {
+                    true => t!("mcp_on_value"),
+                    false => t!("mcp_off_value"),
+                };
+                changes.push(value(t!("quieter_during_speech"), said));
+            }
             with(change(item_at(before, *item)), changes)
         }
         Edit::EvenLoudness { on: true } => t!("mcp_want_even_all"),

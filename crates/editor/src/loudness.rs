@@ -1,7 +1,8 @@
-//! Bringing clips and sounds to the same loudness, as ITU-R BS.1770 and EBU R 128 measure it.
+//! How loud files are over time: to bring clips and sounds to the same loudness, as ITU-R
+//! BS.1770 and EBU R 128 measure it, and to tell where something loud enough for speech is.
 //!
 //! A source is measured once, whole, as the loudness of overlapping blocks of 400 ms and the
-//! true peak of each tenth of a second. That is made on a thread of its own and kept in the
+//! true peak of each tenth of a second, and the power of each tenth in the band of speech. That is made on a thread of its own and kept in the
 //! data folder. The gain of a clip or sound follows from the blocks of the part it uses, so
 //! trimming needs no new measurement, and it is a number of the [`crate::Film`] like any
 //! other. The loudness of each block is measured by FFmpeg's `ebur128` filter (LGPL, part of
@@ -35,7 +36,7 @@ const PEAK: f64 = -1.0;
 const TOGETHER: Duration = Duration::from_secs(5);
 
 /// Samples of one tenth of a second, the step from one block to the next.
-const STEP: usize = SAMPLE_RATE as usize / 10;
+pub(crate) const STEP: usize = SAMPLE_RATE as usize / 10;
 /// A block is this many steps long: 400 ms.
 const BLOCK: usize = 4;
 /// True peaks are looked for between the samples, at this many times their rate.
@@ -43,18 +44,27 @@ const OVERSAMPLE: usize = 4;
 /// The longest source measured: a day. A damaged file may say any length.
 const LONGEST: usize = 24 * 3600 * 10;
 /// Raised when what is measured or kept changes.
-const KEPT_AS: u8 = 1;
+const KEPT_AS: u8 = 2;
+/// The band in which speech is looked for, in hertz: below it are wind, hum and rumble.
+const SPEECH_BAND: (f64, f64) = (200.0, 4000.0);
 
 /// What was measured of a source, a value for each tenth of a second from its start.
 #[derive(Debug, Default, PartialEq)]
-struct Profile {
+pub(crate) struct Profile {
     /// The loudness of the 400 ms that end with this tenth, in LUFS.
     blocks: Vec<f32>,
     /// The true peak within this tenth.
     peaks: Vec<f32>,
+    /// The mean power within this tenth, in `SPEECH_BAND`.
+    speech: Vec<f32>,
 }
 
 impl Profile {
+    /// The power in the band of speech in this tenth, none past the end of the sound.
+    pub(crate) fn speech(&self, tenth: usize) -> f32 {
+        self.speech.get(tenth).copied().unwrap_or(0.0)
+    }
+
     /// The gain for the parts `runs` of the source, as a factor.
     fn gain(&self, runs: &[Range<Duration>]) -> f32 {
         let tenth = |time: Duration| time.as_micros() as usize / 100_000;
@@ -194,6 +204,15 @@ impl Measurements {
         state.files.get(source).map(|(_, m)| m.clone())
     }
 
+    /// What was measured of `source`, if it is known; has it measured otherwise.
+    pub(crate) fn profile(&self, source: &Path) -> Option<Arc<Profile>> {
+        self.ask(source, false);
+        match self.get(source) {
+            Some(Measurement::Done(profile)) => Some(profile),
+            _ => None,
+        }
+    }
+
     /// The gain of every evened clip and sound of `layout`, as far as it is known; the
     /// others are heard as recorded meanwhile. Has what is not known measured.
     pub(crate) fn gains(&self, layout: &Layout, missing: &HashSet<PathBuf>) -> Gains {
@@ -205,8 +224,7 @@ impl Measurements {
         }
         let mut gains = Gains::default();
         for (source, mut pieces) in used {
-            self.ask(source, false);
-            let Some(Measurement::Done(profile)) = self.get(source) else {
+            let Some(profile) = self.profile(source) else {
                 continue;
             };
             pieces.sort_by_key(|(_, content)| (content.start, content.end));
@@ -236,10 +254,16 @@ impl Measurements {
         gains
     }
 
-    /// Waits until every evened source of `layout` is measured, also those that could not
-    /// be before. The one that still cannot be is the error.
-    pub(crate) fn finish(&self, layout: &Layout, cancel: &AtomicBool) -> Result<(), PathBuf> {
-        let sources: HashSet<&Path> = evened(layout).map(|(_, source, _)| source).collect();
+    /// Waits until every evened source of `layout` and every one of `others` is measured,
+    /// also those that could not be before. The one that still cannot be is the error.
+    pub(crate) fn finish(
+        &self,
+        layout: &Layout,
+        others: HashSet<&Path>,
+        cancel: &AtomicBool,
+    ) -> Result<(), PathBuf> {
+        let mut sources = others;
+        sources.extend(evened(layout).map(|(_, source, _)| source));
         for &source in &sources {
             self.ask(source, true);
         }
@@ -364,14 +388,17 @@ fn kept_as(folder: &Path, source: &Path, stamp: Stamp) -> PathBuf {
 fn kept(folder: &Path, source: &Path, stamp: Stamp) -> Option<Profile> {
     let bytes = std::fs::read(kept_as(folder, source, stamp)).ok()?;
     let (values, rest) = bytes.as_chunks::<4>();
-    if !rest.is_empty() || values.len() % 2 != 0 {
+    if !rest.is_empty() || values.len() % 3 != 0 {
         return None;
     }
     let mut values = values.iter().map(|b| f32::from_le_bytes(*b));
     let mut profile = Profile::default();
-    while let (Some(block), Some(peak)) = (values.next(), values.next()) {
+    while let (Some(block), Some(peak), Some(speech)) =
+        (values.next(), values.next(), values.next())
+    {
         profile.blocks.push(block);
         profile.peaks.push(peak);
+        profile.speech.push(speech);
     }
     Some(profile)
 }
@@ -380,8 +407,9 @@ fn kept(folder: &Path, source: &Path, stamp: Stamp) -> Option<Profile> {
 fn keep(folder: &Path, source: &Path, stamp: Stamp, profile: &Profile) {
     let values = profile.blocks.iter().zip(&profile.peaks);
     let bytes: Vec<u8> = values
-        .flat_map(|(block, peak)| [block.to_le_bytes(), peak.to_le_bytes()])
-        .flatten()
+        .zip(&profile.speech)
+        .flat_map(|((block, peak), speech)| [*block, *peak, *speech])
+        .flat_map(f32::to_le_bytes)
         .collect();
     let file = kept_as(folder, source, stamp);
     let next = file.with_extension("new");
@@ -402,6 +430,7 @@ fn measure(source: &Path) -> Option<Profile> {
         return crate::media::opens(source).then_some(profile);
     };
     let mut meter = Meter::new()?;
+    let mut band = SpeechBand::new();
     let mut samples = vec![0.0; STEP * CHANNELS];
     let mut position = 0;
     while profile.blocks.len() < LONGEST && !audio.is_over(position) {
@@ -411,8 +440,76 @@ fn measure(source: &Path) -> Option<Profile> {
         let (block, peak) = meter.step(&samples)?;
         profile.blocks.push(block);
         profile.peaks.push(peak);
+        profile.speech.push(band.power(&samples));
     }
     (!audio.failed()).then_some(profile)
+}
+
+/// A second-order Butterworth filter, which lets what is below or above a frequency
+/// through, with what it remembers of each channel.
+struct Pass {
+    feed: [f64; 3],
+    back: [f64; 2],
+    held: [[f64; 2]; CHANNELS],
+}
+
+impl Pass {
+    /// Lets through what is above `frequency` if `above`, else what is below it.
+    fn new(frequency: f64, above: bool) -> Pass {
+        let angle = std::f64::consts::TAU * frequency / f64::from(SAMPLE_RATE);
+        let (sine, cosine) = angle.sin_cos();
+        let width = sine * std::f64::consts::FRAC_1_SQRT_2;
+        let outer = match above {
+            true => (1.0 + cosine) / 2.0,
+            false => (1.0 - cosine) / 2.0,
+        };
+        let middle = match above {
+            true => -2.0 * outer,
+            false => 2.0 * outer,
+        };
+        let scale = 1.0 + width;
+        Pass {
+            feed: [outer / scale, middle / scale, outer / scale],
+            back: [-2.0 * cosine / scale, (1.0 - width) / scale],
+            held: [[0.0; 2]; CHANNELS],
+        }
+    }
+
+    fn step(&mut self, channel: usize, sample: f64) -> f64 {
+        let held = &mut self.held[channel];
+        let out = self.feed[0] * sample + held[0];
+        held[0] = self.feed[1] * sample - self.back[0] * out + held[1];
+        held[1] = self.feed[2] * sample - self.back[1] * out;
+        out
+    }
+}
+
+/// What of a sound lies in the band of speech.
+struct SpeechBand {
+    /// Twice, so that loud rumble just below the band stays out.
+    above: [Pass; 2],
+    below: Pass,
+}
+
+impl SpeechBand {
+    fn new() -> SpeechBand {
+        SpeechBand {
+            above: [(); 2].map(|()| Pass::new(SPEECH_BAND.0, true)),
+            below: Pass::new(SPEECH_BAND.1, false),
+        }
+    }
+
+    /// The mean power of the next stretch of samples within the band.
+    fn power(&mut self, samples: &[f32]) -> f32 {
+        let mut sum = 0.0;
+        for (index, &sample) in samples.iter().enumerate() {
+            let channel = index % CHANNELS;
+            let above = (self.above.iter_mut())
+                .fold(f64::from(sample), |sample, pass| pass.step(channel, sample));
+            sum += self.below.step(channel, above).powi(2);
+        }
+        (sum / samples.len() as f64) as f32
+    }
 }
 
 /// The `ebur128` filter for the loudness, and a resampler that looks between the samples
