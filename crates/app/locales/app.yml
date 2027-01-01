@@ -121,6 +121,12 @@ even_measuring:
 even_held_back:
   en: A loud moment in it keeps this quieter than the others.
   de: Eine laute Stelle darin lässt dies leiser als das andere bleiben.
+even_too_quiet:
+  en: It was recorded very quietly, so this stays quieter than the others.
+  de: Es wurde sehr leise aufgenommen, darum bleibt dies leiser als das andere.
+even_too_quiet_raise:
+  en: It was recorded very quietly, so this stays quieter than the others. A higher volume brings it closer.
+  de: Es wurde sehr leise aufgenommen, darum bleibt dies leiser als das andere. Mehr Lautstärke bringt es näher heran.
 quieter_during_speech:
   en: Quieter during speech
   de: Leiser beim Sprechen

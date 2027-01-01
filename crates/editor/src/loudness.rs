@@ -41,8 +41,8 @@ const PEAK: f64 = -1.0;
 const STEADY: f32 = 6.0;
 /// The mean square below which a tenth is digital silence.
 const SILENT_TENTH: f32 = 1e-9;
-/// A recording that a loud moment keeps more than this below the target, in dB, is said to
-/// be held back.
+/// A recording that stays more than this below the target, in dB, is said to be held back
+/// by a loud moment or to be too quiet.
 const HELD_BACK: f64 = 2.0;
 
 /// Samples of one tenth of a second, the step from one block to the next.
@@ -83,11 +83,14 @@ pub(crate) struct Gain {
     pub(crate) factor: f32,
     /// A loud moment keeps it clearly below the others.
     pub(crate) held_back: bool,
+    /// Recorded so quietly that `MOST` leaves it clearly below the others.
+    pub(crate) too_quiet: bool,
 }
 
 const AS_RECORDED: Gain = Gain {
     factor: 1.0,
     held_back: false,
+    too_quiet: false,
 };
 
 impl Profile {
@@ -123,7 +126,8 @@ impl Profile {
         if integrated.is_nan() || integrated < FLOOR {
             return AS_RECORDED;
         }
-        let mut gain = (TARGET - integrated).min(MOST);
+        let wanted = TARGET - integrated;
+        let mut gain = wanted.min(MOST);
         let mut held_back = false;
         if gain > 0.0 {
             if self.is_steady(heard) {
@@ -138,6 +142,8 @@ impl Profile {
         Gain {
             factor: 10f64.powf(gain / 20.0) as f32,
             held_back,
+            // Only one of the two is said.
+            too_quiet: !held_back && wanted - gain > HELD_BACK,
         }
     }
 
@@ -296,6 +302,14 @@ impl Measurements {
             .is_some_and(|gain| gain.held_back)
     }
 
+    /// Whether the clip or sound is evened and too quiet to reach the others.
+    pub(crate) fn too_quiet(&self, layout: &Layout, item: Item) -> bool {
+        evened(layout)
+            .find(|evened| evened.item == item)
+            .and_then(|evened| self.gain(&evened))
+            .is_some_and(|gain| gain.too_quiet)
+    }
+
     fn gain(&self, evened: &Evened) -> Option<Gain> {
         let profile = self.profile(evened.source, evened.noise)?;
         Some(profile.gain(&evened.over))
@@ -398,6 +412,12 @@ impl Measuring {
     /// others, as far as that is known.
     pub fn held_back(&self, layout: &Layout, item: Item) -> bool {
         self.measurements.held_back(layout, item)
+    }
+
+    /// Whether an evened clip or sound of `layout` was recorded so quietly that raising it
+    /// as far as anything is raised leaves it clearly below the others.
+    pub fn too_quiet(&self, layout: &Layout, item: Item) -> bool {
+        self.measurements.too_quiet(layout, item)
     }
 
     /// Whether anything is still being measured.
