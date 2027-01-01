@@ -187,6 +187,13 @@ impl Renderer {
         }
     }
 
+    /// The longest side a picture may have on the graphics device.
+    pub fn largest_picture(&self) -> u32 {
+        self.device().map_or(0, |device| {
+            device.gpu().device.limits().max_texture_dimension_2d
+        })
+    }
+
     /// The layer showing words on a film picture of `size`, see `Typesetter::draw`.
     pub fn text(&self, setting: &Setting<'_>, size: Size) -> Option<TextLayer> {
         self.typesetter().draw(setting, size)

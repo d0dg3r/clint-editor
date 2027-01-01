@@ -8,7 +8,7 @@ use crate::look::Look;
 use crate::media::audio::SAMPLE_RATE;
 use crate::media::decoder::{Decoding, Devices};
 use crate::media::frame::{Frame, Orientation};
-use crate::media::video::Video;
+use crate::media::video::{LARGEST_CROPPED_PHOTO, LARGEST_PHOTO, Video};
 use crate::overlays::PlacedOverlay;
 use crate::project::{ClipId, ClipKind, Layout, OverlayId, PlacedClip, TextId, TitleCard};
 use crate::render::{ClipPicture, Laid, Lettering, Picture, Renderer, Size, Source, Uploaded};
@@ -238,6 +238,13 @@ impl Film {
     }
 }
 
+/// How long the longer side of a photo is to be kept, so that a `share` of it still has
+/// the pixels of a whole photo, on a device that takes pictures up to `limit`.
+fn photo_within(share: f32, limit: u32) -> u32 {
+    let wanted = (LARGEST_PHOTO as f32 / share).ceil() as u32;
+    wanted.min(LARGEST_CROPPED_PHOTO.min(limit).max(LARGEST_PHOTO))
+}
+
 /// The shorter side of a clip's shown part, as a share of the picture's.
 fn shown_share(clip: &PlacedClip) -> f32 {
     let [_, _, width, height] = clip.shown.fractions();
@@ -426,7 +433,7 @@ impl Pictures {
             && let Some(source) = clip.source()
             && !self.film.missing.contains(source)
             && !self.videos.contains_key(&clip.id)
-            && let Some(mut video) = self.open_ahead(source)
+            && let Some(mut video) = self.open_ahead(source, self.kept(&clip))
         {
             video.show_within(self.largest(shown_share(&clip)));
             // Reading the first picture now also warms up the decoder.
@@ -439,7 +446,7 @@ impl Pictures {
                 && overlay.start <= time + OPEN_AHEAD
                 && !self.film.missing.contains(&overlay.source)
                 && !self.overlays.contains_key(&overlay.id)
-                && let Some(mut video) = self.open_ahead(&overlay.source)
+                && let Some(mut video) = self.open_ahead(&overlay.source, LARGEST_PHOTO)
             {
                 self.fit(&mut video);
                 video.frame_at(Duration::ZERO);
@@ -450,11 +457,11 @@ impl Pictures {
     }
 
     /// Opens a video before it is needed, once: a failure shows where it is needed.
-    fn open_ahead(&mut self, source: &Path) -> Option<Video> {
+    fn open_ahead(&mut self, source: &Path, within: u32) -> Option<Video> {
         if self.unopenable.contains(source) {
             return None;
         }
-        let video = self.open(source).ok();
+        let video = self.open_within(source, within).ok();
         if video.is_none() {
             self.unopenable.insert(source.to_owned());
         }
@@ -565,12 +572,23 @@ impl Pictures {
     }
 
     fn open(&self, source: &Path) -> Result<Video, PictureError> {
+        self.open_within(source, LARGEST_PHOTO)
+    }
+
+    /// How long a photo shown as `clip` is to be kept.
+    fn kept(&self, clip: &PlacedClip) -> u32 {
+        let limit = self.film.machine.renderer.largest_picture();
+        photo_within(shown_share(clip), limit)
+    }
+
+    /// Opens a source, keeping a photo up to `within` on its longer side.
+    fn open_within(&self, source: &Path, within: u32) -> Result<Video, PictureError> {
         let machine = &self.film.machine;
         let mut devices = machine
             .devices
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        Video::open(source, machine.decoding, &mut devices).map_err(|_| {
+        Video::open_within(source, machine.decoding, &mut devices, within).map_err(|_| {
             PictureError::CannotDecode {
                 path: source.to_owned(),
             }
@@ -678,8 +696,11 @@ impl Pictures {
                         path: source.clone(),
                     });
                 }
-                if !self.videos.contains_key(&clip.id) {
-                    let video = self.open(source)?;
+                let within = self.kept(clip);
+                // A photo kept too small for the part that is now shown is read anew.
+                let held = self.videos.get(&clip.id);
+                if held.is_none_or(|held| held.video.holds_less_than(within)) {
+                    let video = self.open_within(source, within)?;
                     self.videos.insert(clip.id, OfClip::new(source, video));
                 }
                 let largest = self.largest(shown_share(clip));

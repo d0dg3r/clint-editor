@@ -23,7 +23,11 @@ const MAX_ERRORS: u32 = 100;
 
 /// A photo with a longer side is scaled down to this once: enough for a 4K film, and much
 /// quicker to draw.
-pub(super) const LARGEST_PHOTO: u32 = 3840;
+pub(crate) const LARGEST_PHOTO: u32 = 3840;
+
+/// How long the longer side of a photo is kept at most, so that a shown part of it still
+/// has its own pixels. A photo of this size takes 100 MB or so.
+pub(crate) const LARGEST_CROPPED_PHOTO: u32 = 8192;
 
 /// Why a file cannot be used as a video or photo.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +63,10 @@ pub struct Video {
     photo: bool,
     /// The picture of a photo once it is decoded, ready for the renderer.
     still: Option<Frame>,
+    /// The longer side a photo is scaled down to.
+    photo_within: u32,
+    /// Whether the photo is kept smaller than its file has it.
+    reduced: bool,
     /// Preview: the longer side a copied picture may have. Export leaves this unset.
     largest: Option<u32>,
     /// Scales pictures on the graphics card while `largest` is set.
@@ -74,11 +82,21 @@ impl Video {
         decoding: Decoding,
         devices: &mut Devices,
     ) -> Result<Video, OpenError> {
+        Video::open_within(path, decoding, devices, LARGEST_PHOTO)
+    }
+
+    /// Like `open`, keeping a photo up to `photo_within` on its longer side.
+    pub fn open_within(
+        path: &Path,
+        decoding: Decoding,
+        devices: &mut Devices,
+        photo_within: u32,
+    ) -> Result<Video, OpenError> {
         let input = Input::open(path).ok_or(OpenError::Unreadable)?;
         unsafe {
             let format = input.0;
             if heif::is_heif(format) {
-                return Video::heif(input);
+                return Video::heif(input, photo_within);
             }
             let index = ff::av_find_best_stream(
                 format,
@@ -137,6 +155,8 @@ impl Video {
                 ahead: None,
                 photo,
                 still: None,
+                photo_within,
+                reduced: false,
                 largest: None,
                 shrinker: None,
             };
@@ -151,8 +171,8 @@ impl Video {
     }
 
     /// A HEIC or AVIF photo. It is decoded at once, so that a damaged one is noticed.
-    fn heif(input: Input) -> Result<Video, OpenError> {
-        let photo = heif::read(&input)?;
+    fn heif(input: Input, photo_within: u32) -> Result<Video, OpenError> {
+        let photo = heif::read(&input, photo_within)?;
         Ok(Video {
             input,
             decoder: photo.decoder,
@@ -166,6 +186,8 @@ impl Video {
             ahead: None,
             photo: true,
             still: Some(photo.frame),
+            photo_within,
+            reduced: photo.reduced,
             largest: None,
             shrinker: None,
         })
@@ -190,12 +212,20 @@ impl Video {
         self.photo
     }
 
+    /// Whether this is a photo that has to be opened again to be `within` on its longer
+    /// side, as far as its file has that many pixels.
+    pub fn holds_less_than(&self, within: u32) -> bool {
+        self.photo && self.reduced && within > self.photo_within
+    }
+
     /// The picture of a photo, decoded on first use.
     fn still(&mut self) -> Option<Frame> {
         if self.still.is_none() {
             let (frame, _) = self.next_frame()?;
             self.orientation = frame.orientation().unwrap_or(self.orientation);
-            self.still = frame.fitted(LARGEST_PHOTO);
+            let (width, height) = frame.size();
+            self.reduced = width.max(height) > self.photo_within;
+            self.still = frame.fitted(self.photo_within);
         }
         self.still.as_ref()?.share()
     }

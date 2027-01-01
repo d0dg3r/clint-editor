@@ -336,3 +336,39 @@ fn a_part_drawn_on_a_turned_picture_is_the_part_of_the_picture() {
         quarter(0.0, 0.5)
     );
 }
+
+/// A shown part of a large photo keeps its own pixels, as far as the film has room for them.
+#[test]
+fn a_small_part_of_a_large_photo_stays_sharp() {
+    let file = common::folder("part_sharp").join("stripes.png");
+    // Upright stripes, two pixels black and two white. 1600 of the 8000 are shown.
+    common::photo(&file, (8000, 4500), |x, _| match x % 4 {
+        0 | 1 => [0, 0, 0],
+        _ => [255, 255, 255],
+    });
+    let mut editor = Editor::new().unwrap();
+    let clip = added(&mut editor, Edit::AddMedia(file));
+    let full = Size {
+        width: 1920,
+        height: 1080,
+    };
+    // How many pixels along a row of the film are nearly black or nearly white.
+    let sharp = |picture: &Picture| {
+        let row = (0..full.width).map(|x| common::colour_at(picture, x, 540)[0]);
+        row.filter(|&grey| !(60..=195).contains(&grey)).count()
+    };
+    // Seen whole first, as while the part is chosen.
+    editor.picture_at(ms(0), full).unwrap();
+
+    for side in [0.4, 0.2] {
+        show(&mut editor, clip, ShownPart::new([0.4, 0.4, side, side]));
+
+        let picture = editor.picture_at(ms(0), full).unwrap();
+
+        // With the photo's own pixels two thirds of the row are, or more.
+        if side == 0.2 {
+            let found = sharp(&picture);
+            assert!(found > 960, "{found} sharp pixels");
+        }
+    }
+}
