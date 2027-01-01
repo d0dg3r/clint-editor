@@ -14,8 +14,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 here=$(dirname "$model")
-echo "$args" > "$here/args"
 cp "$file" "$here/heard.wav" || exit 1
+echo "$args" > "$here/args"
 if [ -f "$here/says.json" ]; then
     cp "$here/says.json" "${of}.json"
     exit 0
