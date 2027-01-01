@@ -65,7 +65,7 @@ An audio recording in the film, such as music, a noise or a voice-over. It start
 _Avoid_: Music (as the general term), soundtrack, audio clip
 
 **Animation**:
-How a text, or the words of a title card, appear: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set.
+How a text, or the words of a title card, appear: it rises, is typed or pops up. Rising and popping texts leave the same way. It comes beside the fades, and has nothing to set. The parts of a split title card go on with the one animation, which appears at the start of the first and leaves at the end of the last.
 _Avoid_: Effect (which changes the picture of a clip), motion
 
 **Anchor clip**:

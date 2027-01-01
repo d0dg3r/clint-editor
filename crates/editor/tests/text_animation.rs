@@ -568,3 +568,102 @@ fn the_animation_of_a_title_card_goes_with_its_copies_and_halves() {
         assert_eq!(animation_of(&opened, clip), Animation::Pop, "clip {clip}");
     }
 }
+
+#[test]
+fn splitting_an_animated_title_card_does_not_change_the_film() {
+    // Early and late: while the words appear and leave, and between.
+    let times = [
+        0, 100, 250, 300, 400, 550, 2000, 5000, 9500, 9650, 9750, 9900, 9980,
+    ];
+    for animation in [Animation::Rise, Animation::Typewriter, Animation::Pop] {
+        let (mut editor, _) = card_film("Summer", animation);
+        let shown = |editor: &mut Editor| times.map(|time| at(editor, time, PREVIEW).bgra);
+        let whole = shown(&mut editor);
+
+        // Inside the appearing, between, and inside the leaving.
+        for cut in [300, 5000, 9700] {
+            editor.apply(Edit::Split { at: ms(cut) }).unwrap();
+        }
+
+        assert!(shown(&mut editor) == whole, "{animation:?}");
+
+        let project = common::folder("card_split_saved").join("film.clint");
+        editor.save_as(&project).unwrap();
+        let mut opened = Editor::new().unwrap();
+        opened.open(&project).unwrap();
+        assert!(shown(&mut opened) == whole, "{animation:?} opened again");
+
+        // A copy of a part goes on as that part does.
+        let first = opened.layout().clips[0].id;
+        assert!(opened.copy(&[Item::Clip(first)]));
+        opened.apply(Edit::Paste { at: ms(10_000) }).unwrap();
+        opened
+            .apply(Edit::Duplicate { clips: vec![first] })
+            .unwrap();
+        for index in [1, 5] {
+            let start = opened.layout().clips[index].start;
+            let time = start.as_millis() as u64 + 100;
+            let copy = at(&mut opened, time, PREVIEW).bgra;
+            assert!(copy == whole[1], "{animation:?} copy {index}");
+        }
+    }
+}
+
+#[test]
+fn choosing_an_animation_for_a_part_of_a_split_card_gives_it_whole() {
+    let (mut editor, _) = card_film("Summer", Animation::Pop);
+    editor.apply(Edit::Split { at: ms(5000) }).unwrap();
+    let clip = editor.layout().clips[1].clone();
+    let editor::ClipKind::TitleCard(mut card) = clip.kind else {
+        panic!("not a title card");
+    };
+    let (mut fresh, other) = card_film("Summer", Animation::Rise);
+    let length = ms(5000);
+    fresh
+        .apply(Edit::SetLength {
+            clip: other,
+            length,
+        })
+        .unwrap();
+
+    card.animation = Animation::Rise;
+    editor
+        .apply(Edit::SetTitleCard {
+            clip: clip.id,
+            card,
+        })
+        .unwrap();
+
+    for time in [0, 200, 2000, 4900] {
+        let part = at(&mut editor, 5000 + time, PREVIEW).bgra;
+        assert!(part == at(&mut fresh, time, PREVIEW).bgra, "at {time}");
+    }
+}
+
+#[test]
+fn the_words_of_a_split_card_are_whole_where_the_window_looks_for_them() {
+    let (mut still, _) = card_film("Summer", Animation::None);
+    let settled = at(&mut still, 5000, PREVIEW).bgra;
+    let (mut editor, _) = card_film("Summer", Animation::Pop);
+    editor.apply(Edit::Split { at: ms(5000) }).unwrap();
+
+    for clip in editor.layout().clips {
+        let shown = clip.start + clip.words_appeared();
+
+        assert!(shown < clip.start + clip.length);
+        assert!(editor.picture_at(shown, PREVIEW).unwrap().bgra == settled);
+    }
+    // The second part has nothing left to appear.
+    assert_eq!(editor.layout().clips[1].words_appeared(), ms(0));
+}
+
+#[test]
+fn a_card_that_was_not_split_writes_nothing_about_it() {
+    let (mut editor, _) = card_film("Summer", Animation::Pop);
+    let project = common::folder("card_unsplit_saved").join("film.clint");
+
+    editor.save_as(&project).unwrap();
+
+    let written = std::fs::read_to_string(&project).unwrap();
+    assert!(!written.contains("animation_beyond"), "{written}");
+}

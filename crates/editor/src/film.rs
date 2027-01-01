@@ -752,7 +752,7 @@ impl Pictures {
                 })
             }
             ClipKind::TitleCard(card) => {
-                let animated = card.animated_at(time.saturating_sub(clip.start), clip.length);
+                let animated = clip.words_animated_at(card, time);
                 self.draw_card(clip.id, card, animated.typed);
                 Ok(Shot {
                     card: Some((clip.id, card.background, animated)),

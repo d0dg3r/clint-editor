@@ -111,7 +111,7 @@ impl MainView {
         let Some((start, appeared)) = self
             .selected_card()
             .filter(|(_, card)| card.animation != Animation::None)
-            .map(|(clip, card)| (clip.start, card.appeared(clip.length)))
+            .map(|(clip, _)| (clip.start, clip.words_appeared()))
         else {
             return;
         };

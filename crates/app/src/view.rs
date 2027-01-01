@@ -388,9 +388,9 @@ impl MainView {
             self.show_selected_text(window, cx);
             self.show_selected_overlay(window, cx);
         }
-        if let Some((clip, card)) = self.selected_card() {
+        if let Some((clip, _)) = self.selected_card() {
             // Where its words have appeared completely.
-            let shown = clip.start + card.appeared(clip.length);
+            let shown = clip.start + clip.words_appeared();
             if self.playhead < shown || self.playhead >= clip.start + clip.length {
                 self.set_playhead(shown, window, cx);
             }

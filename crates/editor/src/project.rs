@@ -84,6 +84,10 @@ struct Clip {
     /// How much of the movement this clip goes through.
     #[serde(default, skip_serializing_if = "is_default")]
     movement_stretch: Stretch,
+    /// How much of the animation of a title card's words goes by before and after this
+    /// clip, in microseconds: nothing, unless the card was split.
+    #[serde(default, skip_serializing_if = "is_default")]
+    animation_beyond_us: [u64; 2],
     #[serde(default, skip_serializing_if = "Levels::is_default")]
     levels: Levels,
     #[serde(default)]
@@ -181,7 +185,7 @@ pub struct TitleCard {
 
 impl TitleCard {
     /// How long after its start a card shown for `length` has its words whole.
-    pub fn appeared(&self, length: Duration) -> Duration {
+    fn appeared(&self, length: Duration) -> Duration {
         let characters = text::characters(&self.text);
         self.animation.appearing(characters, length, Duration::ZERO)
     }
@@ -338,6 +342,7 @@ pub struct PlacedClip {
     /// How a photo moves while it is shown.
     pub movement: Option<Movement>,
     pub(crate) movement_stretch: Stretch,
+    pub(crate) animation_beyond_us: [u64; 2],
     pub look: Look,
     /// How fast a video plays.
     pub speed: Speed,
@@ -347,6 +352,31 @@ pub struct PlacedClip {
 
 /// Film time and a clip's content are converted here and nowhere else.
 impl PlacedClip {
+    /// How long after its start the words of a title card are whole: at its start for the
+    /// later part of a split card, which has nothing left to appear.
+    pub fn words_appeared(&self) -> Duration {
+        let ClipKind::TitleCard(card) = &self.kind else {
+            return Duration::ZERO;
+        };
+        let (before, whole) = self.animation_time();
+        let last = self
+            .length
+            .saturating_sub(FrameRate::default().frame_time(1));
+        card.appeared(whole).saturating_sub(before).min(last)
+    }
+
+    /// What the animation of a title card's words does at a film time.
+    pub(crate) fn words_animated_at(&self, card: &TitleCard, time: Duration) -> Animated {
+        let (before, whole) = self.animation_time();
+        card.animated_at(before + time.saturating_sub(self.start), whole)
+    }
+
+    /// How much of the animation went by before this clip, and how long all of it is.
+    fn animation_time(&self) -> (Duration, Duration) {
+        let [before, after] = self.animation_beyond_us.map(Duration::from_micros);
+        (before, before + self.length + after)
+    }
+
     /// The point in the content that is shown at a film time within the clip.
     pub fn content_at(&self, time: Duration) -> Duration {
         self.content.start + self.content_length(time.saturating_sub(self.start))
@@ -529,6 +559,7 @@ impl Project {
             shown: ShownPart::default(),
             movement: None,
             movement_stretch: Stretch::default(),
+            animation_beyond_us: [0; 2],
             levels: Levels::default(),
             look: Look::default(),
             speed: Speed::default(),
@@ -701,6 +732,12 @@ impl Project {
             // The two move on as the one did.
             let over = point.as_secs_f64() / first.length.as_secs_f64();
             [first.movement_stretch, second.movement_stretch] = first.movement_stretch.cut(over);
+        }
+        if matches!(&first.kind, ClipKind::TitleCard(card) if card.animation != Animation::None) {
+            // The words appear and leave at the outer ends and stand still at the cut.
+            let microseconds = |time: Duration| u64::try_from(time.as_micros()).unwrap_or(u64::MAX);
+            first.animation_beyond_us[1] += microseconds(first.length - point);
+            second.animation_beyond_us[0] += microseconds(point);
         }
         if first.is_still() {
             first.length = point;
@@ -1102,8 +1139,15 @@ impl Project {
     /// `None` if there is no title card with this name.
     pub(crate) fn set_title_card(&mut self, id: ClipId, card: TitleCard) -> Option<()> {
         let index = self.index_of(id)?;
-        match &mut self.main_track[index].kind {
-            ClipKind::TitleCard(old) => *old = card,
+        let clip = &mut self.main_track[index];
+        match &mut clip.kind {
+            ClipKind::TitleCard(old) => {
+                // Another animation is a whole one, also for a part of a split card.
+                if old.animation != card.animation {
+                    clip.animation_beyond_us = [0; 2];
+                }
+                *old = card;
+            }
             _ => return None,
         }
         Some(())
@@ -1149,6 +1193,7 @@ impl Project {
                 shown: clip.shown.checked(),
                 movement: clip.movement,
                 movement_stretch: clip.movement_stretch,
+                animation_beyond_us: clip.animation_beyond_us,
                 levels: clip.levels.within(length),
                 look: clip.look,
                 speed: clip.speed,
